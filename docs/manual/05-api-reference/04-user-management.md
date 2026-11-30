@@ -54,6 +54,10 @@ Updates the password for the currently authenticated user.
     "message": "Password updated successfully."
   }
   ```
+* **Notes & Error Responses**:
+  * Changing the password revokes all existing refresh tokens for the user.
+  * `400 Bad Request`: Missing password fields, or password management attempted for an `oidc` or `service_account` user.
+  * `401 Unauthorized`: `old_password` does not match the current password.
 
 ---
 
@@ -170,6 +174,7 @@ Updates an existing user's username, `is_admin` status, password, or database pe
   }
   ```
 * **Response (`200 OK`)**: Returns full updated user object.
+* **Error Responses**: `400 Bad Request` (invalid payload or attempting to set a password on an `oidc` or `service_account` user), `404 Not Found`, `409 Conflict` (username already exists or attempting to remove `is_admin` from the last remaining admin user).
 
 ---
 
@@ -186,3 +191,4 @@ Deletes a user account and removes all associated database permissions.
     "message": "User 'new_editor' (ID: 01K3B4Y0E5C6D7F8G9H0J1K2L3) was successfully deleted."
   }
   ```
+* **Error Responses**: `404 Not Found`, `409 Conflict` (cannot delete the last remaining admin user).

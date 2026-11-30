@@ -25,6 +25,9 @@ Endpoints for defining and modifying custom metadata field schemas on a database
 * **PostgreSQL**: stored as a single native `POINT` column (`point(longitude, latitude)`); when `is_indexed` is `true`, a **GiST** index is created.
 * **SQLite**: stored as two `REAL` columns (`…_lat`, `…_lng`); when `is_indexed` is `true`, a **composite B-Tree index** over both columns is created.
 
+### Reserved Field Names
+Custom field names cannot match (case-insensitively) any reserved standard or media entry field (`id`, `status`, `timestamp`, `filename`, `filesize`, `mime_type`, `width`, `height`, `duration`, `channels`, `created_at`, `updated_at`, `preview_filesize`). Attempting to create or rename a custom field to a reserved name returns `400 Bad Request`.
+
 ---
 
 ## `GET /api/database/{id}/fields`

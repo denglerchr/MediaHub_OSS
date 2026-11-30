@@ -38,9 +38,9 @@ Of course it can also be used to store media in other contexts, but in that case
   * Background worker periodically enforces retention rules.
   * Configure cleanup based on **maximum entry age** (e.g., 30 days, or `0` to disable) and **disk space limits** (e.g., 100GB, or `0` to disable).
 * **Automated Media Transcoding**:
-  * Automatic FFmpeg-powered media conversion on ingestion (e.g., raw camera frames to `JPEG`/`WebP`, audio to `FLAC`, video to `WebM`).
+  * Automatic FFmpeg-powered media conversion on ingestion (e.g., raw camera frames to `JPEG`/`WebP`/`AVIF`, audio to `FLAC`/`Opus`, video to `WebM`/`MP4`).
   * On-the-fly format conversion (`image` and `audio`) and dynamic image resizing (`width`, `height`, `fit`) upon download without modifying the stored original.
-  * Automated preview generation for UI thumbnail viewing.
+  * Automated WebP preview generation for UI thumbnail viewing, plus custom WebP preview upload and management endpoints (`POST`/`PUT`/`DELETE .../preview` or optional `preview` multipart upload).
 * **Hybrid Authentication & RBAC**:
   * Support for **OpenID Connect (OIDC / SSO)** (e.g., Keycloak, Authentik, Okta) with automatic user provisioning.
   * Local **Basic Auth**, **JWT Access/Refresh tokens**, and long-lived **API Keys** with scope restrictions.

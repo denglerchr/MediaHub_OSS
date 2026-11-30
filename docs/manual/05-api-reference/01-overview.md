@@ -39,8 +39,8 @@ Permissions are split into **Global Roles** and **Database-Level Permissions**:
 * `can_view`: Read-only access to view entries, metadata, previews/thumbnails, search results, and database stats for that specific database.
 * `can_create`: Permission to upload new media entries or add previews where none exist in that specific database.
 * `can_edit`: Permission to update existing entry metadata, custom fields, or create/replace entry previews in that database.
-* `can_delete`: Permission to delete media entries or entry previews from that specific database.
-* `can_admin`: Permission to update database settings, rename, manage custom fields, and execute manual housekeeping.
+* `can_delete`: Permission to delete media entries, delete entry previews, or execute manual housekeeping.
+* `can_admin`: Permission to update database settings, rename, and manage custom fields.
 
 ---
 

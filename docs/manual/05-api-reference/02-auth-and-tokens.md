@@ -40,7 +40,8 @@ Exchange an external OpenID Connect authorization code for an internal JWT Acces
   {
     "code": "SplxlOBeZQQYbYS6WxSbIA",
     "redirect_uri": "http://localhost:8080/auth/callback",
-    "code_verifier": "optional_pkce_verifier"
+    "code_verifier": "optional_pkce_verifier",
+    "nonce": "optional_oidc_nonce"
   }
   ```
 

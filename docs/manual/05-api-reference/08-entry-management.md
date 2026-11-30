@@ -46,7 +46,7 @@ Returned for small, synchronous uploads.
   "filesize": 8945000,
   "preview_filesize": 800,
   "mime_type": "audio/flac",
-  "filename": "my_song.wav",
+  "filename": "my_song.flac",
   "status": "ready",
   "media_fields": {
     "duration": 150.2,
@@ -60,7 +60,9 @@ Returned for small, synchronous uploads.
 ```
 
 ### Response Case 2: Asynchronous Processing (`202 Accepted`)
-Returned for large files or queued jobs. The client should poll `GET /api/database/{database_id}/entry/{id}` until `status` becomes `"ready"`.
+Returned for large files (`> max_sync_upload_size`) or queued jobs (`status` is `"processing"` or `"queued"`). Returns a partial metadata object (`database_id`, `id`, `status`, `timestamp`, `created_at`, `updated_at`, `mime_type`, `custom_fields`). The client should poll `GET /api/database/{database_id}/entry/{id}` until `status` becomes `"ready"`.
+
+If all processing slots are occupied and the database queue (`n_max_queued`) is full, the upload is rejected with `503 Service Unavailable`.
 
 ---
 

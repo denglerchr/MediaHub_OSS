@@ -15,7 +15,7 @@ Retrieves a paginated list of system audit log entries.
 
 * **Role Required**: `IsAdmin` (Global)
 * **Query Parameters**:
-  * `limit` (integer, optional): Number of audit records to return.
+  * `limit` (integer, optional): Number of audit records to return (default `30`, maximum `1000`).
   * `offset` (integer, optional): Pagination offset.
   * `order` (string, optional): Sort direction (`asc` or `desc`, default `desc`).
   * `tstart` (integer, optional): Start timestamp filter in milliseconds epoch.
@@ -28,7 +28,7 @@ Retrieves a paginated list of system audit log entries.
   {
     "id": 1042,
     "timestamp": 1780713653123,
-    "action": "delete_entry",
+    "action": "entry.delete",
     "actor": "admin",
     "resource": "01HGFB9Z5W7ABCDEFGHJKMNPQR/entry/10232",
     "details": {
@@ -39,7 +39,7 @@ Retrieves a paginated list of system audit log entries.
   {
     "id": 1041,
     "timestamp": 1780713653123,
-    "action": "user_login",
+    "action": "auth.login",
     "actor": "editor_bob",
     "resource": "system",
     "details": {

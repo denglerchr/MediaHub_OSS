@@ -37,8 +37,8 @@ When files are selected in the upload dialog, MediaHub inspects them locally in 
 MediaHub optimizes memory and disk utilization during uploads using the `max_sync_upload_size` configuration setting (default `4MB`):
 
 * **Synchronous Processing (File Size ≤ `max_sync_upload_size`)**:
-  * Processed entirely in RAM for maximum throughput.
-  * Transcoding and preview creation occur synchronously before returning the API HTTP response.
+  * Buffered in RAM for fast ingestion; transcoding and storing the entry file occur synchronously before returning `201 Created`.
+  * If `create_preview` is enabled (and no custom `preview` part was supplied), automatic preview generation runs asynchronously in the background, returning the entry with `status: "processing"` until the preview finishes.
 * **Asynchronous Processing (File Size > `max_sync_upload_size`)**:
   * Streamed to temporary disk storage.
   * Transcoding runs in a background worker pool (`n_max_queued` configuration).
@@ -55,6 +55,12 @@ curl -X POST "http://localhost:8080/api/database/01HGFB9Z5W7ABCDEFGHJKMNPQR/entr
   -H "Authorization: Bearer srv_your_api_key_here" \
   -F "file=@/path/to/camera_capture.jpg" \
   -F 'metadata={"timestamp": 1780713653123, "filename": "camera_capture.jpg", "custom_fields": {"location": {"latitude": 49.6116, "longitude": 6.1319}, "defect_detected": false}}'
+```
+
+You can also attach an optional custom WebP preview (static or animated, max 128 KiB, max 200 × 200 px) to skip automatic preview generation:
+
+```bash
+  -F "preview=@/path/to/preview.webp;type=image/webp"
 ```
 
 > **Note:** Custom field values must be nested under `custom_fields` — any other keys in the `metadata` JSON are ignored. `COORDINATE` values are objects (`{"latitude": …, "longitude": …}`).

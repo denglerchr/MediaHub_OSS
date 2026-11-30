@@ -20,14 +20,15 @@ MediaHub organizes media assets into logical **Databases**. Each database define
   * `image`: Image assets.
   * `audio`: Audio tracks and microphone recordings.
   * `video`: Video clips.
-  * `generic`: Unstructured files or arbitrary binary documents.
+  * `file`: Unstructured files or arbitrary binary documents.
 
 ### 2. Processing & Transcoding
-* **Create Previews**: Check to generate web thumbnails (`.webp` / `.mp4`) automatically on entry ingestion.
+* **Create Previews**: Check to generate WebP thumbnails (`.webp`) automatically on entry ingestion (supported for `image`, `video`, and `audio` databases).
 * **Auto Conversion**:
-  * Images: `jpeg`, `webp`, `png`, or original.
-  * Audio: `mp3`, `flac`, `wav`, or original.
-  * Video: `mp4`, `webm`, or original.
+  * Images: `image/avif`, `image/jpeg`, `image/webp`, or none (original).
+  * Audio: `audio/flac`, `audio/opus`, or none (original).
+  * Video: `video/mp4`, `video/webm`, or none (original).
+* **Max Queued Entries (`n_max_queued`)**: Maximum number of entries queued for background processing when all FFmpeg worker slots are busy (`0` disables queueing).
 
 ### 3. Housekeeping Configuration
 Background housekeeping runs periodically per database based on these rules:
@@ -50,3 +51,5 @@ You can attach typed custom fields to a database. Every entry uploaded to the da
 
 ### Indexing:
 Check **Is Indexed** when defining a custom field to enable fast index-accelerated filtering (e.g., `confidence_score > 0.85`).
+
+> **Note:** Custom field names cannot collide (case-insensitively) with reserved standard or media field names (`id`, `status`, `timestamp`, `filename`, `filesize`, `mime_type`, `width`, `height`, `duration`, `channels`, `created_at`, `updated_at`, `preview_filesize`).

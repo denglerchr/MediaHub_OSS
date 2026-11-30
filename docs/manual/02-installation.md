@@ -27,7 +27,7 @@ Download a template `config.toml` file [here](https://downloads.swcd.lu/MediaHub
 
 ```bash
 # Download template config.toml
-curl -O https://downloads.swcd.lu/MediaHub/v3.0.0/config.toml
+curl -O https://downloads.swcd.lu/MediaHub/latest/config.toml
 ```
 
 ### 2. Prerequisites
@@ -92,7 +92,7 @@ services:
       - MEDIAHUB_SERVER_HOST=0.0.0.0
       - MEDIAHUB_SERVER_PORT=8080
       - MEDIAHUB_DATABASE_DRIVER=sqlite
-      - MEDIAHUB_DATABASE_SOURCE=mediahub.db
+      - MEDIAHUB_DATABASE_SOURCE=/storage/mediahub.db
       - MEDIAHUB_STORAGE_TYPE=local
       - MEDIAHUB_STORAGE_LOCAL_ROOT=/storage
       - MEDIAHUB_PASSWORD=my-secure-password
@@ -110,6 +110,8 @@ docker/examples/oidc_keycloak/compose.yaml
 
 See [`docker/examples/oidc_keycloak/README.md`](https://github.com/denglerchr/MediaHub_OSS/blob/main/docker/examples/oidc_keycloak/README.md) for setup instructions (including running a local backend/frontend against the Keycloak container), and [Configuration](./03-configuration.md) for the matching `[auth.oidc]` settings.
 
+Additional Docker Compose examples are available under `docker/examples/`, including a minimal setup (`docker/examples/basic/compose.yaml`) and a PostgreSQL + RustFS (S3) stack (`docker/examples/postgres_rustfs/compose.yaml`).
+
 ---
 
 ## 🔒 Recommended Docker Configuration via Environment Variables
@@ -119,6 +121,7 @@ In containerized deployments, **configuring via environment variables** is stron
 Example production environment variables:
 ```bash
 MEDIAHUB_PASSWORD="SuperSecretAdminPassword"
+MEDIAHUB_AUTH_JWT_SECRET="<strong-random-hex-secret>"
 MEDIAHUB_DATABASE_DRIVER="postgres"
 MEDIAHUB_DATABASE_SOURCE="host=postgres user=mediahub password=secret dbname=mediahub port=5432 sslmode=disable"
 MEDIAHUB_STORAGE_TYPE="s3"
@@ -127,3 +130,7 @@ MEDIAHUB_STORAGE_S3_BUCKET="my-production-media-bucket"
 MEDIAHUB_STORAGE_S3_ACCESS_KEY="AKIA..."
 MEDIAHUB_STORAGE_S3_SECRET_KEY="secret..."
 ```
+
+:::note PostgreSQL JWT Secret Requirement
+`MEDIAHUB_AUTH_JWT_SECRET` (or `auth.jwt.secret`) is **required** when `MEDIAHUB_DATABASE_DRIVER="postgres"`. Unlike SQLite deployments (which auto-generate and persist a secret if omitted), the server refuses to start with PostgreSQL unless a JWT secret is explicitly configured, preventing multi-instance JWT split-brain.
+:::

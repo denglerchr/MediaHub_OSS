@@ -36,7 +36,8 @@ Retrieves a list of all databases accessible to the current user (filtered by us
       ],
       "stats": {
         "entry_count": 850,
-        "total_disk_space_bytes": 1234567890
+        "total_disk_space_bytes": 1234567890,
+        "queued_count": 0
       }
     }
   ]

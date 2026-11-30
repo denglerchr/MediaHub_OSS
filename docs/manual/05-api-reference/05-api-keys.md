@@ -21,7 +21,6 @@ Retrieves a list of all active API keys in the system across all user accounts.
   [
     {
       "id": "01J2A3X9D4B5C6E7F8G9H0J1K2",
-      "user_id": "01K3B4Y0E5C6D7F8G9H0J1K2L3",
       "name": "backup_script",
       "key_hint": "srv_...a1b2",
       "scope_view": true,
@@ -68,7 +67,6 @@ Creates a new API key for the specified user account.
   ```json
   {
     "id": "01J2A3X9D4B5C6E7F8G9H0J1K2",
-    "user_id": "01K3B4Y0E5C6D7F8G9H0J1K2L3",
     "name": "backup_script",
     "key_hint": "srv_...a1b2",
     "token": "srv_6b89f8c68c12a4b872b22ad716d9a1b2",
@@ -98,7 +96,6 @@ Retrieves the list of API keys generated for a specific user account.
   [
     {
       "id": "01J2A3X9D4B5C6E7F8G9H0J1K2",
-      "user_id": "01K3B4Y0E5C6D7F8G9H0J1K2L3",
       "name": "backup_script",
       "key_hint": "srv_...a1b2",
       "scope_view": true,

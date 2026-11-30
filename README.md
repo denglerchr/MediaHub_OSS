@@ -1,6 +1,6 @@
-# MediaHub API & Web Interface (upcoming v3.2.1) ✨
+# MediaHub API & Web Interface (v3.3.0) ✨
 
-This open source project provides a HTTP REST API and web frontend for working with images, audio, videos or generic files The software has a dependency on ffmpeg for automatic transcoding of files and metadata extraction.
+This open source project provides a HTTP REST API and web frontend for working with images, audio, videos or generic files. The software has a dependency on ffmpeg for automatic transcoding of files and metadata extraction.
 
 <p align="center">
   <img src="screenshots/Dataflow2.webp" alt="MediaHub" width="600">
@@ -17,7 +17,7 @@ You can find screenshots of what the frontend looks like in the [screenshots](/s
 
 There are some other tools for self-hosted image storage and retrieval available, e.g., you might want to check out Immich, PhotoPrism or LibrePhotos, and there might be others. Those tools focus on providing a replacement for cloud solutions like Google Photos, and organize photos and videos in albums. 
 
-Mediahub is not trying to be a self-hosted replacement for Google Photos, but was developed mainly to serve as part of the backend pipeline for automated picture and audio acquisition and processing systems. It is distinct by these two features:
+Mediahub is not trying to be a self-hosted replacement for Google Photos, but was developed mainly to serve as part of the backend pipeline for automated picture and audio acquisition and processing systems. It is distinct by these three features:
 
 - configurable deletion of old pictures, which is required on edge devices
 - rich and indexed metadata management (e.g., results of an ML pipeline)
@@ -31,13 +31,13 @@ In summary, if you need a place to store your private photos, other solutions mi
 
   * **Database & Storage Flexibility:** Supports both **SQLite** and **PostgreSQL** database drivers, as well as **Local Filesystem** and **S3-compatible API** (MinIO, Wasabi, AWS S3, ...) storage solutions.
   * **Database Management:** Create, list, view details, update housekeeping rules, and delete files managed in databases.
-  * **Dynamic Metadata:** Supports defining custom fields (e.g., `score`, `source`, `defect`) for each database. These fields are stored and indexed for efficient searching.
+  * **Dynamic Metadata:** Supports defining custom fields (e.g., `score`, `source`, `defect`, or `COORDINATE` GPS locations) for each database. These fields are stored and indexed for efficient searching.
   * **Automated Housekeeping:** A background service periodically cleans up files based on configurable age (set to `0` to disable) and disk space limits (set to `0` to disable).
-  * **Media Processing:** Configure databases to automatically transcode media files, e.g., images to Webp, video to Webm or audio files to FLAC.
+  * **Media Processing:** Configure databases to automatically transcode media files (e.g., images to WebP/JPEG/AVIF, video to WebM/MP4, or audio files to FLAC/Opus), request on-the-fly format conversion and image resizing on download, and generate or upload custom WebP previews.
   * **Integrated Web UI:** The Go application serves the Angular frontend from the embedded binary, providing a seamless user experience from a single executable.
   * **Bulk Import & Export:** Export and import your data as zip-files.
-  * **Advanced Entry Search:** The API supports powerful filtering on custom fields with operators like `>`, `<`, `>=`, `<=`, `!=`, and `LIKE` (for wildcard text search).
-  * **Hybrid Authentication:** Supports both **Basic Authentication** (for simple API scripts) and **JWT (JSON Web Tokens)** with Access/Refresh tokens (for the Web UI), protected by role-based access control.
+  * **Advanced Entry Search:** The API supports powerful filtering on custom fields with operators like `>`, `<`, `>=`, `<=`, `!=`, `LIKE` (for wildcard text search), and spatial bounding-box (`in_box`) queries on `COORDINATE` fields.
+  * **Hybrid Authentication:** Supports **Basic Authentication**, **JWT (JSON Web Tokens)** with Access/Refresh tokens, **OpenID Connect (OIDC / SSO)**, and scoped **API Keys / Service Accounts**, protected by role-based access control.
   * **Flexible User Roles:** User roles can be defined on database level, allowing fine grained access control.
   * **Audit Logging:** Optional logging of every action taken by users can be enabled for traceability. 
 
@@ -56,7 +56,7 @@ You can download prebuild binaries for different architectures using the provide
 
 A template `config.toml` file is also available for download [here](https://downloads.swcd.lu/MediaHub/latest/config.toml).
 
-As an alternative, you can run a docker container using the [docker image](https://hub.docker.com/r/denglerchr/mediahub_oss) from Dockerhub. Place your config file in a folder `mediahub_config` and run:
+As an alternative, you can run a docker container using the [docker image](https://hub.docker.com/r/denglerchr/mediahub_oss) from Dockerhub. You can configure the container via environment variables (or optionally mount a custom `config.toml` into `/config` via `-v $(pwd)/mediahub_config:/config`) and run:
 
 ```bash
 docker run -d \
@@ -64,7 +64,7 @@ docker run -d \
   -p 8080:8080 \
   -v $(pwd)/mediahub_storage:/storage \
   -e MEDIAHUB_PASSWORD="your-secure-password" \
-  denglerchr/mediahub_oss:2.1.0
+  denglerchr/mediahub_oss:latest
 ```
 
 -----
@@ -132,11 +132,14 @@ In addition to the web server, the binary includes several maintenance tools acc
 
 ### Database Recovery
 
-If the server crashes during a file upload, some entries may get stuck in a "processing" state. The recovery command scans the database and fixes these inconsistencies.
+If the server crashes during a file upload or deletion, some entries may get stuck in a `"processing"` or `"deleting"` state. The recovery command scans the database to resolve stuck entries, cleans up orphaned files or records, reconciles database statistics, and supports `--dryrun` to preview changes without modifying data.
 
 ```bash
 # Runs the integrity check and fixes stuck entries (does not start the web server)
 ./mediahub recovery
+
+# Preview inconsistencies without applying changes
+./mediahub recovery --dryrun
 ```
 
 ### Database Migrations
@@ -172,8 +175,12 @@ On startup, the application looks for a `config.toml` file in its working direct
 host = "0.0.0.0"   # The host address to bind to
 port = 8080        # Default port (can be overridden by flag/env)
 basepath = "/"     # For the case of a reverse proxy
-max_sync_upload_size = "8MB" # Threshold for switching from RAM to Disk processing
+max_sync_upload_size = "4MB" # Threshold for switching from RAM to Disk processing (default: 4MB)
 # cors_allowed_origins = ["http://localhost:4200"]
+
+[server.processing]
+n_ffmpeg_async = "auto" # Max concurrent async FFmpeg workers ("auto" = n_cores / 2, min 1)
+n_ffmpeg_total = "auto" # Max total concurrent FFmpeg workers ("auto" = n_cores)
 
 [database]
 # Driver: "sqlite" or "postgres"
@@ -199,11 +206,20 @@ retention = "31d" # how long to store the logs in case of "database"
 ffmpeg_path = ""
 ffprobe_path = ""
 
+[auth.oidc]
+enabled = false
+disable_login_page = false
+default_user_rights = "_oidc_user"
+issuer_url = ""
+client_id = ""
+client_secret = ""
+redirect_url = ""
+
 [auth.jwt]
 # Token expiration settings
 access_duration = "5min"
 refresh_duration = "24h"
-# Secret is auto-generated and saved here if missing
+# Required for PostgreSQL; on SQLite auto-generated and saved here if missing
 secret = "..."
 ```
 
@@ -224,6 +240,8 @@ You can override any setting from the `config.toml` file using environment varia
 | `--server-basepath` | `MEDIAHUB_SERVER_BASEPATH` | The base path in case the app is behind a reverse proxy. | `/` |
 | `--server-max-sync-upload` | `MEDIAHUB_SERVER_MAX_SYNC_UPLOAD` | RAM threshold for uploads (e.g., "8MB"). Larger files use disk. | `4MB` |
 | `--server-cors-origins` | `MEDIAHUB_SERVER_CORS_ORIGINS` | Comma-separated list of allowed CORS origins. | `""` |
+| `--server-processing-n-ffmpeg-async` | `MEDIAHUB_SERVER_PROCESSING_N_FFMPEG_ASYNC` | Limit for asynchronous FFmpeg processors (`"auto"` = half CPU cores, min 1). | `"auto"` |
+| `--server-processing-n-ffmpeg-total` | `MEDIAHUB_SERVER_PROCESSING_N_FFMPEG_TOTAL` | Limit for all concurrent FFmpeg processors (sync + async; `"auto"` = CPU cores). | `"auto"` |
 | **Database Settings** `[database]` |  |  |  |
 | `--database-driver` | `MEDIAHUB_DATABASE_DRIVER` | Database driver to use (`sqlite` or `postgres`). | `sqlite` |
 | `--database-source` | `MEDIAHUB_DATABASE_SOURCE` | Path to DB file or connection string. | `mediahub.db` |
@@ -249,7 +267,14 @@ You can override any setting from the `config.toml` file using environment varia
 | **Auth Settings** `[auth]` |  |  |  |
 | `--auth-jwt-access-duration` | `MEDIAHUB_AUTH_JWT_ACCESS_DURATION` | Validity of the JWT. | `"5min"` |
 | `--auth-jwt-refresh-duration` | `MEDIAHUB_AUTH_JWT_REFRESH_DURATION` | Validity of the refresh token. | `"24h"` |
-| `--auth-jwt-secret` | `MEDIAHUB_AUTH_JWT_SECRET` | Secret key for signing JWTs. | `""` |
+| `--auth-jwt-secret` | `MEDIAHUB_AUTH_JWT_SECRET` | Secret key for signing JWTs (required for PostgreSQL; auto-generated on SQLite if omitted). | `""` |
+| `--auth-oidc-enabled` | `MEDIAHUB_AUTH_OIDC_ENABLED` | Toggle OIDC / SSO integration. | `false` |
+| `--auth-oidc-disable-login-page` | `MEDIAHUB_AUTH_OIDC_DISABLE_LOGIN_PAGE` | Hide local login form in frontend UI and redirect to OIDC (`/login?local=1` break-glass bypass). | `false` |
+| `--auth-oidc-default-user-rights` | `MEDIAHUB_AUTH_OIDC_DEFAULT_USER_RIGHTS` | Template username whose permissions are copied to new OIDC users. | `"_oidc_user"` |
+| `--auth-oidc-issuer-url` | `MEDIAHUB_AUTH_OIDC_ISSUER_URL` | OIDC Issuer URL. | `""` |
+| `--auth-oidc-client-id` | `MEDIAHUB_AUTH_OIDC_CLIENT_ID` | OIDC Client ID. | `""` |
+| `--auth-oidc-client-secret` | `MEDIAHUB_AUTH_OIDC_CLIENT_SECRET` | OIDC Client Secret. | `""` |
+| `--auth-oidc-redirect-url` | `MEDIAHUB_AUTH_OIDC_REDIRECT_URL` | OIDC redirect callback URL (must end in `/auth/callback`; defaults to `<origin>/auth/callback`). | `""` |
 
 ### 3\. One-Time Initialization (`--init_config`)
 
@@ -274,6 +299,7 @@ password = "SuperSecretPassword"
 [[user]]
 name = "Bob"
 is_admin = false
+account_type = "local" # Optional: defaults to "local"
 password = "BobsPassword"
 
     # Bob's permissions for ImageDB1
@@ -294,16 +320,32 @@ password = "BobsPassword"
     can_delete = false
     can_admin = false
 
+# 3. Service Account (no password; authenticates via API keys)
+[[user]]
+name = "IngestBot"
+is_admin = false
+account_type = "service_account"
+
+    [[user.permissions]]
+    database_name = "ImageDB1"
+    can_view = true
+    can_create = true
+    can_edit = false
+    can_delete = false
+    can_admin = false
+
 
 # --- Databases ---
 
 [[database]]
 name = "ImageDB1"
 content_type = "image"
+n_max_queued = 5
 config = { create_preview = true, auto_conversion = "image/jpeg" }
 housekeeping = { interval = "1h", disk_space = "100G", max_age = "0" }
 # Custom metadata schema
 custom_fields = [
+    {name = "location", type = "COORDINATE"},
     {name = "latitude", type = "REAL"},
     {name = "longitude", type = "REAL"},
     {name = "description", type = "TEXT", is_indexed=false}
@@ -335,7 +377,7 @@ custom_fields = [
 
 ## 🛠️ Prerequisites for Building
 
-As mentioned you can just use prebuild binaries, but if you want to build the program yourself, you can will need the following.
+As mentioned you can just use prebuild binaries, but if you want to build the program yourself, you will need the following.
 
   * **Go:** Version 1.26 or later (as specified in `go.mod`).
   * **Node.js & npm:** Required for building the frontend.
@@ -417,7 +459,7 @@ The application is a monorepo containing two main parts:
 1.  **Go Backend API (`/cmd`, `/internal`):**
 
       * Provides RESTful API endpoints under `/api/` for managing file "databases" and the entries within them.
-      * Handles file uploads, storage on the filesystem, and metadata management in a local SQLite database.
+      * Handles file uploads, storage on the local filesystem or S3-compatible object storage, and metadata management in SQLite or PostgreSQL.
       * Serves the static files for the Angular frontend, which are embedded directly into the binary.
 
 2.  **Angular Frontend (`/frontend`):**
@@ -432,7 +474,7 @@ The application is a monorepo containing two main parts:
 ## 💼 Support and commercial features
 
 You can use the free version for commercial use cases without any restrictions.
-If you are in need of software support, specific features or similar, please [contact me](denglerchr@gmail.com). 
+If you are in need of software support, specific features or similar, please [contact me](mailto:denglerchr@gmail.com). 
 
 -----
 

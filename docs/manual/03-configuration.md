@@ -30,6 +30,8 @@ Any setting provided as a CLI flag takes precedence over environment variables, 
 | `--server-basepath` | `MEDIAHUB_SERVER_BASEPATH` | `basepath` | Base HTTP path (behind reverse proxy) | `/` |
 | `--server-max-sync-upload`| `MEDIAHUB_SERVER_MAX_SYNC_UPLOAD`| `max_sync_upload_size` | RAM threshold for uploads (e.g. `8MB`). Larger files use disk. | `4MB` |
 | `--server-cors-origins` | `MEDIAHUB_SERVER_CORS_ORIGINS` | `cors_allowed_origins` | Comma-separated list of allowed CORS origins | `""` |
+| `--server-processing-n-ffmpeg-async` | `MEDIAHUB_SERVER_PROCESSING_N_FFMPEG_ASYNC` | `processing.n_ffmpeg_async` | Limit for asynchronous FFmpeg workers (`"auto"` = half CPU cores, min 1) | `"auto"` |
+| `--server-processing-n-ffmpeg-total` | `MEDIAHUB_SERVER_PROCESSING_N_FFMPEG_TOTAL` | `processing.n_ffmpeg_total` | Limit for all concurrent FFmpeg workers (sync + async, `>= n_ffmpeg_async`; `"auto"` = CPU cores) | `"auto"` |
 | **Database Settings** | | `[database]` | | |
 | `--database-driver` | `MEDIAHUB_DATABASE_DRIVER` | `driver` | Database driver (`sqlite` or `postgres`) | `sqlite` |
 | `--database-source` | `MEDIAHUB_DATABASE_SOURCE` | `source` | SQLite filepath or Postgres connection string | `mediahub.db` |
@@ -55,7 +57,7 @@ Any setting provided as a CLI flag takes precedence over environment variables, 
 | **Auth Settings (JWT)** | | `[auth.jwt]` | | |
 | `--auth-jwt-access-duration`| `MEDIAHUB_AUTH_JWT_ACCESS_DURATION`| `access_duration`| JWT access token validity duration | `"5min"` |
 | `--auth-jwt-refresh-duration`| `MEDIAHUB_AUTH_JWT_REFRESH_DURATION`| `refresh_duration`| JWT refresh token validity duration | `"24h"` |
-| `--auth-jwt-secret` | `MEDIAHUB_AUTH_JWT_SECRET` | `secret` | Signing secret (auto-generated if empty) | `""` |
+| `--auth-jwt-secret` | `MEDIAHUB_AUTH_JWT_SECRET` | `secret` | Signing secret (required for PostgreSQL; auto-generated and persisted on SQLite if empty) | `""` |
 | **Auth Settings (OIDC / SSO)** | | `[auth.oidc]` | *(New in v3.2)* | |
 | `--auth-oidc-enabled` | `MEDIAHUB_AUTH_OIDC_ENABLED` | `enabled` | Enable OpenID Connect (OIDC / SSO) integration | `false` |
 | `--auth-oidc-issuer-url` | `MEDIAHUB_AUTH_OIDC_ISSUER_URL` | `issuer_url` | OIDC Issuer URL (e.g. `https://keycloak.example.com/realms/mediahub`) | `""` |
@@ -74,7 +76,12 @@ Any setting provided as a CLI flag takes precedence over environment variables, 
 host = "0.0.0.0"
 port = 8080
 basepath = "/"
-max_sync_upload_size = "8MB"
+max_sync_upload_size = "4MB"
+cors_allowed_origins = []
+
+[server.processing]
+n_ffmpeg_async = "auto"
+n_ffmpeg_total = "auto"
 
 [database]
 driver = "sqlite"
@@ -101,6 +108,7 @@ ffprobe_path = ""
 [auth.jwt]
 access_duration = "5min"
 refresh_duration = "24h"
+# Required for PostgreSQL; on SQLite auto-generated and persisted if empty
 secret = ""
 
 # OpenID Connect (SSO) configuration (New in v3.2)
@@ -172,6 +180,7 @@ account_type = "service_account" # Password not required; authenticates via API 
 [[database]]
 name = "CameraDB"
 content_type = "image"
+n_max_queued = 5
 config = { create_preview = true, auto_conversion = "image/webp" }
 housekeeping = { interval = "1h", disk_space = "100G", max_age = "0" }
 custom_fields = [

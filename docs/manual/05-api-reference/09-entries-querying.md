@@ -17,13 +17,13 @@ Queries a database for a paginated list of entry metadata with time-range filter
 * **Path Parameters**:
   * `database_id` (string, required): Database ULID.
 * **Query Parameters**:
-  * `limit` (integer, optional): Pagination limit.
+  * `limit` (integer, optional): Pagination limit (default `30`, maximum `1000`; values above `1000` return `400 Bad Request`).
   * `offset` (integer, optional): Pagination offset.
   * `order` (string, optional): Sort direction (`asc` or `desc`, default `desc`).
   * `sort_by` (string, optional): Field to sort by (`id`, `timestamp`, `created_at`, `updated_at`, default `timestamp`).
   * `time_field` (string, optional): Field to filter with `tstart`/`tend` (`timestamp`, `created_at`, `updated_at`, default `timestamp`).
-  * `tstart` (integer/string, optional): Start timestamp in milliseconds or ISO8601 string.
-  * `tend` (integer/string, optional): End timestamp in milliseconds or ISO8601 string.
+  * `tstart` (integer, optional): Start timestamp in Unix milliseconds.
+  * `tend` (integer, optional): End timestamp in Unix milliseconds.
   * `idstart` (integer, optional): Inclusive minimum entry ID (`> 0`).
   * `idend` (integer, optional): Inclusive maximum entry ID (`> 0`, must satisfy `idstart <= idend` when both are provided).
 * **Response (`200 OK`)**:
@@ -36,6 +36,7 @@ Queries a database for a paginated list of entry metadata with time-range filter
       "created_at": 1790000500000,
       "updated_at": 1790001000000,
       "filesize": 8945000,
+      "preview_filesize": 800,
       "mime_type": "audio/flac",
       "filename": "a_new_name.flac",
       "status": "ready",
@@ -71,7 +72,7 @@ Executes structured, multi-condition search queries across native and custom met
     }
     ```
     A bounding box crossing the antimeridian (`min_lng > max_lng`) is automatically split into two query regions.
-* **Sorting**: `sort.field` must be a scalar field. Sorting by a `COORDINATE` field returns `400 Bad Request` (2D coordinates have no natural ordering). `pagination.limit` is required.
+* **Sorting**: `sort.field` must be a scalar field. Sorting by a `COORDINATE` field returns `400 Bad Request` (2D coordinates have no natural ordering). `pagination.limit` is required and must be between `1` and `1000`.
 * **Request Body**:
   ```json
   {

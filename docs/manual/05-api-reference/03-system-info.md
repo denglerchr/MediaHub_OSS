@@ -21,12 +21,13 @@ Retrieves general information about the backend service. This endpoint does not 
 ```json
 {
   "service_name": "SWCD MediaHub-API",
-  "version": "3.2.0",
+  "version": "3.3.0",
   "uptime": "2h15m30s",
   "conversion_to": {
-    "image": ["image/jpeg", "image/webp"],
+    "image": ["image/avif", "image/jpeg", "image/webp"],
     "audio": ["audio/flac", "audio/opus"],
-    "video": ["video/mp4", "video/webm"]
+    "video": ["video/mp4", "video/webm"],
+    "file": []
   },
   "oidc": {
     "enabled": false,
@@ -52,3 +53,12 @@ Retrieves general information about the backend service. This endpoint does not 
 ### Error Responses
 
 This public endpoint does not require authentication and is not expected to return client-side validation errors.
+
+---
+
+## `GET /health`
+
+Lightweight public liveness endpoint confirming the HTTP server is running.
+
+* **Role Required**: None (Public)
+* **Response (`200 OK`)**: Plain text `OK`.
