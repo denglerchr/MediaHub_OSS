@@ -590,4 +590,70 @@ describe('EntryDetailModalComponent — FE-012/FE-023/FE-024 regressions', () =>
     expect(closeSpy).not.toHaveBeenCalled();
     expect(component.isLoadingFile).toBeFalse();
   });
+
+  it('shows stored preview thumbnail for generic files when preview_filesize > 0', () => {
+    const pdfWithPreview = { ...makeEntry('application/pdf'), preview_filesize: 3200 } as Entry;
+    getEntryMetaSpy.and.returnValue(of(pdfWithPreview));
+
+    modalService.open(EntryDetailModalComponent.MODAL_ID);
+    selectedEntry$.next(pdfWithPreview);
+    fixture.detectChanges();
+
+    expect(component.mediaKind).toBe('preview');
+    const previewImg: HTMLImageElement | null = fixture.nativeElement.querySelector(
+      'img.stored-preview-image',
+    );
+    expect(previewImg).toBeTruthy();
+    expect(fixture.nativeElement.textContent).not.toContain('No preview available for');
+  });
+
+  it('shows fallback placeholder for generic files when preview_filesize is 0 or absent', () => {
+    const pdfWithoutPreview = { ...makeEntry('application/pdf'), preview_filesize: 0 } as Entry;
+    getEntryMetaSpy.and.returnValue(of(pdfWithoutPreview));
+
+    modalService.open(EntryDetailModalComponent.MODAL_ID);
+    selectedEntry$.next(pdfWithoutPreview);
+    fixture.detectChanges();
+
+    expect(component.mediaKind).toBe('fallback');
+    expect(fixture.nativeElement.querySelector('img.stored-preview-image')).toBeNull();
+    expect(fixture.nativeElement.textContent).toContain('No preview available for application/pdf');
+  });
+
+  it('shows stored preview thumbnail for non-streamable media when preview_filesize > 0', () => {
+    const aviWithPreview = { ...makeEntry('video/x-msvideo'), preview_filesize: 4500 } as Entry;
+    getEntryMetaSpy.and.returnValue(of(aviWithPreview));
+
+    modalService.open(EntryDetailModalComponent.MODAL_ID);
+    selectedEntry$.next(aviWithPreview);
+    fixture.detectChanges();
+
+    expect(component.mediaKind).toBe('preview');
+    expect(fixture.nativeElement.querySelector('img.stored-preview-image')).toBeTruthy();
+    expect(fixture.nativeElement.querySelector('video')).toBeNull();
+  });
+
+  it('degrades to fallback when stored preview fails to load and resets failure state on next entry', () => {
+    const pdf1 = { ...makeEntry('application/pdf'), id: 7, preview_filesize: 3200 } as Entry;
+    getEntryMetaSpy.and.returnValue(of(pdf1));
+
+    modalService.open(EntryDetailModalComponent.MODAL_ID);
+    selectedEntry$.next(pdf1);
+    fixture.detectChanges();
+
+    expect(component.mediaKind).toBe('preview');
+    component.onPreviewFallbackError();
+    fixture.detectChanges();
+
+    expect(component.mediaKind).toBe('fallback');
+    expect(fixture.nativeElement.textContent).toContain('No preview available for application/pdf');
+
+    const pdf2 = { ...makeEntry('application/pdf'), id: 8, preview_filesize: 2800 } as Entry;
+    getEntryMetaSpy.and.returnValue(of(pdf2));
+    selectedEntry$.next(pdf2);
+    fixture.detectChanges();
+
+    expect(component.previewFallbackFailed).toBeFalse();
+    expect(component.mediaKind).toBe('preview');
+  });
 });

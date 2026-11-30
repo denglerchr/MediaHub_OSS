@@ -36,6 +36,19 @@
           style="max-width: 100%; max-height: 400px; display: block; margin: 0 auto"
         ></video>
 
+        <div *ngSwitchCase="'preview'" class="generic-file-preview">
+          <img
+            [secureSrc]="previewUrl"
+            (imageError)="onPreviewFallbackError()"
+            class="stored-preview-image"
+            alt="Preview for {{ entryForMetadata.filename || entryForMetadata.id }}"
+          />
+          <p class="small text-muted">
+            Preview thumbnail for {{ entryForMetadata.mime_type || 'Unknown' }}. Use the download
+            button below to view the full file locally.
+          </p>
+        </div>
+
         <div *ngSwitchDefault class="generic-file-preview">
           <img src="assets/icons/file-icon.svg" class="file-icon" alt="File Icon" />
           <p class="mt-2 text-muted fw-bold">

@@ -79,6 +79,7 @@ export class EntryDetailModalComponent implements OnInit, OnDestroy {
 
   public currentUser$: Observable<User | null>;
   public previewUrl: string | null = null;
+  public previewFallbackFailed = false;
 
   public currentDatabase: Database | null = null;
 
@@ -162,6 +163,7 @@ export class EntryDetailModalComponent implements OnInit, OnDestroy {
 
                   this.fileUrl = null;
                   this.previewUrl = null;
+                  this.previewFallbackFailed = false;
                   this.isLoadingFile = true;
                   this.loadError = false;
                   this.isDownloading = false;
@@ -277,6 +279,7 @@ export class EntryDetailModalComponent implements OnInit, OnDestroy {
     this.currentStreamUrl = null;
     this.fileUrl = null;
     this.previewUrl = null;
+    this.previewFallbackFailed = false;
     this.isLoadingFile = true;
     this.loadError = false;
     this.isDownloading = false;
@@ -405,24 +408,37 @@ export class EntryDetailModalComponent implements OnInit, OnDestroy {
     this.mediaController.restorePlaybackPosition(event.target as HTMLMediaElement | null);
   }
 
+  public onPreviewFallbackError(): void {
+    this.previewFallbackFailed = true;
+  }
+
   /**
    * FE-011: download via HttpClient + blob/object URL instead of linking the
    * tokenized media URL — the token must not land in browser history or download
    * metadata (it is sent as an Authorization header instead).
    */
-  public get mediaKind(): 'image' | 'video' | 'audio' | 'fallback' {
-    if (!this.fileUrl || !this.entryForMetadata) {
+  public get mediaKind(): 'image' | 'video' | 'audio' | 'preview' | 'fallback' {
+    if (!this.entryForMetadata) {
       return 'fallback';
     }
-    const mime = this.entryForMetadata.mime_type || '';
-    if (mime.startsWith('image/')) {
-      return 'image';
+    if (this.fileUrl) {
+      const mime = this.entryForMetadata.mime_type || '';
+      if (mime.startsWith('image/')) {
+        return 'image';
+      }
+      if (mime.startsWith('video/')) {
+        return 'video';
+      }
+      if (mime.startsWith('audio/') || mime === 'application/ogg') {
+        return 'audio';
+      }
     }
-    if (mime.startsWith('video/')) {
-      return 'video';
-    }
-    if (mime.startsWith('audio/') || mime === 'application/ogg') {
-      return 'audio';
+    if (
+      this.previewUrl &&
+      (this.entryForMetadata.preview_filesize ?? 0) > 0 &&
+      !this.previewFallbackFailed
+    ) {
+      return 'preview';
     }
     return 'fallback';
   }
