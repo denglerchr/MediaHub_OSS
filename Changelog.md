@@ -3,6 +3,7 @@
 Features:
 - add `idstart` and `idend` query parameters to `GET /api/database/{database_id}/entries`
 - add preview upload endpoint
+- allow sorting databases in the frontend
 
 Bug fixes:
 - fix regression for display of timestamps <1970
