@@ -34,7 +34,7 @@
 }
 .toggle-btn.active {
   color: var(--text-primary);
-  background-color: var(--item-bg-active);
+  background-color: var(--button-primary-bg);
 }
 .toggle-btn:first-child {
   border-right: 1px solid var(--border-color-light);

@@ -62,13 +62,6 @@ html {
   --input-border: #4a5568;
   --input-focus-border: #4299e1;
 
-  --segmented-bg: var(--input-bg);
-  --segmented-border: var(--input-border);
-  --segmented-active-bg: var(--button-primary-bg);
-  --segmented-active-text: var(--text-primary);
-  --segmented-text: var(--text-secondary);
-  --segmented-hover-bg: var(--item-bg-hover);
-
   --font-family-sans:
     'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial,
     sans-serif;

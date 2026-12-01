@@ -21,6 +21,9 @@ import { Router } from '@angular/router';
 import { SecureImageDirective } from '../../../shared/directives/secure-image.directive';
 import { FormatBytesPipe } from '../../../shared/pipes/format-bytes.pipe';
 
+export type OverviewSortMode = 'name' | 'type' | 'latest';
+export const OVERVIEW_SORT_STORAGE_KEY = 'mediahub_overview_sort';
+
 @Component({
   selector: 'app-overview-page',
   templateUrl: './overview-page.component.html',
@@ -30,12 +33,25 @@ import { FormatBytesPipe } from '../../../shared/pipes/format-bytes.pipe';
   imports: [CommonModule, SecureImageDirective, FormatBytesPipe],
 })
 export class OverviewPageComponent implements OnInit, OnDestroy {
+  private static readonly CONTENT_TYPE_ORDER: Record<string, number> = {
+    image: 0,
+    video: 1,
+    audio: 2,
+    file: 3,
+  };
+
+  public sortMode: OverviewSortMode = this.loadSortMode();
   public databases: Database[] = [];
   public currentUser: User | null = null;
   public dbPreviews: Record<string, string> = {};
   public failedPreviews = new Set<string>();
   public adminAccessByDbId: Record<string, boolean> = {};
   public dbIconsById: Record<string, string> = {};
+
+  private rawDatabases: Database[] = [];
+  private latestCreatedAtByDbId: Record<string, number> = {};
+  private isLaunchingPreviews = false;
+  private needsSortAfterPreviews = false;
 
   // FE-034: the entry_count each preview was derived from — databases$ emits on
   // unrelated updates and used to re-issue one searchEntries call per database on
@@ -58,16 +74,21 @@ export class OverviewPageComponent implements OnInit, OnDestroy {
   ngOnInit(): void {
     this.authService.currentUser$.pipe(takeUntilDestroyed(this.destroyRef)).subscribe((user) => {
       this.currentUser = user;
+      this.syncLatestTimestampsFromCache();
+      this.applySort();
       this.updateDbMetadata();
+      this.loadPreviews();
       this.cdr.markForCheck();
     });
 
     this.databaseService.databases$
       .pipe(takeUntilDestroyed(this.destroyRef))
       .subscribe((databases) => {
-        this.databases = databases || [];
-        this.updateDbMetadata();
+        this.rawDatabases = databases || [];
         this.pruneRemovedDatabases();
+        this.syncLatestTimestampsFromCache();
+        this.applySort();
+        this.updateDbMetadata();
         this.loadPreviews();
         this.cdr.markForCheck();
       });
@@ -85,6 +106,134 @@ export class OverviewPageComponent implements OnInit, OnDestroy {
     this.previewSubs.clear();
   }
 
+  public onSortModeChange(event: Event): void {
+    const value = (event.target as HTMLSelectElement).value;
+    if (value === 'name' || value === 'type' || value === 'latest') {
+      this.setSortMode(value);
+    }
+  }
+
+  public setSortMode(mode: OverviewSortMode): void {
+    if (this.sortMode === mode) {
+      return;
+    }
+    this.sortMode = mode;
+    this.saveSortMode(mode);
+    this.applySort();
+    this.cdr.markForCheck();
+  }
+
+  private loadSortMode(): OverviewSortMode {
+    try {
+      const saved = localStorage.getItem(OVERVIEW_SORT_STORAGE_KEY);
+      if (saved === 'name' || saved === 'type' || saved === 'latest') {
+        return saved;
+      }
+    } catch {
+      // Ignore storage access errors (e.g., restricted environments)
+    }
+    return 'name';
+  }
+
+  private saveSortMode(mode: OverviewSortMode): void {
+    try {
+      localStorage.setItem(OVERVIEW_SORT_STORAGE_KEY, mode);
+    } catch {
+      // Ignore storage access errors
+    }
+  }
+
+  private syncLatestTimestampsFromCache(): void {
+    for (const db of this.rawDatabases) {
+      const canView = this.authService.hasDatabasePermission(db.id, 'can_view');
+      const entryCount = db.stats?.entry_count ?? 0;
+
+      if (!canView || entryCount <= 0) {
+        delete this.latestCreatedAtByDbId[db.id];
+        if (entryCount <= 0) {
+          this.databaseService.clearLatestEntryCreatedAt(db.id);
+        }
+        continue;
+      }
+
+      if (this.latestCreatedAtByDbId[db.id] === undefined) {
+        const cached = this.databaseService.getLatestEntryCreatedAt(db.id);
+        if (cached !== undefined && Number.isFinite(cached)) {
+          this.latestCreatedAtByDbId[db.id] = cached;
+        }
+      }
+    }
+  }
+
+  private compareByName(a: Database, b: Database): number {
+    const baseCmp = a.name.localeCompare(b.name, undefined, { sensitivity: 'base' });
+    if (baseCmp !== 0) {
+      return baseCmp;
+    }
+    const exactCmp = a.name.localeCompare(b.name);
+    if (exactCmp !== 0) {
+      return exactCmp;
+    }
+    return a.id.localeCompare(b.id);
+  }
+
+  private compareByType(a: Database, b: Database): number {
+    const rankA = OverviewPageComponent.CONTENT_TYPE_ORDER[a.content_type] ?? 99;
+    const rankB = OverviewPageComponent.CONTENT_TYPE_ORDER[b.content_type] ?? 99;
+    if (rankA !== rankB) {
+      return rankA - rankB;
+    }
+    if (rankA === 99 && a.content_type !== b.content_type) {
+      return a.content_type.localeCompare(b.content_type);
+    }
+    return this.compareByName(a, b);
+  }
+
+  private compareByLatest(a: Database, b: Database): number {
+    const tsA = this.latestCreatedAtByDbId[a.id];
+    const tsB = this.latestCreatedAtByDbId[b.id];
+    const hasA = typeof tsA === 'number' && Number.isFinite(tsA);
+    const hasB = typeof tsB === 'number' && Number.isFinite(tsB);
+
+    if (hasA && hasB) {
+      if (tsB !== tsA) {
+        return tsB - tsA;
+      }
+      return this.compareByName(a, b);
+    }
+    if (hasA !== hasB) {
+      return hasA ? -1 : 1;
+    }
+    return this.compareByName(a, b);
+  }
+
+  private applySort(): void {
+    const sorted = [...this.rawDatabases];
+    sorted.sort((a, b) => {
+      switch (this.sortMode) {
+        case 'type':
+          return this.compareByType(a, b);
+        case 'latest':
+          return this.compareByLatest(a, b);
+        case 'name':
+        default:
+          return this.compareByName(a, b);
+      }
+    });
+    this.databases = sorted;
+  }
+
+  private flushPendingSort(): void {
+    if (this.isLaunchingPreviews || this.previewSubs.size > 0 || !this.needsSortAfterPreviews) {
+      return;
+    }
+    this.needsSortAfterPreviews = false;
+    if (this.sortMode === 'latest') {
+      this.applySort();
+      this.cdr.markForCheck();
+    }
+  }
+
   private updateDbMetadata(): void {
     const adminAccess: Record<string, boolean> = {};
     const icons: Record<string, string> = {};
@@ -97,11 +246,17 @@ export class OverviewPageComponent implements OnInit, OnDestroy {
   }
 
   private pruneRemovedDatabases(): void {
-    const activeIds = new Set(this.databases.map((db) => db.id));
+    const activeIds = new Set(this.rawDatabases.map((db) => db.id));
 
     for (const dbId of Object.keys(this.dbPreviews)) {
       if (!activeIds.has(dbId)) {
         delete this.dbPreviews[dbId];
+      }
+    }
+
+    for (const dbId of Object.keys(this.latestCreatedAtByDbId)) {
+      if (!activeIds.has(dbId)) {
+        delete this.latestCreatedAtByDbId[dbId];
       }
     }
 
@@ -133,79 +288,119 @@ export class OverviewPageComponent implements OnInit, OnDestroy {
     }
   }
 
+  private clearPreviewState(dbId: string, clearServiceCache: boolean): void {
+    this.cancelPreviewSub(dbId);
+    delete this.dbPreviews[dbId];
+    delete this.latestCreatedAtByDbId[dbId];
+    if (clearServiceCache) {
+      this.databaseService.clearLatestEntryCreatedAt(dbId);
+    }
+    this.previewSearchCounts.delete(dbId);
+    this.failedPreviews.delete(dbId);
+  }
+
   private loadPreviews(): void {
-    for (const db of this.databases) {
-      if (!this.authService.hasDatabasePermission(db.id, 'can_view')) {
+    this.isLaunchingPreviews = true;
+    try {
+      for (const db of this.rawDatabases) {
+        if (!this.authService.hasDatabasePermission(db.id, 'can_view')) {
+          this.clearPreviewState(db.id, false);
+          continue;
+        }
+
+        const entryCount = db.stats?.entry_count ?? 0;
+        if (entryCount <= 0) {
+          this.clearPreviewState(db.id, true);
+          continue;
+        }
+
+        // FE-034: only re-query the latest entry when the count actually changed.
+        if (this.previewSearchCounts.get(db.id) === entryCount) {
+          continue;
+        }
+        this.previewSearchCounts.set(db.id, entryCount);
+
         this.cancelPreviewSub(db.id);
-        continue;
+
+        let sub: Subscription | null = null;
+        const subscribedDbId = db.id;
+        const isStale = (): boolean =>
+          (sub !== null && this.previewSubs.get(subscribedDbId) !== sub) ||
+          !this.rawDatabases.some((d) => d.id === subscribedDbId);
+
+        // Query the latest entry by creation time to use as preview and sort timestamp
+        sub = this.entryService
+          .searchEntries(
+            db.id,
+            {
+              pagination: { limit: 1 },
+              sort: { field: 'created_at', direction: 'desc' },
+            },
+            { silent: true },
+          )
+          .pipe(
+            takeUntilDestroyed(this.destroyRef),
+            finalize(() => {
+              if (sub && this.previewSubs.get(subscribedDbId) === sub) {
+                this.previewSubs.delete(subscribedDbId);
+              }
+              this.flushPendingSort();
+            }),
+          )
+          .subscribe({
+            next: (entries) => {
+              if (isStale()) {
+                return;
+              }
+              if (entries && entries.length > 0) {
+                const latestEntry = entries[0];
+                if ((latestEntry.preview_filesize ?? 0) > 0) {
+                  this.dbPreviews[db.id] = this.entryService.getEntryPreviewUrl(
+                    db.id,
+                    latestEntry.id,
+                  );
+                } else {
+                  delete this.dbPreviews[db.id];
+                }
+                this.failedPreviews.delete(db.id);
+
+                if (
+                  typeof latestEntry.created_at === 'number' &&
+                  Number.isFinite(latestEntry.created_at)
+                ) {
+                  if (this.latestCreatedAtByDbId[db.id] !== latestEntry.created_at) {
+                    this.needsSortAfterPreviews = true;
+                  }
+                  this.latestCreatedAtByDbId[db.id] = latestEntry.created_at;
+                  this.databaseService.setLatestEntryCreatedAt(db.id, latestEntry.created_at);
+                }
+              } else {
+                delete this.dbPreviews[db.id];
+                if (this.latestCreatedAtByDbId[db.id] !== undefined) {
+                  this.needsSortAfterPreviews = true;
+                }
+                delete this.latestCreatedAtByDbId[db.id];
+                this.databaseService.clearLatestEntryCreatedAt(db.id);
+              }
+              this.cdr.markForCheck();
+            },
+            error: (err) => {
+              if (isStale()) {
+                return;
+              }
+              this.previewSearchCounts.delete(db.id);
+              console.error(`Failed to load latest entry for database ${db.name}`, err);
+              this.cdr.markForCheck();
+            },
+          });
+
+        if (!sub.closed) {
+          this.previewSubs.set(db.id, sub);
+        }
       }
-
-      const entryCount = db.stats?.entry_count ?? 0;
-      if (entryCount <= 0) {
-        this.cancelPreviewSub(db.id);
-        delete this.dbPreviews[db.id];
-        this.previewSearchCounts.delete(db.id);
-        this.failedPreviews.delete(db.id);
-        continue;
-      }
-
-      // FE-034: only re-query the latest entry when the count actually changed.
-      if (this.previewSearchCounts.get(db.id) === entryCount) {
-        continue;
-      }
-      this.previewSearchCounts.set(db.id, entryCount);
-
-      this.cancelPreviewSub(db.id);
-
-      let sub: Subscription | null = null;
-      const subscribedDbId = db.id;
-      const isStale = (): boolean =>
-        (sub !== null && this.previewSubs.get(subscribedDbId) !== sub) ||
-        !this.databases.some((d) => d.id === subscribedDbId);
-
-      // Query the latest entry to use as preview
-      sub = this.entryService
-        .searchEntries(
-          db.id,
-          {
-            pagination: { limit: 1 },
-            sort: { field: 'timestamp', direction: 'desc' },
-          },
-          { silent: true },
-        )
-        .pipe(
-          takeUntilDestroyed(this.destroyRef),
-          finalize(() => {
-            if (sub && this.previewSubs.get(subscribedDbId) === sub) {
-              this.previewSubs.delete(subscribedDbId);
-            }
-          }),
-        )
-        .subscribe({
-          next: (entries) => {
-            if (isStale()) {
-              return;
-            }
-            if (entries && entries.length > 0) {
-              const latestEntry = entries[0];
-              this.dbPreviews[db.id] = this.entryService.getEntryPreviewUrl(db.id, latestEntry.id);
-              this.failedPreviews.delete(db.id);
-            }
-            this.cdr.markForCheck();
-          },
-          error: (err) => {
-            if (isStale()) {
-              return;
-            }
-            this.previewSearchCounts.delete(db.id);
-            console.error(`Failed to load latest entry for database ${db.name}`, err);
-            this.cdr.markForCheck();
-          },
-        });
-
-      if (!sub.closed) {
-        this.previewSubs.set(db.id, sub);
-      }
+    } finally {
+      this.isLaunchingPreviews = false;
+      this.flushPendingSort();
     }
   }
 

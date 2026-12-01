@@ -29,6 +29,63 @@
   font-size: var(--text-base);
 }
 
+.header-actions {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  flex-wrap: wrap;
+}
+
+.sort-control {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+}
+
+.sort-select {
+  appearance: none;
+  -webkit-appearance: none;
+  background-color: var(--content-bg);
+  border: 1px solid var(--border-color-light);
+  border-radius: 0.375rem;
+  color: var(--text-secondary);
+  font-family: inherit;
+  font-size: 0.85rem;
+  font-weight: 500;
+  padding: 0.5rem 2rem 0.5rem 0.75rem;
+  cursor: pointer;
+  transition:
+    background-color 0.2s ease,
+    border-color 0.2s ease,
+    color 0.2s ease;
+}
+
+.sort-select:hover {
+  background-color: var(--item-bg);
+  color: var(--text-primary);
+}
+
+.sort-select:focus {
+  outline: none;
+}
+
+.sort-select:focus-visible {
+  outline: 2px solid var(--input-focus-border);
+  outline-offset: 2px;
+}
+
+.sort-select option {
+  background-color: var(--content-bg);
+  color: var(--text-primary);
+}
+
+.sort-chevron {
+  position: absolute;
+  right: 0.65rem;
+  color: var(--text-muted);
+  pointer-events: none;
+}
+
 /* Database Grid */
 .db-grid {
   display: grid;
@@ -195,7 +252,6 @@
 /* Settings Gear button */
 .db-settings-btn {
   background: none;
-  border: none;
   padding: 0.5rem; /* increased from 0.375rem */
   cursor: pointer;
   display: inline-flex;
@@ -253,6 +309,17 @@
   .overview-header {
     flex-direction: column;
     align-items: flex-start;
+  }
+  .header-actions {
+    width: 100%;
+    flex-direction: column;
+    align-items: stretch;
+  }
+  .sort-control {
+    width: 100%;
+  }
+  .sort-select {
+    width: 100%;
   }
   .create-db-btn {
     width: 100%;

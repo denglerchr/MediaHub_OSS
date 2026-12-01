@@ -412,6 +412,14 @@ export class EntryDetailModalComponent implements OnInit, OnDestroy {
     this.previewFallbackFailed = true;
   }
 
+  public get showAudioWaveform(): boolean {
+    return (
+      !!this.previewUrl &&
+      (this.entryForMetadata?.preview_filesize ?? 0) > 0 &&
+      !this.previewFallbackFailed
+    );
+  }
+
   /**
    * FE-011: download via HttpClient + blob/object URL instead of linking the
    * tokenized media URL — the token must not land in browser history or download
@@ -433,11 +441,7 @@ export class EntryDetailModalComponent implements OnInit, OnDestroy {
         return 'audio';
       }
     }
-    if (
-      this.previewUrl &&
-      (this.entryForMetadata.preview_filesize ?? 0) > 0 &&
-      !this.previewFallbackFailed
-    ) {
+    if (this.showAudioWaveform) {
       return 'preview';
     }
     return 'fallback';

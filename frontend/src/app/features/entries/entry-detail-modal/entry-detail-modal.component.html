@@ -11,7 +11,9 @@
 
         <div *ngSwitchCase="'audio'" class="audio-preview-wrapper">
           <img
+            *ngIf="showAudioWaveform"
             [secureSrc]="previewUrl"
+            (imageError)="onPreviewFallbackError()"
             class="audio-waveform"
             alt="Waveform for {{ entryForMetadata.id }}"
           />
@@ -33,7 +35,6 @@
           class="preview-video"
           (error)="onMediaError($event)"
           (loadedmetadata)="onMediaLoadedMetadata($event)"
-          style="max-width: 100%; max-height: 400px; display: block; margin: 0 auto"
         ></video>
 
         <div *ngSwitchCase="'preview'" class="generic-file-preview">
@@ -43,7 +44,7 @@
             class="stored-preview-image"
             alt="Preview for {{ entryForMetadata.filename || entryForMetadata.id }}"
           />
-          <p class="small text-muted">
+          <p class="preview-caption text-muted">
             Preview thumbnail for {{ entryForMetadata.mime_type || 'Unknown' }}. Use the download
             button below to view the full file locally.
           </p>
@@ -51,29 +52,23 @@
 
         <div *ngSwitchDefault class="generic-file-preview">
           <img src="assets/icons/file-icon.svg" class="file-icon" alt="File Icon" />
-          <p class="mt-2 text-muted fw-bold">
+          <p class="preview-empty-title text-muted">
             No preview available for {{ entryForMetadata.mime_type || 'Unknown' }}
           </p>
-          <p class="small text-muted">Use the download button below to view this file locally.</p>
+          <p class="preview-caption text-muted">
+            Use the download button below to view this file locally.
+          </p>
         </div>
       </div>
 
-      <div
-        *ngIf="isLoadingFile && !loadError"
-        class="loading-placeholder d-flex flex-column align-items-center justify-content-center"
-        style="min-height: 200px"
-      >
-        <div class="spinner mb-2" aria-hidden="true"></div>
-        <p class="text-muted fw-bold">Loading media...</p>
+      <div *ngIf="isLoadingFile && !loadError" class="loading-placeholder">
+        <div class="spinner" aria-hidden="true"></div>
+        <p class="text-muted">Loading media...</p>
       </div>
 
       <!-- FE-012: explicit error state with retry instead of a forever-spinning modal. -->
-      <div
-        *ngIf="loadError"
-        class="loading-placeholder d-flex flex-column align-items-center justify-content-center"
-        style="min-height: 200px"
-      >
-        <p class="text-muted fw-bold">Could not load this entry. Please check your connection.</p>
+      <div *ngIf="loadError" class="loading-placeholder">
+        <p class="text-muted">Could not load this entry. Please check your connection.</p>
         <button type="button" class="btn btn-primary" (click)="retryLoad()">Retry</button>
       </div>
     </div>

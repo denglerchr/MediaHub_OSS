@@ -656,4 +656,29 @@ describe('EntryDetailModalComponent — FE-012/FE-023/FE-024 regressions', () =>
     expect(component.previewFallbackFailed).toBeFalse();
     expect(component.mediaKind).toBe('preview');
   });
+
+  it('renders audio waveform only when preview_filesize > 0 and hides it on image error', () => {
+    const audioNoPreview = { ...makeEntry('audio/mpeg'), preview_filesize: 0 } as Entry;
+    getEntryMetaSpy.and.returnValue(of(audioNoPreview));
+
+    modalService.open(EntryDetailModalComponent.MODAL_ID);
+    selectedEntry$.next(audioNoPreview);
+    fixture.detectChanges();
+
+    expect(component.mediaKind).toBe('audio');
+    expect(fixture.nativeElement.querySelector('img.audio-waveform')).toBeNull();
+    expect(fixture.nativeElement.querySelector('audio')).toBeTruthy();
+
+    const audioWithPreview = { ...makeEntry('audio/mpeg'), id: 8, preview_filesize: 2400 } as Entry;
+    getEntryMetaSpy.and.returnValue(of(audioWithPreview));
+    selectedEntry$.next(audioWithPreview);
+    fixture.detectChanges();
+
+    expect(component.mediaKind).toBe('audio');
+    expect(fixture.nativeElement.querySelector('img.audio-waveform')).toBeTruthy();
+
+    component.onPreviewFallbackError();
+    fixture.detectChanges();
+    expect(fixture.nativeElement.querySelector('img.audio-waveform')).toBeNull();
+  });
 });

@@ -42,6 +42,7 @@ export class DatabaseService {
   public selectedDatabase$ = this.selectedDatabaseSubject.asObservable();
   private selectRequestSeq = 0;
   private listRequestSeq = 0;
+  private latestEntryCreatedAtByDbId = new Map<string, number>();
   private readonly destroyRef = inject(DestroyRef);
 
   constructor(
@@ -53,6 +54,7 @@ export class DatabaseService {
     this.authService?.sessionCleared$?.pipe(takeUntilDestroyed(this.destroyRef)).subscribe(() => {
       this.listRequestSeq++;
       this.selectRequestSeq++;
+      this.latestEntryCreatedAtByDbId.clear();
       this.databasesSubject.next([]);
       this.selectedDatabaseSubject.next(null);
     });
@@ -68,6 +70,12 @@ export class DatabaseService {
     return this.http.get<Database[]>(`${this.apiUrl}/databases`).pipe(
       tap((databases) => {
         if (seq === this.listRequestSeq) {
+          const activeIds = new Set(databases.map((db) => db.id));
+          for (const dbId of Array.from(this.latestEntryCreatedAtByDbId.keys())) {
+            if (!activeIds.has(dbId)) {
+              this.latestEntryCreatedAtByDbId.delete(dbId);
+            }
+          }
           this.databasesSubject.next(databases);
         }
       }),
@@ -181,6 +189,7 @@ export class DatabaseService {
         // Utilizing the backend's explicit message string for the notification
         this.notificationService.showSuccess(res.message);
 
+        this.latestEntryCreatedAtByDbId.delete(id);
         if (this.selectedDatabaseSubject.value?.id === id) {
           this.selectedDatabaseSubject.next(null);
         }
@@ -188,6 +197,18 @@ export class DatabaseService {
       }),
       catchApiError(this.notificationService, { notFoundResource: 'Database' }),
     );
+  }
+
+  public getLatestEntryCreatedAt(dbId: string): number | undefined {
+    return this.latestEntryCreatedAtByDbId.get(dbId);
+  }
+
+  public setLatestEntryCreatedAt(dbId: string, createdAt: number): void {
+    this.latestEntryCreatedAtByDbId.set(dbId, createdAt);
+  }
+
+  public clearLatestEntryCreatedAt(dbId: string): void {
+    this.latestEntryCreatedAtByDbId.delete(dbId);
   }
 
   /**

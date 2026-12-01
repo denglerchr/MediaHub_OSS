@@ -155,6 +155,7 @@ func (r *PostgresRepository) GetDatabase(ctx context.Context, dbID repo.ULID) (r
 func (r *PostgresRepository) GetDatabases(ctx context.Context) ([]repo.Database, error) {
 	query, args, err := r.Builder.Select("id", "name", "content_type", "hk_interval", "hk_disk_space", "hk_max_age", "create_preview", "auto_conversion", "n_max_queued", "hk_last_run", "entry_count", "total_disk_space_bytes", "queued_count").
 		From("databases").
+		OrderBy("LOWER(name) ASC", "name ASC", "id ASC").
 		ToSql()
 	if err != nil {
 		return nil, fmt.Errorf("failed to build select query: %w", err)
