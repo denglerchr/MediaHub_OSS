@@ -22,6 +22,7 @@ import (
 // @Failure 404 {object} utils.ErrorResponse "Database not found"
 // @Failure 500 {object} utils.ErrorResponse "Failed to calculate stats"
 // @Security BasicAuth
+// @Security BearerAuth
 // @Router /database/{database_id} [get]
 func (h *DatabaseHandler) GetDatabase(w http.ResponseWriter, r *http.Request) {
 	var ctx = r.Context()
@@ -60,6 +61,7 @@ func (h *DatabaseHandler) GetDatabase(w http.ResponseWriter, r *http.Request) {
 // @Success 200 {array} DatabaseResponse "Returns an empty array if no databases exist"
 // @Failure 500 {object} utils.ErrorResponse "Failed to retrieve databases"
 // @Security BasicAuth
+// @Security BearerAuth
 // @Router /databases [get]
 func (h *DatabaseHandler) GetDatabases(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
@@ -130,6 +132,7 @@ func (h *DatabaseHandler) GetDatabases(w http.ResponseWriter, r *http.Request) {
 // @Failure 409 {object} utils.ErrorResponse "Database name already in use"
 // @Failure 500 {object} utils.ErrorResponse "Failed to create database or storage folder"
 // @Security BasicAuth
+// @Security BearerAuth
 // @Router /database [post]
 func (h *DatabaseHandler) CreateDatabase(w http.ResponseWriter, r *http.Request) {
 	var payload DatabaseCreatePayload
@@ -194,6 +197,7 @@ func (h *DatabaseHandler) CreateDatabase(w http.ResponseWriter, r *http.Request)
 // @Failure 404 {object} utils.ErrorResponse "Database not found"
 // @Failure 500 {object} utils.ErrorResponse "Failed to update database"
 // @Security BasicAuth
+// @Security BearerAuth
 // @Router /database/{database_id} [put]
 func (h *DatabaseHandler) UpdateDatabase(w http.ResponseWriter, r *http.Request) {
 
@@ -265,6 +269,7 @@ func (h *DatabaseHandler) UpdateDatabase(w http.ResponseWriter, r *http.Request)
 // @Failure 404 {object} utils.ErrorResponse "Database not found"
 // @Failure 500 {object} utils.ErrorResponse "Failed to delete database record or folder"
 // @Security BasicAuth
+// @Security BearerAuth
 // @Router /database/{database_id} [delete]
 func (h *DatabaseHandler) DeleteDatabase(w http.ResponseWriter, r *http.Request) {
 	var ctx = r.Context()
@@ -313,6 +318,7 @@ func (h *DatabaseHandler) DeleteDatabase(w http.ResponseWriter, r *http.Request)
 // @Failure 409 {object} utils.ErrorResponse "Lock not acquired"
 // @Failure 500 {object} utils.ErrorResponse "Internal server error"
 // @Security BasicAuth
+// @Security BearerAuth
 // @Router /database/{database_id}/housekeeping [post]
 func (h *DatabaseHandler) TriggerHousekeeping(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()

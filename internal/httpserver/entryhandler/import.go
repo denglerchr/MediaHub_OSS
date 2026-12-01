@@ -27,6 +27,7 @@ import (
 // @Failure 415 {object} utils.ErrorResponse "Unsupported Media Type (Not a ZIP archive)"
 // @Failure 500 {object} utils.ErrorResponse "Internal Server Error"
 // @Security BasicAuth
+// @Security BearerAuth
 // @Router /database/{database_id}/entries/import [post]
 func (h *EntryHandler) ImportEntries(w http.ResponseWriter, r *http.Request) {
 	dbID, ok := parseDatabasePathParam(w, r)

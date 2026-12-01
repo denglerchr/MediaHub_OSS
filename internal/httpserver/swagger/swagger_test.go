@@ -107,6 +107,7 @@ func TestHandler(t *testing.T) {
 		}
 
 		assertPreviewSwaggerPaths(t, rec.Body.Bytes())
+		assertBearerAuthSecurity(t, rec.Body.Bytes())
 	})
 }
 
@@ -184,6 +185,50 @@ func assertPreviewSwaggerPaths(t *testing.T, rawJSON []byte) {
 		webp, ok := rb.Content["image/webp"]
 		if !ok || webp.Schema["type"] != "string" || webp.Schema["format"] != "binary" {
 			t.Fatalf("expected %s preview requestBody image/webp string/binary, got %+v", method, rb.Content)
+		}
+	}
+}
+
+func hasSecurityScheme(secList []map[string][]string, scheme string) bool {
+	for _, entry := range secList {
+		if _, ok := entry[scheme]; ok {
+			return true
+		}
+	}
+	return false
+}
+
+func assertBearerAuthSecurity(t *testing.T, rawJSON []byte) {
+	t.Helper()
+
+	var doc struct {
+		Paths map[string]map[string]struct {
+			Security []map[string][]string `json:"security"`
+		} `json:"paths"`
+	}
+	if err := json.Unmarshal(rawJSON, &doc); err != nil {
+		t.Fatalf("failed to unmarshal OpenAPI JSON for security checks: %v", err)
+	}
+
+	dbsGet, ok := doc.Paths["/databases"]["get"]
+	if !ok {
+		t.Fatalf("expected GET /databases in OpenAPI paths")
+	}
+	if !hasSecurityScheme(dbsGet.Security, "BasicAuth") || !hasSecurityScheme(dbsGet.Security, "BearerAuth") {
+		t.Fatalf("expected GET /databases to allow both BasicAuth and BearerAuth, got %+v", dbsGet.Security)
+	}
+
+	for path, methods := range doc.Paths {
+		for method, op := range methods {
+			if len(op.Security) == 0 {
+				continue
+			}
+			if path == "/token" && method == "post" {
+				continue
+			}
+			if !hasSecurityScheme(op.Security, "BearerAuth") {
+				t.Errorf("%s %s declares security %+v but is missing BearerAuth", strings.ToUpper(method), path, op.Security)
+			}
 		}
 	}
 }

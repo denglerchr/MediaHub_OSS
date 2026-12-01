@@ -1040,6 +1040,9 @@ const docTemplate = `{
                 "security": [
                     {
                         "BasicAuth": []
+                    },
+                    {
+                        "BearerAuth": []
                     }
                 ],
                 "summary": "Create a new database",
@@ -1107,6 +1110,9 @@ const docTemplate = `{
                 "security": [
                     {
                         "BasicAuth": []
+                    },
+                    {
+                        "BearerAuth": []
                     }
                 ],
                 "summary": "Delete a database",
@@ -1172,6 +1178,9 @@ const docTemplate = `{
                 "security": [
                     {
                         "BasicAuth": []
+                    },
+                    {
+                        "BearerAuth": []
                     }
                 ],
                 "summary": "Get database details",
@@ -1250,6 +1259,9 @@ const docTemplate = `{
                 "security": [
                     {
                         "BasicAuth": []
+                    },
+                    {
+                        "BearerAuth": []
                     }
                 ],
                 "summary": "Update database housekeeping rules or rename",
@@ -1412,6 +1424,9 @@ const docTemplate = `{
                 "security": [
                     {
                         "BasicAuth": []
+                    },
+                    {
+                        "BearerAuth": []
                     }
                 ],
                 "summary": "Get entries from a database (basic)",
@@ -1512,6 +1527,9 @@ const docTemplate = `{
                 "security": [
                     {
                         "BasicAuth": []
+                    },
+                    {
+                        "BearerAuth": []
                     }
                 ],
                 "summary": "Bulk delete entries",
@@ -1612,6 +1630,9 @@ const docTemplate = `{
                 "security": [
                     {
                         "BasicAuth": []
+                    },
+                    {
+                        "BearerAuth": []
                     }
                 ],
                 "summary": "Export entries as ZIP",
@@ -1733,6 +1754,9 @@ const docTemplate = `{
                 "security": [
                     {
                         "BasicAuth": []
+                    },
+                    {
+                        "BearerAuth": []
                     }
                 ],
                 "summary": "Bulk import entries",
@@ -1836,6 +1860,9 @@ const docTemplate = `{
                 "security": [
                     {
                         "BasicAuth": []
+                    },
+                    {
+                        "BearerAuth": []
                     }
                 ],
                 "summary": "Search for entries in a database (complex)",
@@ -2092,6 +2119,9 @@ const docTemplate = `{
                 "security": [
                     {
                         "BasicAuth": []
+                    },
+                    {
+                        "BearerAuth": []
                     }
                 ],
                 "summary": "Delete an entry",
@@ -2176,6 +2206,9 @@ const docTemplate = `{
                 "security": [
                     {
                         "BasicAuth": []
+                    },
+                    {
+                        "BearerAuth": []
                     }
                 ],
                 "summary": "Get entry metadata",
@@ -2283,6 +2316,9 @@ const docTemplate = `{
                 "security": [
                     {
                         "BasicAuth": []
+                    },
+                    {
+                        "BearerAuth": []
                     }
                 ],
                 "summary": "Update entry metadata",
@@ -3083,6 +3119,9 @@ const docTemplate = `{
                 "security": [
                     {
                         "BasicAuth": []
+                    },
+                    {
+                        "BearerAuth": []
                     }
                 ],
                 "summary": "Trigger database housekeeping",
@@ -3122,6 +3161,9 @@ const docTemplate = `{
                 "security": [
                     {
                         "BasicAuth": []
+                    },
+                    {
+                        "BearerAuth": []
                     }
                 ],
                 "summary": "List all databases",

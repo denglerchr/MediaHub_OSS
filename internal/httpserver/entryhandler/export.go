@@ -28,6 +28,7 @@ import (
 // @Failure 404 {object} utils.ErrorResponse "Database not found"
 // @Failure 500 {object} utils.ErrorResponse "ZIP streaming failed"
 // @Security BasicAuth
+// @Security BearerAuth
 // @Router /database/{database_id}/entries/export [post]
 func (h *EntryHandler) ExportEntries(w http.ResponseWriter, r *http.Request) {
 	dbID, ok := parseDatabasePathParam(w, r)

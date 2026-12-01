@@ -681,6 +681,7 @@ paths:
           description: Failed to create database or storage folder
       security:
       - BasicAuth: []
+      - BearerAuth: []
       summary: Create a new database
       tags:
       - database
@@ -722,6 +723,7 @@ paths:
           description: Failed to delete database record or folder
       security:
       - BasicAuth: []
+      - BearerAuth: []
       summary: Delete a database
       tags:
       - database
@@ -762,6 +764,7 @@ paths:
           description: Failed to calculate stats
       security:
       - BasicAuth: []
+      - BearerAuth: []
       summary: Get database details
       tags:
       - database
@@ -811,6 +814,7 @@ paths:
           description: Failed to update database
       security:
       - BasicAuth: []
+      - BearerAuth: []
       summary: Update database housekeeping rules or rename
       tags:
       - database
@@ -913,6 +917,7 @@ paths:
           description: Failed to retrieve entries
       security:
       - BasicAuth: []
+      - BearerAuth: []
       summary: Get entries from a database (basic)
       tags:
       - database
@@ -975,6 +980,7 @@ paths:
           description: Transaction failed
       security:
       - BasicAuth: []
+      - BearerAuth: []
       summary: Bulk delete entries
       tags:
       - database
@@ -1037,6 +1043,7 @@ paths:
           description: ZIP streaming failed
       security:
       - BasicAuth: []
+      - BearerAuth: []
       summary: Export entries as ZIP
       tags:
       - database
@@ -1114,6 +1121,7 @@ paths:
           description: Internal Server Error
       security:
       - BasicAuth: []
+      - BearerAuth: []
       summary: Bulk import entries
       tags:
       - database
@@ -1178,6 +1186,7 @@ paths:
           description: Internal server error
       security:
       - BasicAuth: []
+      - BearerAuth: []
       summary: Search for entries in a database (complex)
       tags:
       - database
@@ -1342,6 +1351,7 @@ paths:
           description: Internal server error
       security:
       - BasicAuth: []
+      - BearerAuth: []
       summary: Delete an entry
       tags:
       - entry
@@ -1393,6 +1403,7 @@ paths:
           description: Database or entry not found
       security:
       - BasicAuth: []
+      - BearerAuth: []
       summary: Get entry metadata
       tags:
       - entry
@@ -1460,6 +1471,7 @@ paths:
           description: Internal server error
       security:
       - BasicAuth: []
+      - BearerAuth: []
       summary: Update entry metadata
       tags:
       - entry
@@ -1946,6 +1958,7 @@ paths:
           description: Internal server error
       security:
       - BasicAuth: []
+      - BearerAuth: []
       summary: Trigger database housekeeping
       tags:
       - database
@@ -1969,6 +1982,7 @@ paths:
           description: Failed to retrieve databases
       security:
       - BasicAuth: []
+      - BearerAuth: []
       summary: List all databases
       tags:
       - database

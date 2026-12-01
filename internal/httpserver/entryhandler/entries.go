@@ -25,6 +25,7 @@ import (
 // @Failure 404 {object} utils.ErrorResponse "Database or entry not found"
 // @Failure 500 {object} utils.ErrorResponse "Internal server error"
 // @Security BasicAuth
+// @Security BearerAuth
 // @Router /database/{database_id}/entry/{id} [delete]
 func (h *EntryHandler) DeleteEntry(w http.ResponseWriter, r *http.Request) {
 	dbID, id, ok := parseEntryPathParams(w, r)
@@ -66,6 +67,7 @@ func (h *EntryHandler) DeleteEntry(w http.ResponseWriter, r *http.Request) {
 // @Failure 403 {object} utils.ErrorResponse "Forbidden"
 // @Failure 404 {object} utils.ErrorResponse "Database or entry not found"
 // @Security BasicAuth
+// @Security BearerAuth
 // @Router /database/{database_id}/entry/{id} [get]
 func (h *EntryHandler) GetEntryMeta(w http.ResponseWriter, r *http.Request) {
 	dbID, id, ok := parseEntryPathParams(w, r)
@@ -102,6 +104,7 @@ func (h *EntryHandler) GetEntryMeta(w http.ResponseWriter, r *http.Request) {
 // @Failure 404 {object} utils.ErrorResponse "Database or entry not found"
 // @Failure 500 {object} utils.ErrorResponse "Internal server error"
 // @Security BasicAuth
+// @Security BearerAuth
 // @Router /database/{database_id}/entry/{id} [patch]
 func (h *EntryHandler) PatchEntry(w http.ResponseWriter, r *http.Request) {
 	dbID, id, ok := parseEntryPathParams(w, r)
@@ -183,6 +186,7 @@ func (h *EntryHandler) PatchEntry(w http.ResponseWriter, r *http.Request) {
 // @Failure 404 {object} utils.ErrorResponse "Database not found"
 // @Failure 500 {object} utils.ErrorResponse "Transaction failed"
 // @Security BasicAuth
+// @Security BearerAuth
 // @Router /database/{database_id}/entries/delete [post]
 func (h *EntryHandler) DeleteEntries(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
@@ -261,6 +265,7 @@ func (h *EntryHandler) DeleteEntries(w http.ResponseWriter, r *http.Request) {
 // @Failure 404 {object} utils.ErrorResponse "Database not found"
 // @Failure 500 {object} utils.ErrorResponse "Failed to retrieve entries"
 // @Security BasicAuth
+// @Security BearerAuth
 // @Router /database/{database_id}/entries [get]
 func (h *EntryHandler) QueryEntries(w http.ResponseWriter, r *http.Request) {
 	dbID, ok := parseDatabasePathParam(w, r)
@@ -358,6 +363,7 @@ func (h *EntryHandler) QueryEntries(w http.ResponseWriter, r *http.Request) {
 // @Failure 404 {object} utils.ErrorResponse "Database not found"
 // @Failure 500 {object} utils.ErrorResponse "Internal server error"
 // @Security BasicAuth
+// @Security BearerAuth
 // @Router /database/{database_id}/entries/search [post]
 func (h *EntryHandler) SearchEntries(w http.ResponseWriter, r *http.Request) {
 	dbID, ok := parseDatabasePathParam(w, r)
