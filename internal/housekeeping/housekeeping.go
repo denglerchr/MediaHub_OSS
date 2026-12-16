@@ -568,10 +568,16 @@ func (s *HouseKeeper) deleteEntriesBatch(ctx context.Context, dbID repository.UL
 	// 2. Delete the files and entries
 	deletedMeta, err := shared.DeleteMultipleSafe(ctx, s.Repo, s.Storage, dbID, ids)
 
-	// 3. Calculate disk space freed
+	// 3. Calculate disk space freed and warn if unsynced entries were removed
 	var freed uint64 = 0
+	var unsyncedRemoved int
 	for _, e := range deletedMeta {
 		freed += e.Filesize + e.PreviewSize
+		unsyncedRemoved += e.UnsyncedSyncDeleted
+	}
+	if unsyncedRemoved > 0 {
+		s.Logger.Warn("Housekeeping deleted local entries before Edge->Central sync completed",
+			"database_id", dbID, "unsynced_sync_rows_removed", unsyncedRemoved)
 	}
 
 	return len(deletedMeta), freed, err

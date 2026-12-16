@@ -1,0 +1,226 @@
+package syncer
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"io"
+	"net/http"
+	"strings"
+	"time"
+
+	repo "mediahub_oss/internal/repository"
+)
+
+// TestConnectionResult reports reachability, upload permissions, and schema
+// compatibility of a sync target on Central.
+type TestConnectionResult struct {
+	Success            bool     `json:"success"`
+	LatencyMs          int64    `json:"latency_ms"`
+	RemoteDatabaseName string   `json:"remote_database_name"`
+	CanCreate          bool     `json:"can_create"`
+	ContentTypeMatch   bool     `json:"content_type_match"`
+	Warnings           []string `json:"warnings"`
+	Error              string   `json:"error"`
+}
+
+type remoteMeResponse struct {
+	IsAdmin     bool `json:"is_admin"`
+	Permissions []struct {
+		DatabaseID string `json:"database_id"`
+		CanCreate  bool   `json:"can_create"`
+	} `json:"permissions"`
+}
+
+type remoteDatabaseResponse struct {
+	ID          string `json:"id"`
+	Name        string `json:"name"`
+	ContentType string `json:"content_type"`
+	Config      struct {
+		AutoConversion string `json:"auto_conversion"`
+	} `json:"config"`
+	CustomFields []struct {
+		Name string `json:"name"`
+		Type string `json:"type"`
+	} `json:"custom_fields"`
+	Error string `json:"error"`
+}
+
+// TestConnection queries GET {remote_url}/api/me and GET {remote_url}/api/database/{remote_database_id}
+// on Central to validate connectivity, can_create permissions, and schema alignment.
+func (w *Worker) TestConnection(ctx context.Context, localDB repo.Database, rule repo.DatabaseSync) (TestConnectionResult, error) {
+	if err := w.hostPolicy.ValidateURL(rule.RemoteURL); err != nil {
+		return TestConnectionResult{}, err
+	}
+
+	result := TestConnectionResult{
+		Warnings: []string{},
+	}
+	started := time.Now()
+	baseURL := strings.TrimRight(rule.RemoteURL, "/")
+
+	// 1. Verify authentication & effective can_create permission via GET /api/me.
+	meStatus, meBody, err := w.doCentralGet(ctx, baseURL+"/api/me", rule.APIKey)
+	if err != nil {
+		result.LatencyMs = time.Since(started).Milliseconds()
+		result.Error = fmt.Sprintf("failed to reach Central /api/me: %v", err)
+		return result, nil
+	}
+	if meStatus != http.StatusOK {
+		result.LatencyMs = time.Since(started).Milliseconds()
+		result.Error = fmt.Sprintf("Central /api/me rejected credentials with HTTP %d", meStatus)
+		return result, nil
+	}
+
+	var me remoteMeResponse
+	if err := json.Unmarshal(meBody, &me); err != nil {
+		result.LatencyMs = time.Since(started).Milliseconds()
+		result.Error = fmt.Sprintf("invalid JSON from Central /api/me: %v", err)
+		return result, nil
+	}
+
+	targetDBStr := rule.RemoteDatabaseID.String()
+	for _, perm := range me.Permissions {
+		if perm.DatabaseID == targetDBStr {
+			result.CanCreate = perm.CanCreate
+			break
+		}
+	}
+	if me.IsAdmin && len(me.Permissions) == 0 {
+		// Global admin session or admin API key with scope_admin; GET /api/me does not break out scope_create.
+		result.CanCreate = true
+		result.Warnings = append(result.Warnings,
+			"Authenticated with a global admin identity (is_admin=true); prefer a dedicated Service Account key with explicit can_create + scope_create.")
+	}
+
+	// 2. Verify target database existence, content_type, and schema compatibility.
+	dbURL := fmt.Sprintf("%s/api/database/%s", baseURL, targetDBStr)
+	dbStatus, dbBody, err := w.doCentralGet(ctx, dbURL, rule.APIKey)
+	result.LatencyMs = time.Since(started).Milliseconds()
+	if err != nil {
+		result.Error = fmt.Sprintf("failed to inspect target database on Central: %v", err)
+		return result, nil
+	}
+
+	var remoteDB remoteDatabaseResponse
+	_ = json.Unmarshal(dbBody, &remoteDB)
+	if dbStatus != http.StatusOK {
+		msg := fmt.Sprintf("Central database inspection returned HTTP %d", dbStatus)
+		if remoteDB.Error != "" {
+			msg += ": " + remoteDB.Error
+		}
+		result.Error = msg
+		return result, nil
+	}
+
+	result.RemoteDatabaseName = remoteDB.Name
+	result.ContentTypeMatch = strings.EqualFold(localDB.ContentType, remoteDB.ContentType)
+
+	remoteFields := make(map[string]string, len(remoteDB.CustomFields))
+	for _, cf := range remoteDB.CustomFields {
+		remoteFields[cf.Name] = strings.ToUpper(cf.Type)
+	}
+
+	// Warn if any local custom field or static_fields tag is missing or type-mismatched on Central.
+	for _, localCF := range localDB.CustomFields {
+		remoteType, exists := remoteFields[localCF.Name]
+		if !exists {
+			result.Warnings = append(result.Warnings,
+				fmt.Sprintf("Local custom field %q does not exist on target database and uploads containing it will be rejected by Central (400 Bad Request).", localCF.Name))
+			continue
+		}
+		if remoteType != localCF.Type.String() {
+			result.Warnings = append(result.Warnings,
+				fmt.Sprintf("Local custom field %q has type %s while target database expects %s.", localCF.Name, localCF.Type.String(), remoteType))
+		}
+	}
+	for k, val := range rule.StaticFields {
+		remoteType, exists := remoteFields[k]
+		if !exists {
+			result.Warnings = append(result.Warnings,
+				fmt.Sprintf("Custom field %q from static_fields does not exist on target database and uploads containing it will be rejected by Central (400 Bad Request).", k))
+			continue
+		}
+		if !isStaticValueCompatible(val, remoteType) {
+			result.Warnings = append(result.Warnings,
+				fmt.Sprintf("Static field %q value (%T) may be incompatible with Central field type %s.", k, val, remoteType))
+		}
+	}
+
+	if localDB.Config.AutoConversion != "" && remoteDB.Config.AutoConversion != "" &&
+		!strings.EqualFold(localDB.Config.AutoConversion, remoteDB.Config.AutoConversion) {
+		result.Warnings = append(result.Warnings,
+			fmt.Sprintf("Edge auto_conversion (%s) differs from Central (%s); Central may re-encode uploaded files.", localDB.Config.AutoConversion, remoteDB.Config.AutoConversion))
+	}
+
+	if !result.CanCreate {
+		result.Error = fmt.Sprintf("API key lacks effective can_create permission for target database %s.", targetDBStr)
+		return result, nil
+	}
+	if !result.ContentTypeMatch {
+		result.Error = fmt.Sprintf("Database content_type mismatch: local=%q, remote=%q.", localDB.ContentType, remoteDB.ContentType)
+		return result, nil
+	}
+
+	result.Success = true
+	return result, nil
+}
+
+func isStaticValueCompatible(val any, remoteType string) bool {
+	switch strings.ToUpper(remoteType) {
+	case "TEXT":
+		_, ok := val.(string)
+		return ok
+	case "BOOLEAN":
+		_, ok := val.(bool)
+		return ok
+	case "INTEGER":
+		switch v := val.(type) {
+		case int, int64, uint64:
+			return true
+		case float64:
+			return v == float64(int64(v))
+		default:
+			return false
+		}
+	case "REAL":
+		switch val.(type) {
+		case float64, int, int64, uint64:
+			return true
+		default:
+			return false
+		}
+	case "COORDINATE":
+		if _, ok := val.(repo.Coordinate); ok {
+			return true
+		}
+		if m, ok := val.(map[string]any); ok {
+			_, hasLat := m["latitude"]
+			_, hasLng := m["longitude"]
+			return hasLat && hasLng
+		}
+		return false
+	default:
+		return true
+	}
+}
+
+func (w *Worker) doCentralGet(ctx context.Context, targetURL, apiKey string) (int, []byte, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, targetURL, nil)
+	if err != nil {
+		return 0, nil, err
+	}
+	req.Header.Set("Authorization", "Bearer "+apiKey)
+	req.Header.Set("Accept", "application/json")
+
+	resp, err := w.testClient.Do(req)
+	if err != nil {
+		return 0, nil, err
+	}
+	defer resp.Body.Close()
+	body, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+	if err != nil {
+		return resp.StatusCode, nil, err
+	}
+	return resp.StatusCode, body, nil
+}

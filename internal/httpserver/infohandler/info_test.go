@@ -47,6 +47,8 @@ func TestInfoHandler_GetInfo_OIDCEnabled_WithAuthEndpoint(t *testing.T) {
 		"https://app.example.com/auth/callback",
 		provider,
 		false,
+		true,
+		true,
 	)
 
 	req := httptest.NewRequest(http.MethodGet, "/api/info", nil)
@@ -69,6 +71,9 @@ func TestInfoHandler_GetInfo_OIDCEnabled_WithAuthEndpoint(t *testing.T) {
 	if resp.OIDC.AuthEndpoint != "https://idp.example.com/oauth2/authorize" {
 		t.Fatalf("expected auth endpoint 'https://idp.example.com/oauth2/authorize', got '%s'", resp.OIDC.AuthEndpoint)
 	}
+	if !resp.Features.Webhooks || !resp.Features.Sync {
+		t.Fatalf("expected Features.Webhooks and Features.Sync to be true, got %+v", resp.Features)
+	}
 }
 
 func TestInfoHandler_GetInfo_OIDCDisabled(t *testing.T) {
@@ -83,6 +88,8 @@ func TestInfoHandler_GetInfo_OIDCDisabled(t *testing.T) {
 		"",
 		"",
 		nil,
+		false,
+		false,
 		false,
 	)
 
@@ -105,6 +112,9 @@ func TestInfoHandler_GetInfo_OIDCDisabled(t *testing.T) {
 	}
 	if resp.OIDC.AuthEndpoint != "" {
 		t.Fatalf("expected empty auth endpoint when disabled, got '%s'", resp.OIDC.AuthEndpoint)
+	}
+	if resp.Features.Webhooks || resp.Features.Sync {
+		t.Fatalf("expected Features.Webhooks and Features.Sync to be false, got %+v", resp.Features)
 	}
 }
 

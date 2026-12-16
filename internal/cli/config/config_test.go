@@ -392,3 +392,64 @@ func TestEnsureJWTSecret_SQLiteUnwritablePathFallsBackToEphemeral(t *testing.T) 
 	}
 }
 
+func TestConfig_WebhooksAndSyncDefaultsAndValidation(t *testing.T) {
+	viper.Reset()
+	t.Cleanup(viper.Reset)
+
+	tempDir := t.TempDir()
+	configPath := filepath.Join(tempDir, "config.toml")
+
+	tomlContent := `
+[server]
+host = "127.0.0.1"
+port = 8080
+
+[database]
+driver = "sqlite"
+source = "mediahub_test.db"
+
+[storage]
+type = "local"
+[storage.local]
+root = "storage_root"
+`
+	if err := os.WriteFile(configPath, []byte(tomlContent), 0600); err != nil {
+		t.Fatalf("write config: %v", err)
+	}
+
+	cfg, err := config.LoadConfig(configPath)
+	if err != nil {
+		t.Fatalf("LoadConfig: %v", err)
+	}
+
+	whCfg, err := cfg.GetWebhooksConfig()
+	if err != nil {
+		t.Fatalf("GetWebhooksConfig: %v", err)
+	}
+	if whCfg.MaxConcurrency != 2 || whCfg.QueueSize != 128 || whCfg.Timeout.String() != "10s" || len(whCfg.AllowedHosts) != 0 {
+		t.Fatalf("unexpected default webhooks config: %+v", whCfg)
+	}
+
+	syncCfg, err := cfg.GetSyncConfig()
+	if err != nil {
+		t.Fatalf("GetSyncConfig: %v", err)
+	}
+	if syncCfg.MaxConcurrencyPerTarget != 2 || syncCfg.Timeout.String() != "10s" || syncCfg.PollInterval.String() != "30s" || len(syncCfg.AllowedHosts) != 0 {
+		t.Fatalf("unexpected default sync config: %+v", syncCfg)
+	}
+
+	// Explicit negative concurrency -> rejected
+	cfg.Webhooks.MaxConcurrency = -1
+	if err := cfg.ValidateConfig(); err == nil {
+		t.Fatalf("expected ValidateConfig to reject negative webhooks.max_concurrency")
+	}
+	cfg.Webhooks.MaxConcurrency = 2
+
+	// Invalid CIDR in sync.allowed_hosts -> rejected
+	cfg.Sync.AllowedHosts = []string{"10.0.0.0/99"}
+	if err := cfg.ValidateConfig(); err == nil {
+		t.Fatalf("expected ValidateConfig to reject invalid CIDR in sync.allowed_hosts")
+	}
+}
+
+

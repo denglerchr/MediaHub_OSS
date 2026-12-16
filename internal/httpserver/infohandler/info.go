@@ -19,6 +19,8 @@ func NewInfoHandler(
 	oidcRedirectURL string,
 	oidcProvider AuthEndpointProvider,
 	auditLogsStored bool,
+	webhooksEnabled bool,
+	syncEnabled bool,
 ) *InfoHandler {
 
 	convertTo := make(map[string][]string)
@@ -40,6 +42,8 @@ func NewInfoHandler(
 		OIDCProvider: oidcProvider,
 		Features: FeaturesConfig{
 			AuditLogs: auditLogsStored,
+			Webhooks:  webhooksEnabled,
+			Sync:      syncEnabled,
 		},
 	}
 	return handler

@@ -14,8 +14,10 @@ import (
 	dbh "mediahub_oss/internal/httpserver/databasehandler"
 	eh "mediahub_oss/internal/httpserver/entryhandler"
 	ih "mediahub_oss/internal/httpserver/infohandler"
+	sh "mediahub_oss/internal/httpserver/synchandler"
 	th "mediahub_oss/internal/httpserver/tokenhandler"
 	uh "mediahub_oss/internal/httpserver/userhandler"
+	wh "mediahub_oss/internal/httpserver/webhookhandler"
 	"mediahub_oss/internal/repository"
 	"mediahub_oss/internal/repository/migrations"
 	"mediahub_oss/internal/storage"
@@ -101,6 +103,19 @@ func registerFlags(cmd *cobra.Command) {
 	cmd.Flags().String("auth-oidc-client-secret", "", "OIDC Client Secret.")
 	cmd.Flags().String("auth-oidc-redirect-url", "", "OIDC Redirect callback URL (must end in /auth/callback). Defaults to '<origin>/auth/callback' if omitted.")
 
+	// Webhook Settings
+	cmd.Flags().StringSlice("webhooks-allowed-hosts", []string{}, "Allowed target hosts, wildcard domains, IPs, or CIDRs for outbound webhooks (empty disables globally).")
+	cmd.Flags().String("webhooks-timeout", "10s", "HTTP request timeout per webhook delivery attempt.")
+	cmd.Flags().Int("webhooks-max-concurrency", 2, "Maximum concurrent webhook worker goroutines.")
+	cmd.Flags().Int("webhooks-queue-size", 128, "Bounded capacity of the in-memory webhook event channel.")
+
+	// Sync Settings
+	cmd.Flags().StringSlice("sync-allowed-hosts", []string{}, "Allowed target hosts, wildcard domains, IPs, or CIDRs for Edge -> Central sync (empty disables globally).")
+	cmd.Flags().String("sync-instance-id", "", "Edge instance identifier used in outbound Idempotency-Key generation (defaults to hardware ID on SQLite).")
+	cmd.Flags().String("sync-timeout", "10s", "Dial, response-header, and streaming idle timeout per sync upload.")
+	cmd.Flags().Int("sync-max-concurrency-per-target", 2, "Maximum concurrent sync uploads per target rule.")
+	cmd.Flags().String("sync-poll-interval", "30s", "Fallback poll interval for sync retries and pending rows.")
+
 	flagToViperKey := map[string]string{
 		"server-host":                      "server.host",
 		"server-port":                      "server.port",
@@ -137,6 +152,15 @@ func registerFlags(cmd *cobra.Command) {
 		"auth-oidc-client-id":              "auth.oidc.client_id",
 		"auth-oidc-client-secret":          "auth.oidc.client_secret",
 		"auth-oidc-redirect-url":           "auth.oidc.redirect_url",
+		"webhooks-allowed-hosts":           "webhooks.allowed_hosts",
+		"webhooks-timeout":                 "webhooks.timeout",
+		"webhooks-max-concurrency":         "webhooks.max_concurrency",
+		"webhooks-queue-size":              "webhooks.queue_size",
+		"sync-allowed-hosts":               "sync.allowed_hosts",
+		"sync-instance-id":                 "sync.instance_id",
+		"sync-timeout":                     "sync.timeout",
+		"sync-max-concurrency-per-target":  "sync.max_concurrency_per_target",
+		"sync-poll-interval":               "sync.poll_interval",
 		"init_config":                      "init_config",
 		"password":                         "password",
 		"reset_pw":                         "reset_pw",
@@ -263,6 +287,8 @@ func buildHandlers(cfg *config.Config, repo repository.Repository, storageProvid
 		cfg.Auth.OIDC.RedirectURL,
 		oidcProvider,
 		cfg.Logging.Audit.Enabled && cfg.Logging.Audit.Type == "database",
+		svcs.webhookPolicy.IsEnabled(),
+		svcs.syncPolicy.IsEnabled(),
 	)
 	infoH.StartTime = startTime
 
@@ -277,6 +303,7 @@ func buildHandlers(cfg *config.Config, repo repository.Repository, storageProvid
 			MediaConverter:         svcs.mediaConverter,
 			Processor:              svcs.processor,
 			Imports:                svcs.importManager,
+			EventListener:          svcs.eventListener,
 		},
 		DatabaseHandler: dbh.DatabaseHandler{
 			Logger:      logger,
@@ -284,6 +311,20 @@ func buildHandlers(cfg *config.Config, repo repository.Repository, storageProvid
 			Repo:        repo,
 			Storage:     storageProvider,
 			HouseKeeper: svcs.houseKeeper,
+		},
+		WebhookHandler: wh.WebhookHandler{
+			Logger:     logger,
+			Auditor:    svcs.auditLogger,
+			Repo:       repo,
+			HostPolicy: svcs.webhookPolicy,
+			Dispatcher: svcs.webhookDispatcher,
+		},
+		SyncHandler: sh.SyncHandler{
+			Logger:     logger,
+			Auditor:    svcs.auditLogger,
+			Repo:       repo,
+			HostPolicy: svcs.syncPolicy,
+			Worker:     svcs.syncWorker,
 		},
 		UserHandler: uh.UserHandler{
 			Logger:  logger,

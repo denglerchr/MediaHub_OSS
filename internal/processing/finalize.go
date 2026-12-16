@@ -43,7 +43,7 @@ func (p *Processor) finalizeEntryFile(
 		}
 		if processErr != nil {
 			p.Logger.Error("Worker: Processing failed", "entry", entry.ID, "error", processErr)
-			p.failProcessedEntry(ctx, db.ID, entry)
+			p.failProcessedEntry(ctx, db, entry)
 		}
 		retErr = processErr
 	}()
@@ -115,13 +115,15 @@ func (p *Processor) finalizeEntryFile(
 	entry.MimeType = plan.ResultMimeType
 	entry.FileName = p.resolveFinalFileName(ctx, db.ID, entry, plan)
 
-	if _, err := p.Repo.UpdateEntry(ctx, db.ID, entry); err != nil {
+	if finalEntry, err := p.Repo.UpdateEntry(ctx, db.ID, entry); err != nil {
 		if errors.Is(err, customerrors.ErrNotFound) {
 			_ = p.Storage.Delete(ctx, db.ID, entry.ID)
 			_ = p.Storage.DeletePreview(ctx, db.ID, entry.ID)
 		}
 		processErr = fmt.Errorf("failed to update final database stats: %w", err)
 		return
+	} else {
+		p.notifyReady(ctx, db, finalEntry)
 	}
 
 	p.Logger.Info("Worker: Successfully processed entry", "entry", entry.ID)

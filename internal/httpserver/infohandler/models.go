@@ -23,6 +23,8 @@ type OIDCConfig struct {
 // FeaturesConfig represents the nested features settings in the InfoResponse.
 type FeaturesConfig struct {
 	AuditLogs bool `json:"audit_logs"`
+	Webhooks  bool `json:"webhooks"`
+	Sync      bool `json:"sync"`
 }
 
 type InfoHandler struct {

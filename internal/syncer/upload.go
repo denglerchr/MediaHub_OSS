@@ -1,0 +1,322 @@
+package syncer
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"mime/multipart"
+	"net/http"
+	"net/textproto"
+	"os"
+	"strings"
+	"time"
+
+	repo "mediahub_oss/internal/repository"
+	"mediahub_oss/internal/shared"
+	"mediahub_oss/internal/shared/customerrors"
+	"mediahub_oss/internal/shared/outbound"
+)
+
+type uploadMetadataPayload struct {
+	Timestamp    int64          `json:"timestamp"`
+	FileName     string         `json:"filename"`
+	CustomFields map[string]any `json:"custom_fields,omitempty"`
+}
+
+type centralUploadResponse struct {
+	ID        int64  `json:"id"`
+	Status    string `json:"status"`
+	CreatedAt int64  `json:"created_at"`
+	Error     string `json:"error"`
+}
+
+func (w *Worker) processRule(ctx context.Context, rule repo.DatabaseSync) {
+	for {
+		if ctx.Err() != nil || w.shuttingDown.Load() {
+			return
+		}
+
+		// Re-check rule state before claiming next item so disabling pauses promptly.
+		freshRule, err := w.repo.GetDatabaseSync(ctx, rule.DatabaseID, rule.ID)
+		if err != nil {
+			if !errors.Is(err, customerrors.ErrNotFound) && ctx.Err() == nil {
+				w.logger.Warn("Failed to refresh sync rule state", "sync_id", rule.ID, "error", err)
+			}
+			return
+		}
+		if !freshRule.Enabled {
+			return
+		}
+		rule = freshRule
+
+		claimed, ok, err := w.repo.ClaimNextSyncEntry(ctx, rule.ID)
+		if err != nil {
+			if ctx.Err() == nil {
+				w.logger.Warn("Failed to claim next sync entry", "sync_id", rule.ID, "error", err)
+			}
+			return
+		}
+		if !ok {
+			return
+		}
+
+		// Scale up sibling workers up to maxPerTarget when backlog items exist.
+		w.trySpawnTargetWorker(rule, false)
+
+		w.syncSingleEntry(ctx, rule, claimed)
+	}
+}
+
+func (w *Worker) syncSingleEntry(ctx context.Context, rule repo.DatabaseSync, claimed repo.SyncOutEntry) {
+	if err := w.hostPolicy.ValidateURL(rule.RemoteURL); err != nil {
+		w.recordFailure(ctx, rule.ID, claimed, err.Error(), false)
+		return
+	}
+
+	entry, err := w.repo.GetEntry(ctx, rule.DatabaseID, claimed.LocalEntryID)
+	if err != nil {
+		if errors.Is(err, customerrors.ErrNotFound) {
+			w.logAndDeleteMissing(ctx, rule.ID, claimed.LocalEntryID, "local entry no longer exists in DB")
+			return
+		}
+		w.recordFailure(ctx, rule.ID, claimed, fmt.Sprintf("failed to load local entry: %v", err), true)
+		return
+	}
+
+	fileReader, err := w.storage.Read(ctx, rule.DatabaseID, entry.ID, 0, -1)
+	if err != nil {
+		if errors.Is(err, customerrors.ErrNotFound) || errors.Is(err, os.ErrNotExist) {
+			w.logAndDeleteMissing(ctx, rule.ID, claimed.LocalEntryID, "local entry binary missing in storage")
+			return
+		}
+		w.recordFailure(ctx, rule.ID, claimed, fmt.Sprintf("failed to open stored file stream: %v", err), true)
+		return
+	}
+	defer fileReader.Close()
+
+	var previewReader io.ReadCloser
+	if entry.PreviewSize > 0 {
+		pr, prErr := w.storage.ReadPreview(ctx, rule.DatabaseID, entry.ID)
+		if prErr == nil {
+			previewReader = pr
+			defer previewReader.Close()
+		} else if !errors.Is(prErr, customerrors.ErrNotFound) && !errors.Is(prErr, os.ErrNotExist) {
+			w.logger.Warn("Could not read local preview for sync upload; continuing without preview",
+				"sync_id", rule.ID, "entry_id", entry.ID, "error", prErr)
+		}
+	}
+
+	statusCode, centralResp, reqErr := w.streamMultipartUpload(ctx, rule, entry, fileReader, previewReader)
+	if reqErr != nil {
+		w.recordFailure(ctx, rule.ID, claimed, reqErr.Error(), true)
+		return
+	}
+
+	switch statusCode {
+	case http.StatusOK, http.StatusCreated, http.StatusAccepted:
+		remoteStatus := strings.ToLower(strings.TrimSpace(centralResp.Status))
+		if remoteStatus == "error" {
+			w.recordFailure(ctx, rule.ID, claimed, "central entry entered 'error' processing state", false)
+			return
+		}
+		if remoteStatus != "ready" && remoteStatus != "processing" && remoteStatus != "queued" {
+			w.recordFailure(ctx, rule.ID, claimed, fmt.Sprintf("central returned unexpected entry status %q", centralResp.Status), true)
+			return
+		}
+		if centralResp.ID <= 0 {
+			w.recordFailure(ctx, rule.ID, claimed, fmt.Sprintf("central returned HTTP %d without a valid entry id", statusCode), true)
+			return
+		}
+		var remoteCreated time.Time
+		if centralResp.CreatedAt > 0 {
+			remoteCreated = time.UnixMilli(centralResp.CreatedAt)
+		}
+		markCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
+		err := w.repo.MarkSyncEntrySynced(markCtx, rule.ID, entry.ID, centralResp.ID, remoteCreated)
+		cancel()
+		if err != nil {
+			w.logger.Warn("Failed to mark sync entry as synced", "sync_id", rule.ID, "entry_id", entry.ID, "error", err)
+		}
+
+	case http.StatusRequestTimeout, http.StatusConflict, http.StatusTooManyRequests:
+		msg := fmt.Sprintf("central responded with HTTP %d", statusCode)
+		if centralResp.Error != "" {
+			msg += ": " + centralResp.Error
+		}
+		w.recordFailure(ctx, rule.ID, claimed, msg, true)
+
+	default:
+		msg := fmt.Sprintf("central responded with HTTP %d", statusCode)
+		if centralResp.Error != "" {
+			msg += ": " + centralResp.Error
+		}
+		retriable := statusCode >= 500
+		w.recordFailure(ctx, rule.ID, claimed, msg, retriable)
+	}
+}
+
+func (w *Worker) logAndDeleteMissing(ctx context.Context, syncID repo.ULID, localEntryID int64, reason string) {
+	w.logger.Warn("Aborting sync upload because local entry disappeared; removing entries_sync_out row",
+		"sync_id", syncID, "local_entry_id", localEntryID, "reason", reason)
+	delCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
+	_, _ = w.repo.DeleteSyncOutEntry(delCtx, syncID, localEntryID)
+	cancel()
+}
+
+func (w *Worker) recordFailure(ctx context.Context, syncID repo.ULID, claimed repo.SyncOutEntry, errMsg string, retriable bool) {
+	nextAttempts := claimed.Attempts + 1
+	var nextRetry time.Time
+	if retriable {
+		delay := outbound.NextBackoff(claimed.Attempts, w.baseBackoff, w.maxBackoff, 0.2)
+		nextRetry = time.Now().Add(delay)
+	}
+	markCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
+	err := w.repo.MarkSyncEntryFailed(markCtx, syncID, claimed.LocalEntryID, nextAttempts, nextRetry, errMsg)
+	cancel()
+	if err != nil {
+		w.logger.Warn("Failed to record sync entry failure", "sync_id", syncID, "entry_id", claimed.LocalEntryID, "error", err)
+	}
+}
+
+func (w *Worker) streamMultipartUpload(
+	ctx context.Context,
+	rule repo.DatabaseSync,
+	entry repo.Entry,
+	fileReader io.Reader,
+	previewReader io.Reader,
+) (int, centralUploadResponse, error) {
+	mergedCustom := mergeStaticAndEntryFields(rule.StaticFields, entry.CustomFields)
+	ts := shared.MissingTimestamp
+	if !entry.Timestamp.IsZero() {
+		ts = entry.Timestamp.UnixMilli()
+	}
+	metaPayload := uploadMetadataPayload{
+		Timestamp:    ts,
+		FileName:     entry.FileName,
+		CustomFields: mergedCustom,
+	}
+	metaJSON, err := json.Marshal(metaPayload)
+	if err != nil {
+		return 0, centralUploadResponse{}, fmt.Errorf("failed to marshal upload metadata: %w", err)
+	}
+
+	pipeReader, pipeWriter := io.Pipe()
+	mw := multipart.NewWriter(pipeWriter)
+	contentType := mw.FormDataContentType()
+
+	writerDone := make(chan struct{})
+	defer func() {
+		_ = pipeReader.Close()
+		<-writerDone
+	}()
+
+	go func() {
+		defer close(writerDone)
+		var writeErr error
+		defer func() {
+			if writeErr != nil {
+				_ = pipeWriter.CloseWithError(writeErr)
+				return
+			}
+			if closeErr := mw.Close(); closeErr != nil {
+				_ = pipeWriter.CloseWithError(closeErr)
+				return
+			}
+			_ = pipeWriter.Close()
+		}()
+
+		if err := mw.WriteField("metadata", string(metaJSON)); err != nil {
+			writeErr = err
+			return
+		}
+
+		mimeType := strings.TrimSpace(entry.MimeType)
+		if mimeType == "" {
+			mimeType = "application/octet-stream"
+		}
+		fileName := sanitizeMultipartFilename(entry.FileName, fmt.Sprintf("entry_%d", entry.ID))
+		fileHeader := make(textproto.MIMEHeader)
+		fileHeader.Set("Content-Disposition", fmt.Sprintf(`form-data; name="file"; filename="%s"`, fileName))
+		fileHeader.Set("Content-Type", mimeType)
+
+		filePart, err := mw.CreatePart(fileHeader)
+		if err != nil {
+			writeErr = err
+			return
+		}
+		if _, err := io.Copy(filePart, fileReader); err != nil {
+			writeErr = err
+			return
+		}
+
+		if previewReader != nil {
+			prevHeader := make(textproto.MIMEHeader)
+			prevHeader.Set("Content-Disposition", `form-data; name="preview"; filename="preview.webp"`)
+			prevHeader.Set("Content-Type", "image/webp")
+			prevPart, err := mw.CreatePart(prevHeader)
+			if err != nil {
+				writeErr = err
+				return
+			}
+			if _, err := io.Copy(prevPart, previewReader); err != nil {
+				writeErr = err
+				return
+			}
+		}
+	}()
+
+	targetURL := strings.TrimRight(rule.RemoteURL, "/") + "/api/database/" + rule.RemoteDatabaseID.String() + "/entry"
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, targetURL, pipeReader)
+	if err != nil {
+		_ = pipeReader.CloseWithError(err)
+		return 0, centralUploadResponse{}, fmt.Errorf("failed to build sync upload request: %w", err)
+	}
+	req.Header.Set("Content-Type", contentType)
+	req.Header.Set("Authorization", "Bearer "+rule.APIKey)
+	req.Header.Set("Idempotency-Key", fmt.Sprintf("%s:%s:%d", w.instanceID, rule.DatabaseID.String(), entry.ID))
+
+	resp, err := w.httpClient.Do(req)
+	if err != nil {
+		_ = pipeReader.CloseWithError(err)
+		return 0, centralUploadResponse{}, err
+	}
+	defer resp.Body.Close()
+
+	bodyBytes, _ := io.ReadAll(io.LimitReader(resp.Body, 64*1024))
+	var parsed centralUploadResponse
+	_ = json.Unmarshal(bodyBytes, &parsed)
+	return resp.StatusCode, parsed, nil
+}
+
+// mergeStaticAndEntryFields merges rule static_fields (defaults) with entry CustomFields
+// (taking precedence on key collisions).
+func mergeStaticAndEntryFields(staticFields, entryFields map[string]any) map[string]any {
+	if len(staticFields) == 0 && len(entryFields) == 0 {
+		return nil
+	}
+	out := make(map[string]any, len(staticFields)+len(entryFields))
+	for k, v := range staticFields {
+		out[k] = v
+	}
+	for k, v := range entryFields {
+		if v != nil {
+			out[k] = v
+		}
+	}
+	return out
+}
+
+func sanitizeMultipartFilename(name, fallback string) string {
+	trimmed := strings.TrimSpace(name)
+	if trimmed == "" {
+		trimmed = fallback
+	}
+	replacer := strings.NewReplacer(`\`, "_", `"`, "_", "\r", "", "\n", "")
+	sanitized := replacer.Replace(trimmed)
+	if sanitized == "" {
+		return fallback
+	}
+	return sanitized
+}

@@ -398,9 +398,11 @@ func (p *Processor) generatePreviewInBackground(db repo.Database, entry repo.Ent
 
 	entry.Status = repo.EntryStatusReady
 	entry.PreviewSize = previewSize
-	if _, err := p.Repo.UpdateEntry(finalizeCtx, db.ID, entry); err != nil {
+	if finalEntry, err := p.Repo.UpdateEntry(finalizeCtx, db.ID, entry); err != nil {
 		p.Logger.Error("Failed to update status to ready after background preview", "entry", entry.ID, "error", err)
 		_ = p.Storage.DeletePreview(finalizeCtx, db.ID, entry.ID)
+	} else {
+		p.notifyReady(finalizeCtx, db, finalEntry)
 	}
 }
 
@@ -412,6 +414,7 @@ func (p *Processor) markEntryReady(ctx context.Context, db repo.Database, entry 
 		p.failUploadEntry(ctx, db, entry, err)
 		return repo.Entry{}, fmt.Errorf("failed to finalize entry metadata: %w", err)
 	}
+	p.notifyReady(ctx, db, finalEntry)
 	return finalEntry, nil
 }
 
@@ -426,7 +429,9 @@ func (p *Processor) failUploadEntry(ctx context.Context, db repo.Database, entry
 	entry.Size = 0
 	entry.PreviewSize = 0
 	entry.Status = repo.EntryStatusError
-	_, _ = p.Repo.UpdateEntry(cleanupCtx, db.ID, entry)
+	if failedEntry, err := p.Repo.UpdateEntry(cleanupCtx, db.ID, entry); err == nil {
+		p.notifyFailed(cleanupCtx, db, failedEntry)
+	}
 }
 
 // claimTempFile moves an upload spooled to disk by the HTTP layer into a fresh

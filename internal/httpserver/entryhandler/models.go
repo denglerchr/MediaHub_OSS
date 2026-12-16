@@ -6,6 +6,7 @@ import (
 	"mediahub_oss/internal/media"
 	"mediahub_oss/internal/processing"
 	"mediahub_oss/internal/repository"
+	"mediahub_oss/internal/shared/outbound"
 	"mediahub_oss/internal/storage"
 	"sync"
 )
@@ -24,6 +25,7 @@ type EntryHandler struct {
 	MediaConverter         media.MediaConverter
 	Processor              *processing.Processor
 	Imports                *ImportManager
+	EventListener          outbound.EntryEventListener
 
 	maxImportUploadBytes int64
 	previewMu            sync.Mutex

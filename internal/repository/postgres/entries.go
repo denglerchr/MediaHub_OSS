@@ -640,6 +640,12 @@ func (r *PostgresRepository) DeleteEntry(ctx context.Context, dbID repo.ULID, id
 		return repo.DeletedEntryMeta{}, fmt.Errorf("failed to update database stats: %w", err)
 	}
 
+	unsyncedCounts, err := sqlutil.CleanupEntryOutboundTx(ctx, tx, r.Builder, dbID, []int64{meta.ID})
+	if err != nil {
+		return repo.DeletedEntryMeta{}, err
+	}
+	meta.UnsyncedSyncDeleted = unsyncedCounts[meta.ID]
+
 	if err := tx.Commit(); err != nil {
 		return repo.DeletedEntryMeta{}, fmt.Errorf("failed to commit transaction: %w", err)
 	}
@@ -723,6 +729,18 @@ func (r *PostgresRepository) DeleteEntries(ctx context.Context, dbID repo.ULID, 
 		return nil, fmt.Errorf("failed to update database stats: %w", err)
 	}
 
+	deletedIDs := make([]int64, len(deletedMetas))
+	for i := range deletedMetas {
+		deletedIDs[i] = deletedMetas[i].ID
+	}
+	unsyncedCounts, err := sqlutil.CleanupEntryOutboundTx(ctx, tx, r.Builder, dbID, deletedIDs)
+	if err != nil {
+		return nil, err
+	}
+	for i := range deletedMetas {
+		deletedMetas[i].UnsyncedSyncDeleted = unsyncedCounts[deletedMetas[i].ID]
+	}
+
 	if err := tx.Commit(); err != nil {
 		return nil, fmt.Errorf("failed to commit transaction: %w", err)
 	}
@@ -732,22 +750,7 @@ func (r *PostgresRepository) DeleteEntries(ctx context.Context, dbID repo.ULID, 
 
 // SearchEntries retrieves entries matching complex nested filter criteria.
 func (r *PostgresRepository) SearchEntries(ctx context.Context, dbID repo.ULID, req repo.SearchRequest, customFields []repo.CustomFieldDef) ([]repo.Entry, error) {
-	query, args, err := sqlutil.BuildSearchQuery(r.Builder, dbID, req, customFields, sqlutil.SearchDialect{
-		CustomFieldsPrefix: customFieldsPrefix,
-		MediaFieldAllowed:  r.isAllowedMediaField,
-		CoordBoxExpr: func(cf repo.CustomFieldDef, box repo.BoundingBox) squirrel.Sqlizer {
-			if box.MinLng <= box.MaxLng {
-				return squirrel.Expr(
-					fmt.Sprintf(`"%s%d" <@ box(point(?, ?), point(?, ?))`, customFieldsPrefix, cf.ID),
-					box.MinLng, box.MinLat, box.MaxLng, box.MaxLat,
-				)
-			}
-			return squirrel.Expr(
-				fmt.Sprintf(`("%s%d" <@ box(point(?, ?), point(?, ?)) OR "%s%d" <@ box(point(?, ?), point(?, ?)))`, customFieldsPrefix, cf.ID, customFieldsPrefix, cf.ID),
-				box.MinLng, box.MinLat, 180.0, box.MaxLat, -180.0, box.MinLat, box.MaxLng, box.MaxLat,
-			)
-		},
-	})
+	query, args, err := sqlutil.BuildSearchQuery(r.Builder, dbID, req, customFields, r.searchDialect())
 	if err != nil {
 		return nil, err
 	}

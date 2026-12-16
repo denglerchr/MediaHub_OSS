@@ -13,18 +13,26 @@ import (
 	"mediahub_oss/internal/processing"
 	"mediahub_oss/internal/repository"
 	"mediahub_oss/internal/shared"
+	"mediahub_oss/internal/shared/outbound"
 	"mediahub_oss/internal/storage"
+	"mediahub_oss/internal/syncer"
+	"mediahub_oss/internal/webhooks"
 	"time"
 )
 
 // backgroundServices holds the initialized instances of all running background components.
 type backgroundServices struct {
-	houseKeeper    *housekeeping.HouseKeeper
-	mediaConverter *ffmpeg.FfmpegConverter
-	auditLogger    audit.AuditLogger
-	authMiddleware *auth.AuthMiddleware
-	processor      *processing.Processor
-	importManager  *eh.ImportManager
+	houseKeeper       *housekeeping.HouseKeeper
+	mediaConverter    *ffmpeg.FfmpegConverter
+	auditLogger       audit.AuditLogger
+	authMiddleware    *auth.AuthMiddleware
+	processor         *processing.Processor
+	importManager     *eh.ImportManager
+	webhookPolicy     *outbound.HostPolicy
+	syncPolicy        *outbound.HostPolicy
+	webhookDispatcher *webhooks.Dispatcher
+	syncWorker        *syncer.Worker
+	eventListener     outbound.EntryEventListener
 }
 
 // initServices validates configuration, initializes dependencies, and starts background workers.
@@ -39,6 +47,28 @@ func initServices(ctx context.Context, cfg *config.Config, repo repository.Repos
 		return nil, fmt.Errorf("failed to parse server config: %w", err)
 	}
 
+	whCfg, err := cfg.GetWebhooksConfig()
+	if err != nil {
+		return nil, fmt.Errorf("failed to parse webhooks config: %w", err)
+	}
+	webhookPolicy, err := outbound.NewHostPolicy(whCfg.AllowedHosts)
+	if err != nil {
+		return nil, fmt.Errorf("failed to initialize webhooks host policy: %w", err)
+	}
+
+	syncCfg, err := cfg.GetSyncConfig()
+	if err != nil {
+		return nil, fmt.Errorf("failed to parse sync config: %w", err)
+	}
+	syncPolicy, err := outbound.NewHostPolicy(syncCfg.AllowedHosts)
+	if err != nil {
+		return nil, fmt.Errorf("failed to initialize sync host policy: %w", err)
+	}
+	instanceID, err := outbound.ResolveInstanceID(syncCfg.InstanceID, cfg.Database.Driver, syncPolicy.IsEnabled(), logger)
+	if err != nil {
+		return nil, fmt.Errorf("failed to resolve sync instance_id: %w", err)
+	}
+
 	converter, err := ffmpeg.NewFFMPEGConverter(cfg.Media.FFmpegPath, cfg.Media.FFprobePath, logger)
 	if err != nil {
 		return nil, fmt.Errorf("failed to start media converter: %w", err)
@@ -50,18 +80,45 @@ func initServices(ctx context.Context, cfg *config.Config, repo repository.Repos
 	auditLogger := audit.NewAuditLogger(cfg.Logging.Audit.Enabled, cfg.Logging.Audit.Type, logger, repo)
 	authMiddleware := auth.NewAuthMiddleware(repo, cfg.Auth.JWT.Secret)
 
+	webhookDispatcher := webhooks.NewDispatcher(repo, logger, webhooks.Config{
+		HostPolicy:     webhookPolicy,
+		Timeout:        whCfg.Timeout,
+		MaxConcurrency: whCfg.MaxConcurrency,
+		QueueSize:      whCfg.QueueSize,
+	})
+	// Start workers with a non-SIGTERM context so HTTP requests and Processor.Shutdown
+	// can finish draining and emitting events before closeServices shuts them down.
+	webhookDispatcher.Start(context.Background())
+
+	syncWorker := syncer.NewWorker(repo, storageProvider, logger, syncer.Config{
+		HostPolicy:              syncPolicy,
+		InstanceID:              instanceID,
+		Timeout:                 syncCfg.Timeout,
+		MaxConcurrencyPerTarget: syncCfg.MaxConcurrencyPerTarget,
+		PollInterval:            syncCfg.PollInterval,
+	})
+	syncWorker.Start(context.Background())
+
+	eventListener := outbound.NewCompositeListener(webhookDispatcher, syncWorker)
+
 	proc := processing.NewProcessor(repo, storageProvider, converter, serverCfg.NFfmpegAsync, serverCfg.NFfmpegTotal, logger)
+	proc.EventListener = eventListener
 	go proc.StartQueueMonitor(ctx)
 
 	importManager := eh.NewImportManager(2)
 
 	return &backgroundServices{
-		houseKeeper:    hk,
-		mediaConverter: converter,
-		auditLogger:    auditLogger,
-		authMiddleware: authMiddleware,
-		processor:      proc,
-		importManager:  importManager,
+		houseKeeper:       hk,
+		mediaConverter:    converter,
+		auditLogger:       auditLogger,
+		authMiddleware:    authMiddleware,
+		processor:         proc,
+		importManager:     importManager,
+		webhookPolicy:     webhookPolicy,
+		syncPolicy:        syncPolicy,
+		webhookDispatcher: webhookDispatcher,
+		syncWorker:        syncWorker,
+		eventListener:     eventListener,
 	}, nil
 }
 
@@ -78,6 +135,12 @@ func (s *backgroundServices) closeServices() {
 	}
 	if s.processor != nil {
 		_ = s.processor.Shutdown(shutdownCtx)
+	}
+	if s.webhookDispatcher != nil {
+		_ = s.webhookDispatcher.Shutdown(shutdownCtx)
+	}
+	if s.syncWorker != nil {
+		_ = s.syncWorker.Shutdown(shutdownCtx)
 	}
 	if s.houseKeeper != nil {
 		_ = s.houseKeeper.Shutdown(shutdownCtx)

@@ -122,9 +122,10 @@ type SortCriteria struct {
 
 // returned upon deleting an entry from the database
 type DeletedEntryMeta struct {
-	ID          int64
-	Filesize    uint64
-	PreviewSize uint64
+	ID                  int64
+	Filesize            uint64
+	PreviewSize         uint64
+	UnsyncedSyncDeleted int // Number of unsynced (pending/in_progress/failed) entries_sync_out rows removed
 }
 
 // PreviewUpdateMode controls how UpdateEntryPreviewSize validates pre-existing preview state.

@@ -312,7 +312,7 @@ func (p *Processor) runClaimedEntry(ctx context.Context, dbID repo.ULID, entry r
 		if ctx.Err() != nil || p.isShuttingDown() || !errors.Is(err, customerrors.ErrNotFound) {
 			p.requeueClaimedEntry(ctx, dbID, entry)
 		} else {
-			p.failProcessedEntry(ctx, dbID, entry)
+			p.failProcessedEntry(ctx, db, entry)
 		}
 		return
 	}
@@ -362,17 +362,19 @@ func (p *Processor) requeueClaimedEntry(ctx context.Context, dbID repo.ULID, ent
 // failProcessedEntry marks an entry processed by a background worker as erroneous.
 // The original file in storage is preserved for inspection and potential recovery;
 // only a possibly partially generated preview is removed.
-func (p *Processor) failProcessedEntry(ctx context.Context, dbID repo.ULID, entry repo.Entry) {
+func (p *Processor) failProcessedEntry(ctx context.Context, db repo.Database, entry repo.Entry) {
 	cleanupCtx, cancel := cleanupContext(ctx)
 	defer cancel()
 
-	_ = p.Storage.DeletePreview(cleanupCtx, dbID, entry.ID)
+	_ = p.Storage.DeletePreview(cleanupCtx, db.ID, entry.ID)
 	entry.PreviewSize = 0
 	entry.Status = repo.EntryStatusError
-	p.retries.clearClaimRetry(dbID, entry.ID)
-	if _, err := p.Repo.UpdateEntry(cleanupCtx, dbID, entry); err != nil {
+	p.retries.clearClaimRetry(db.ID, entry.ID)
+	if failedEntry, err := p.Repo.UpdateEntry(cleanupCtx, db.ID, entry); err != nil {
 		if !errors.Is(err, customerrors.ErrNotFound) {
 			p.Logger.Error("Worker: CRITICAL: Failed to set status error", "entry", entry.ID, "error", err)
 		}
+	} else {
+		p.notifyFailed(cleanupCtx, db, failedEntry)
 	}
 }

@@ -74,7 +74,7 @@ func BuildSearchQuery(
 	b := builder.Select("*").From(tableName)
 
 	if req.Filter != nil && len(req.Filter.Conditions) > 0 {
-		whereExpr, err := buildSearchFilter(req.Filter, customFields, dialect)
+		whereExpr, err := BuildSearchFilter(req.Filter, customFields, dialect)
 		if err != nil {
 			return "", nil, err
 		}
@@ -101,16 +101,39 @@ func BuildSearchQuery(
 	return query, args, nil
 }
 
-func buildSearchFilter(
+// BuildSearchFilter converts a FilterGroup into a parameterized Squirrel expression.
+func BuildSearchFilter(
 	filter *repo.FilterGroup,
 	customFields []repo.CustomFieldDef,
 	dialect SearchDialect,
 ) (squirrel.Sqlizer, error) {
+	return buildSearchFilter(filter, customFields, dialect, false)
+}
+
+// BuildBackfillFilter converts a persisted sync rule FilterGroup into a SQL predicate,
+// evaluating conditions referencing deleted custom fields as FALSE ("1 = 0") to match MatchEntry.
+func BuildBackfillFilter(
+	filter *repo.FilterGroup,
+	customFields []repo.CustomFieldDef,
+	dialect SearchDialect,
+) (squirrel.Sqlizer, error) {
+	return buildSearchFilter(filter, customFields, dialect, true)
+}
+
+func buildSearchFilter(
+	filter *repo.FilterGroup,
+	customFields []repo.CustomFieldDef,
+	dialect SearchDialect,
+	deletedFieldsFalse bool,
+) (squirrel.Sqlizer, error) {
+	if filter == nil || len(filter.Conditions) == 0 {
+		return nil, nil
+	}
 	isOr := strings.ToLower(filter.Operator) == "or"
 	exprs := make([]squirrel.Sqlizer, 0, len(filter.Conditions))
 
 	for _, cond := range filter.Conditions {
-		expr, err := buildConditionExpr(cond, customFields, dialect)
+		expr, err := buildConditionExpr(cond, customFields, dialect, deletedFieldsFalse)
 		if err != nil {
 			return nil, err
 		}
@@ -127,6 +150,7 @@ func buildConditionExpr(
 	cond repo.Condition,
 	customFields []repo.CustomFieldDef,
 	dialect SearchDialect,
+	deletedFieldsFalse bool,
 ) (squirrel.Sqlizer, error) {
 	var matchedCF *repo.CustomFieldDef
 	for i := range customFields {
@@ -148,6 +172,14 @@ func buildConditionExpr(
 			return nil, fmt.Errorf("missing coordinate bounding-box dialect builder")
 		}
 		return dialect.CoordBoxExpr(*matchedCF, box), nil
+	}
+
+	if deletedFieldsFalse && !standardSearchFields[cond.Field] &&
+		(dialect.MediaFieldAllowed == nil || !dialect.MediaFieldAllowed(cond.Field)) &&
+		matchedCF == nil {
+		if IsValidSearchOperator(cond.Operator) || strings.ToLower(cond.Operator) == "in_box" {
+			return squirrel.Expr("1 = 0"), nil
+		}
 	}
 
 	if strings.ToLower(cond.Operator) == "in_box" {

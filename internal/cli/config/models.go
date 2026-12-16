@@ -11,12 +11,14 @@ import (
 
 // Config holds the application's configuration.
 type Config struct {
-	Server   serverConfigInternal `toml:"server" mapstructure:"server"`
-	Database DatabaseConfig       `toml:"database" mapstructure:"database"`
-	Storage  StorageConfig        `toml:"storage" mapstructure:"storage"`
-	Logging  LoggingConfig        `toml:"logging" mapstructure:"logging"`
-	Media    MediaConfig          `toml:"media" mapstructure:"media"`
-	Auth     AuthConfig           `toml:"auth" mapstructure:"auth"`
+	Server   serverConfigInternal   `toml:"server" mapstructure:"server"`
+	Database DatabaseConfig         `toml:"database" mapstructure:"database"`
+	Storage  StorageConfig          `toml:"storage" mapstructure:"storage"`
+	Logging  LoggingConfig          `toml:"logging" mapstructure:"logging"`
+	Media    MediaConfig            `toml:"media" mapstructure:"media"`
+	Auth     AuthConfig             `toml:"auth" mapstructure:"auth"`
+	Webhooks webhooksConfigInternal `toml:"webhooks" mapstructure:"webhooks"`
+	Sync     syncConfigInternal     `toml:"sync" mapstructure:"sync"`
 }
 
 //--------------------
@@ -106,6 +108,38 @@ type jwtConfigInternal struct {
 	AccessDuration  string `toml:"access_duration" mapstructure:"access_duration"`
 	RefreshDuration string `toml:"refresh_duration" mapstructure:"refresh_duration"`
 	Secret          string `toml:"secret" mapstructure:"secret"`
+}
+
+type webhooksConfigInternal struct {
+	AllowedHosts   []string `toml:"allowed_hosts" mapstructure:"allowed_hosts"`
+	Timeout        string   `toml:"timeout" mapstructure:"timeout"`
+	MaxConcurrency int      `toml:"max_concurrency" mapstructure:"max_concurrency"`
+	QueueSize      int      `toml:"queue_size" mapstructure:"queue_size"`
+}
+
+type syncConfigInternal struct {
+	AllowedHosts           []string `toml:"allowed_hosts" mapstructure:"allowed_hosts"`
+	InstanceID             string   `toml:"instance_id" mapstructure:"instance_id"`
+	Timeout                string   `toml:"timeout" mapstructure:"timeout"`
+	MaxConcurrencyPerTarget int     `toml:"max_concurrency_per_target" mapstructure:"max_concurrency_per_target"`
+	PollInterval           string   `toml:"poll_interval" mapstructure:"poll_interval"`
+}
+
+// WebhooksConfig holds validated webhook runtime settings.
+type WebhooksConfig struct {
+	AllowedHosts   []string
+	Timeout        time.Duration
+	MaxConcurrency int
+	QueueSize      int
+}
+
+// SyncConfig holds validated Edge -> Central sync runtime settings.
+type SyncConfig struct {
+	AllowedHosts            []string
+	InstanceID              string
+	Timeout                 time.Duration
+	MaxConcurrencyPerTarget int
+	PollInterval            time.Duration
 }
 
 // --------------------
@@ -205,5 +239,83 @@ func (cfg *Config) GetJWTConfig() (JWTConfig, error) {
 		AccessDuration:  accessDuration,
 		RefreshDuration: refreshDuration,
 		Secret:          cfg.Auth.JWT.Secret,
+	}, nil
+}
+
+// GetWebhooksConfig parses and applies defaults to webhook settings.
+func (cfg *Config) GetWebhooksConfig() (WebhooksConfig, error) {
+	timeout := 10 * time.Second
+	if raw := strings.TrimSpace(cfg.Webhooks.Timeout); raw != "" {
+		parsed, err := shared.ParseDuration(raw)
+		if err != nil {
+			return WebhooksConfig{}, fmt.Errorf("invalid webhooks.timeout '%s': %w", cfg.Webhooks.Timeout, err)
+		}
+		if parsed <= 0 {
+			return WebhooksConfig{}, fmt.Errorf("invalid webhooks.timeout '%s': must be greater than 0", cfg.Webhooks.Timeout)
+		}
+		timeout = parsed
+	}
+
+	maxConcurrency := cfg.Webhooks.MaxConcurrency
+	if maxConcurrency == 0 {
+		maxConcurrency = 2
+	} else if maxConcurrency < 0 {
+		return WebhooksConfig{}, fmt.Errorf("invalid webhooks.max_concurrency (%d): must be at least 1", maxConcurrency)
+	}
+
+	queueSize := cfg.Webhooks.QueueSize
+	if queueSize == 0 {
+		queueSize = 128
+	} else if queueSize < 0 {
+		return WebhooksConfig{}, fmt.Errorf("invalid webhooks.queue_size (%d): must be at least 1", queueSize)
+	}
+
+	return WebhooksConfig{
+		AllowedHosts:   append([]string(nil), cfg.Webhooks.AllowedHosts...),
+		Timeout:        timeout,
+		MaxConcurrency: maxConcurrency,
+		QueueSize:      queueSize,
+	}, nil
+}
+
+// GetSyncConfig parses and applies defaults to Edge -> Central sync settings.
+func (cfg *Config) GetSyncConfig() (SyncConfig, error) {
+	timeout := 10 * time.Second
+	if raw := strings.TrimSpace(cfg.Sync.Timeout); raw != "" {
+		parsed, err := shared.ParseDuration(raw)
+		if err != nil {
+			return SyncConfig{}, fmt.Errorf("invalid sync.timeout '%s': %w", cfg.Sync.Timeout, err)
+		}
+		if parsed <= 0 {
+			return SyncConfig{}, fmt.Errorf("invalid sync.timeout '%s': must be greater than 0", cfg.Sync.Timeout)
+		}
+		timeout = parsed
+	}
+
+	maxPerTarget := cfg.Sync.MaxConcurrencyPerTarget
+	if maxPerTarget == 0 {
+		maxPerTarget = 2
+	} else if maxPerTarget < 0 {
+		return SyncConfig{}, fmt.Errorf("invalid sync.max_concurrency_per_target (%d): must be at least 1", maxPerTarget)
+	}
+
+	pollInterval := 30 * time.Second
+	if raw := strings.TrimSpace(cfg.Sync.PollInterval); raw != "" {
+		parsed, err := shared.ParseDuration(raw)
+		if err != nil {
+			return SyncConfig{}, fmt.Errorf("invalid sync.poll_interval '%s': %w", cfg.Sync.PollInterval, err)
+		}
+		if parsed <= 0 {
+			return SyncConfig{}, fmt.Errorf("invalid sync.poll_interval '%s': must be greater than 0", cfg.Sync.PollInterval)
+		}
+		pollInterval = parsed
+	}
+
+	return SyncConfig{
+		AllowedHosts:            append([]string(nil), cfg.Sync.AllowedHosts...),
+		InstanceID:              strings.TrimSpace(cfg.Sync.InstanceID),
+		Timeout:                 timeout,
+		MaxConcurrencyPerTarget: maxPerTarget,
+		PollInterval:            pollInterval,
 	}, nil
 }

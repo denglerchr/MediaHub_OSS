@@ -82,6 +82,12 @@ func runRecovery(globalOptions *GlobalOptions, recoveryOptions *RecoveryOptions)
 		return fmt.Errorf("integrity check failed: %w", err)
 	}
 
+	// 5. Execute Phase 3: Sync & Idempotency Table Consistency
+	logger.Info("Phase 3: Running Sync & Idempotency Consistency Check...")
+	if err := recoverySvc.OutboundConsistency(ctx); err != nil {
+		return fmt.Errorf("outbound consistency check failed: %w", err)
+	}
+
 	logger.Info("Recovery process completed successfully.")
 	return nil
 }

@@ -178,10 +178,28 @@ func (h *EntryHandler) DeleteEntryPreview(w http.ResponseWriter, r *http.Request
 	h.Auditor.Log(r.Context(), "entry.preview_delete", user.Username, entryResourceID(dbID, id), map[string]any{
 		"preview_filesize_freed": oldSize,
 	})
+	h.emitEntryUpdatedByID(r.Context(), dbID, id)
 
 	utils.RespondWithJSON(w, http.StatusOK, utils.MessageResponse{
 		Message: fmt.Sprintf("Preview for entry '%d' in database '%s' was successfully deleted.", id, dbID.String()),
 	})
+}
+
+func (h *EntryHandler) emitEntryUpdatedByID(ctx context.Context, dbID repo.ULID, entryID int64) {
+	if h.EventListener == nil || !h.EventListener.HasUpdateSubscribers() {
+		return
+	}
+	lookupCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+	defer cancel()
+	db, err := h.Repo.GetDatabase(lookupCtx, dbID)
+	if err != nil {
+		return
+	}
+	entry, err := h.Repo.GetEntry(lookupCtx, dbID, entryID)
+	if err != nil {
+		return
+	}
+	h.EventListener.OnEntryUpdated(lookupCtx, db, entry)
 }
 
 func (h *EntryHandler) acquirePreviewLock(w http.ResponseWriter, ctx context.Context, dbID repo.ULID, id int64) (func(), bool) {
@@ -408,6 +426,7 @@ func (h *EntryHandler) writeEntryPreview(w http.ResponseWriter, r *http.Request,
 		details["previous_preview_filesize"] = oldSize
 	}
 	h.Auditor.Log(r.Context(), auditAction, user.Username, entryResourceID(dbID, id), details)
+	h.emitEntryUpdatedByID(r.Context(), dbID, id)
 
 	utils.RespondWithJSON(w, successStatus, PreviewUpdateResponse{
 		DatabaseID:  dbID.String(),

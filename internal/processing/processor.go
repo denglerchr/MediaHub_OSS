@@ -23,6 +23,7 @@ import (
 
 	"mediahub_oss/internal/media"
 	repo "mediahub_oss/internal/repository"
+	"mediahub_oss/internal/shared/outbound"
 	"mediahub_oss/internal/storage"
 )
 
@@ -41,6 +42,7 @@ type Processor struct {
 	Storage        storage.StorageProvider
 	MediaConverter media.MediaConverter
 	Logger         *slog.Logger
+	EventListener  outbound.EntryEventListener
 
 	// NFfmpegAsync limits the number of concurrently running background conversions.
 	NFfmpegAsync int
@@ -101,6 +103,18 @@ func (p *Processor) workerContext() context.Context {
 
 func (p *Processor) isShuttingDown() bool {
 	return p.shuttingDown.Load()
+}
+
+func (p *Processor) notifyReady(ctx context.Context, db repo.Database, entry repo.Entry) {
+	if p.EventListener != nil {
+		p.EventListener.OnEntryReady(ctx, db, entry)
+	}
+}
+
+func (p *Processor) notifyFailed(ctx context.Context, db repo.Database, entry repo.Entry) {
+	if p.EventListener != nil {
+		p.EventListener.OnEntryFailed(ctx, db, entry)
+	}
 }
 
 // tryTrackWorker registers a background goroutine in p.wg if the processor is

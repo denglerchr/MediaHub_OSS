@@ -128,6 +128,38 @@ type Repository interface {
 	GetMigrationVersion(ctx context.Context) (int, error) // integer is 1000*major version + minor version
 	MigrateUp(ctx context.Context) error
 	MigrateDown(ctx context.Context) error
+
+	// Webhooks
+	CreateDatabaseWebhook(ctx context.Context, wh DatabaseWebhook) (DatabaseWebhook, error)
+	GetDatabaseWebhook(ctx context.Context, dbID, webhookID ULID) (DatabaseWebhook, error)
+	ListDatabaseWebhooks(ctx context.Context, dbID ULID) ([]DatabaseWebhook, error)
+	UpdateDatabaseWebhook(ctx context.Context, wh DatabaseWebhook) (DatabaseWebhook, error)
+	DeleteDatabaseWebhook(ctx context.Context, dbID, webhookID ULID) error
+
+	// Sync Rules & Outbound Queue
+	CreateDatabaseSync(ctx context.Context, s DatabaseSync) (DatabaseSync, error)
+	GetDatabaseSync(ctx context.Context, dbID, syncID ULID) (DatabaseSync, error)
+	ListDatabaseSyncs(ctx context.Context, dbID ULID) ([]DatabaseSync, error)
+	ListAllEnabledSyncs(ctx context.Context) ([]DatabaseSync, error)
+	UpdateDatabaseSync(ctx context.Context, s DatabaseSync) (DatabaseSync, error)
+	DeleteDatabaseSync(ctx context.Context, dbID, syncID ULID) error
+	GetSyncQueueStats(ctx context.Context, syncID ULID) (SyncQueueStats, error)
+	EnqueueSyncEntry(ctx context.Context, syncID ULID, localEntryID int64) error
+	ClaimNextSyncEntry(ctx context.Context, syncID ULID) (SyncOutEntry, bool, error)
+	MarkSyncEntrySynced(ctx context.Context, syncID ULID, localEntryID, remoteEntryID int64, remoteCreatedAt time.Time) error
+	MarkSyncEntryFailed(ctx context.Context, syncID ULID, localEntryID int64, attempts int, nextRetryAt time.Time, lastError string) error
+	DeleteSyncOutEntry(ctx context.Context, syncID ULID, localEntryID int64) (bool, error)
+	ListSyncOutEntries(ctx context.Context, syncID ULID, opts SyncOutQueryOptions) ([]SyncOutEntry, error)
+	CountUnsyncedEntries(ctx context.Context, syncID ULID) (int64, error)
+	BackfillSyncEntries(ctx context.Context, sync DatabaseSync, customFields []CustomFieldDef, opts SyncBackfillOptions) (SyncBackfillResult, error)
+
+	// Inbound Idempotency
+	ClaimIdempotencyKey(ctx context.Context, dbID ULID, key string) (IdempotencyClaimResult, error)
+	BindIdempotencyKey(ctx context.Context, dbID ULID, key string, entryID int64) error
+	ReleaseIdempotencyKey(ctx context.Context, dbID ULID, key string, expectedEntryID int64) error
+
+	// Outbound Table Reconciliation (Recovery Phase 3)
+	ReconcileOutboundTables(ctx context.Context, dryRun bool) (OutboundRecoveryReport, error)
 }
 
 // FormatVersion converts the packed integer (e.g., 2001) into a readable string (e.g., "2.1")

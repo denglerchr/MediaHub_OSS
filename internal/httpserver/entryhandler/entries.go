@@ -36,7 +36,7 @@ func (h *EntryHandler) DeleteEntry(w http.ResponseWriter, r *http.Request) {
 	user := utils.GetUserFromContext(r.Context())
 
 	// Delete using the Safe 2-Phase Approach
-	_, err := shared.DeleteSafe(r.Context(), h.Repo, h.Storage, dbID, id)
+	deletedMeta, err := shared.DeleteSafe(r.Context(), h.Repo, h.Storage, dbID, id)
 	if err != nil {
 		if errors.Is(err, customerrors.ErrNotFound) {
 			utils.RespondWithError(w, http.StatusNotFound, "Database or entry not found.")
@@ -45,6 +45,10 @@ func (h *EntryHandler) DeleteEntry(w http.ResponseWriter, r *http.Request) {
 			utils.RespondWithError(w, http.StatusInternalServerError, fmt.Sprintf("Failed to delete the entry data. Error: %v", err))
 		}
 		return
+	}
+	if deletedMeta.UnsyncedSyncDeleted > 0 {
+		h.Logger.Warn("Deleted local entry before Edge->Central sync completed",
+			"database_id", dbID, "entry_id", id, "unsynced_sync_rows_removed", deletedMeta.UnsyncedSyncDeleted)
 	}
 
 	// Audit & Response
@@ -167,6 +171,9 @@ func (h *EntryHandler) PatchEntry(w http.ResponseWriter, r *http.Request) {
 	}
 
 	h.Auditor.Log(r.Context(), "entry.update", user.Username, entryResourceID(dbID, id), nil)
+	if h.EventListener != nil {
+		h.EventListener.OnEntryUpdated(r.Context(), db, updatedEntry)
+	}
 
 	responseObject := mapToEntryResponse(dbID, updatedEntry)
 	utils.RespondWithJSON(w, http.StatusOK, responseObject)
@@ -209,11 +216,17 @@ func (h *EntryHandler) DeleteEntries(w http.ResponseWriter, r *http.Request) {
 	// Delete the files and entries
 	deletedMeta, err := shared.DeleteMultipleSafe(ctx, h.Repo, h.Storage, dbID, req.IDs)
 
-	// Calculate disk space freed
+	// Calculate disk space freed and warn if unsynced entries were removed
 	var spaceFreed uint64 = 0
 	var deletedCount = len(deletedMeta)
+	var unsyncedRemoved int
 	for _, e := range deletedMeta {
 		spaceFreed += e.Filesize + e.PreviewSize
+		unsyncedRemoved += e.UnsyncedSyncDeleted
+	}
+	if unsyncedRemoved > 0 {
+		h.Logger.Warn("Bulk-deleted local entries before Edge->Central sync completed",
+			"database_id", dbID, "unsynced_sync_rows_removed", unsyncedRemoved)
 	}
 
 	// Safely extract the error message if one exists

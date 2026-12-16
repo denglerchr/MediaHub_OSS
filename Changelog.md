@@ -1,37 +1,59 @@
+# v4.0 (next breaking release)
+
+Breaking changes:
+
+- databases are not differentiated by content type anymore, only by configuration (custom fields, transcoding settings). Affected endpoints:
+    * TBD
+
+# v3.4 (next release)
+
+Features:
+
+- add webhooks
+- add replication/forwarding to other mediahub instances
+
 # v3.3
 
 Features:
+
 - add `idstart` and `idend` query parameters to `GET /api/database/{database_id}/entries`
 - add preview upload endpoint
 - allow sorting databases in the frontend
 
 Bug fixes:
+
 - fix regression for display of timestamps <1970
 - LLM analysis and bug fixes, multitude of bugs.
 
 Others:
+
 - switch from OpenAPI v2 to v3
 
 # v3.2
 
 Features
+
 - add OIDC compatibility and docker compose example
 - add COORDINATE field type to store location
 - auto-extract location from uploads in the frontend if available
 - allow selecting resolution and format when retrieving certain media files
 
 Improvements:
+
 - cleaning up of CSS styles
 
 Bug fixes:
+
 - minor bugs in frontend resolved by LLM
 
 # v3.1
 
 Features:
+
 - add Postgres and S3 compatibility
 
 Improvements:
+
 - improved entry upload, enabling multi-file uploads from mobile devices
 - improved touch screen support for selecting files
 - improved preview querying and caching
@@ -39,6 +61,7 @@ Improvements:
 - add Docusaurus docs
 
 Bug fixes:
+
 - fix storage not being cleaned when deleting full database
 - fix missing timestamp in JSON inserting timestamp far in the past
 - fix time display for timestamp <1970
@@ -48,11 +71,13 @@ Bug fixes:
 # v3.0
 
 Features:
+
 - allow retrieving entries by `created_at` or `updated_at` instead of `timestamp`
 - add API-Key management with service accounts
 - add `can_admin` role on database level, to allow standard users to manage database settings
 
 Improvements:
+
 - remove audit log button if audit logs not available/not stored in DB
 - frontend complete rework: 
     * fullscreen entry dashboard, with improved tiling
@@ -64,10 +89,12 @@ Improvements:
 - improve middleware performance
 
 Bug fixes:
+
 - correctly index custom fields
 - do not show content above header in profile page anymore
 
 Breaking Changes:
+
 - user id are now ULID instead of simple integers
 - user endpoints to use path parameter instead of query parameter
 - preview generation now clipping aspect ratios for stretched images 
@@ -76,9 +103,11 @@ Breaking Changes:
 # v2.1
 
 Bug fixes:
+
 - fix lookup for expired refresh token
 
 Features:
+
 - add entry queuing and processing limits, to avoid server resource starvation. New config arguments: `server.processing.n_ffmpeg_async` and `server.processing.n_ffmpeg_total`. `n_max_queued` parameter on database level.
 - allow adding, renaming and deleting custom fields after database creation.
 - add option to not index custom field columns via `is_indexed=false`.
@@ -90,20 +119,24 @@ Features:
 # v2.0.1
 
 Bug Fixes:
+
 - fix display of wrong timestamp in entry list view 
 
 Improvements:
+
 - add font scaling for small screens
 - add https as possible swagger schema
 
 # v2.0
 
 Features:
+
 - add video file support
 - add fullscreen playback to frontend
 - user roles now on database level
 
 Breaking Changes:
+
 - all timestamps are now stored with millisecond precision
 - entry and database endpoint paths changed to use path variables
 - files are now stored in folders by `id` rather than by `date`
@@ -113,12 +146,14 @@ Breaking Changes:
 - renamed environment variable prefix from `FDB_` to `MEDIAHUB_`
 
 Other:
+
 - publish multiarch docker build (ARM64, X86)
 - add Windows ARM64 binaries to release
 
 # v1.2
 
 Features:
+
 - make the "large file" threshold configurable.
 - implement database schema versions to enable migrations in the future.
 - implement a "recovery" command, for database consistency checks after, e.g., a server crash
@@ -126,6 +161,7 @@ Features:
 - implement bulk delete and bulk download functionalities
 
 Bug fixes:
+
 - fix swagger documentation not being up to date
 - fix filename and status fields not being whitelisted in the search endpoint
 

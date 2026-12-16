@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"log/slog"
 	"mediahub_oss/internal/shared/customerrors"
+	"mediahub_oss/internal/shared/outbound"
 	"os"
 	"path/filepath"
 	"strings"
@@ -30,6 +31,19 @@ func LoadConfig(path string) (*Config, error) {
 	_ = viper.BindEnv("server.max_sync_upload_size", "MEDIAHUB_SERVER_MAX_SYNC_UPLOAD", "MEDIAHUB_SERVER_MAX_SYNC_UPLOAD_SIZE")
 	_ = viper.BindEnv("server.cors_allowed_origins", "MEDIAHUB_SERVER_CORS_ORIGINS", "MEDIAHUB_SERVER_CORS_ALLOWED_ORIGINS")
 	_ = viper.BindEnv("auth.oidc.disable_login_page", "MEDIAHUB_AUTH_OIDC_DISABLE_LOCAL_LOGIN", "MEDIAHUB_AUTH_OIDC_DISABLE_LOGIN_PAGE")
+	for _, key := range []string{
+		"webhooks.allowed_hosts",
+		"webhooks.timeout",
+		"webhooks.max_concurrency",
+		"webhooks.queue_size",
+		"sync.allowed_hosts",
+		"sync.instance_id",
+		"sync.timeout",
+		"sync.max_concurrency_per_target",
+		"sync.poll_interval",
+	} {
+		_ = viper.BindEnv(key)
+	}
 
 	// 3. Read the TOML file
 	if err := viper.ReadInConfig(); err != nil {
@@ -227,6 +241,22 @@ func (cfg *Config) ValidateConfig() error {
 		}
 	} else if cfg.Storage.Type != "" {
 		return fmt.Errorf("invalid configuration: unsupported storage type '%s', must be 'local' or 's3'", cfg.Storage.Type)
+	}
+
+	whCfg, err := cfg.GetWebhooksConfig()
+	if err != nil {
+		return fmt.Errorf("invalid configuration: %w", err)
+	}
+	if _, err := outbound.NewHostPolicy(whCfg.AllowedHosts); err != nil {
+		return fmt.Errorf("invalid configuration: webhooks.allowed_hosts: %w", err)
+	}
+
+	syncCfg, err := cfg.GetSyncConfig()
+	if err != nil {
+		return fmt.Errorf("invalid configuration: %w", err)
+	}
+	if _, err := outbound.NewHostPolicy(syncCfg.AllowedHosts); err != nil {
+		return fmt.Errorf("invalid configuration: sync.allowed_hosts: %w", err)
 	}
 
 	return nil

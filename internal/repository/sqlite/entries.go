@@ -604,7 +604,14 @@ func (r *SQLiteRepository) DeleteEntry(ctx context.Context, dbID repo.ULID, id i
 		return repo.DeletedEntryMeta{}, fmt.Errorf("failed to update database stats: %w", err)
 	}
 
-	// 4. Commit Transaction
+	// 4. Immediately clean up entries_idempotency and database-scoped entries_sync_out rows.
+	unsyncedCounts, err := sqlutil.CleanupEntryOutboundTx(ctx, tx, r.Builder, dbID, []int64{meta.ID})
+	if err != nil {
+		return repo.DeletedEntryMeta{}, err
+	}
+	meta.UnsyncedSyncDeleted = unsyncedCounts[meta.ID]
+
+	// 5. Commit Transaction
 	if err := tx.Commit(); err != nil {
 		return repo.DeletedEntryMeta{}, fmt.Errorf("failed to commit transaction: %w", err)
 	}
@@ -692,7 +699,20 @@ func (r *SQLiteRepository) DeleteEntries(ctx context.Context, dbID repo.ULID, en
 		return nil, fmt.Errorf("failed to update database stats: %w", err)
 	}
 
-	// 4. Commit Transaction
+	// 4. Immediately clean up entries_idempotency and database-scoped entries_sync_out rows.
+	deletedIDs := make([]int64, len(deletedMetas))
+	for i := range deletedMetas {
+		deletedIDs[i] = deletedMetas[i].ID
+	}
+	unsyncedCounts, err := sqlutil.CleanupEntryOutboundTx(ctx, tx, r.Builder, dbID, deletedIDs)
+	if err != nil {
+		return nil, err
+	}
+	for i := range deletedMetas {
+		deletedMetas[i].UnsyncedSyncDeleted = unsyncedCounts[deletedMetas[i].ID]
+	}
+
+	// 5. Commit Transaction
 	if err := tx.Commit(); err != nil {
 		return nil, fmt.Errorf("failed to commit transaction: %w", err)
 	}
@@ -702,29 +722,7 @@ func (r *SQLiteRepository) DeleteEntries(ctx context.Context, dbID repo.ULID, en
 
 // SearchEntries retrieves entries matching complex nested filter criteria.
 func (r *SQLiteRepository) SearchEntries(ctx context.Context, dbID repo.ULID, req repo.SearchRequest, customFields []repo.CustomFieldDef) ([]repo.Entry, error) {
-	query, args, err := sqlutil.BuildSearchQuery(r.Builder, dbID, req, customFields, sqlutil.SearchDialect{
-		CustomFieldsPrefix: customFieldsPrefix,
-		MediaFieldAllowed:  r.isAllowedMediaField,
-		FormatOperator: func(op string) string {
-			upper := strings.ToUpper(op)
-			if upper == "ILIKE" {
-				return "LIKE"
-			}
-			return upper
-		},
-		CoordBoxExpr: func(cf repo.CustomFieldDef, box repo.BoundingBox) squirrel.Sqlizer {
-			if box.MinLng <= box.MaxLng {
-				return squirrel.Expr(
-					fmt.Sprintf(`"%s%d_lat" >= ? AND "%s%d_lat" <= ? AND "%s%d_lng" >= ? AND "%s%d_lng" <= ?`, customFieldsPrefix, cf.ID, customFieldsPrefix, cf.ID, customFieldsPrefix, cf.ID, customFieldsPrefix, cf.ID),
-					box.MinLat, box.MaxLat, box.MinLng, box.MaxLng,
-				)
-			}
-			return squirrel.Expr(
-				fmt.Sprintf(`"%s%d_lat" >= ? AND "%s%d_lat" <= ? AND ("%s%d_lng" >= ? OR "%s%d_lng" <= ?)`, customFieldsPrefix, cf.ID, customFieldsPrefix, cf.ID, customFieldsPrefix, cf.ID, customFieldsPrefix, cf.ID),
-				box.MinLat, box.MaxLat, box.MinLng, box.MaxLng,
-			)
-		},
-	})
+	query, args, err := sqlutil.BuildSearchQuery(r.Builder, dbID, req, customFields, r.searchDialect())
 	if err != nil {
 		return nil, err
 	}
