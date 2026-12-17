@@ -206,9 +206,18 @@ func TestWorker_StreamsUploadPreviewStaticFieldsAndRetries(t *testing.T) {
 func TestWorker_TestConnectionChecksMeAndDatabase(t *testing.T) {
 	r, store, localDB := setupSyncTestEnv(t)
 	remoteDBID := ulid.New()
+	var remoteVersion atomic.Value
+	remoteVersion.Store("3.1.0")
 
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
 		switch req.URL.Path {
+		case "/api/info":
+			ver, _ := remoteVersion.Load().(string)
+			if ver == "" {
+				w.WriteHeader(http.StatusNotFound)
+				return
+			}
+			_, _ = w.Write([]byte(`{"version":"` + ver + `"}`))
 		case "/api/me":
 			_, _ = w.Write([]byte(`{
 				"is_admin": false,
@@ -228,8 +237,13 @@ func TestWorker_TestConnectionChecksMeAndDatabase(t *testing.T) {
 	defer srv.Close()
 
 	policy, _ := outbound.NewHostPolicy([]string{"127.0.0.1"})
-	worker := NewWorker(r, store, slog.Default(), Config{HostPolicy: policy, Timeout: 2 * time.Second})
+	worker := NewWorker(r, store, slog.Default(), Config{
+		HostPolicy:   policy,
+		LocalVersion: "3.4.0",
+		Timeout:      2 * time.Second,
+	})
 
+	// Same major version (3.4.0 vs 3.1.0) -> no version warning
 	res, err := worker.TestConnection(context.Background(), localDB, repo.DatabaseSync{
 		RemoteURL:        srv.URL,
 		RemoteDatabaseID: remoteDBID,
@@ -239,11 +253,245 @@ func TestWorker_TestConnectionChecksMeAndDatabase(t *testing.T) {
 	if err != nil {
 		t.Fatalf("TestConnection returned unexpected error: %v", err)
 	}
-	if !res.Success || !res.CanCreate || !res.ContentTypeMatch || res.RemoteDatabaseName != "CentralFiles" {
+	if !res.Success || !res.CanCreate || !res.ContentTypeMatch || res.RemoteDatabaseName != "CentralFiles" || res.RemoteVersion != "3.1.0" {
 		t.Fatalf("unexpected TestConnection result: %+v", res)
 	}
 	if len(res.Warnings) != 2 {
 		// 1 for local custom field "site" missing on Central, 1 for static_field "extra_tag" missing on Central.
-		t.Fatalf("expected 2 warnings for missing custom/static fields, got: %+v", res.Warnings)
+		t.Fatalf("expected 2 warnings for missing custom/static fields (no version warning), got: %+v", res.Warnings)
 	}
+
+	// Different major version (3.4.0 vs 2.5.1) -> includes major version mismatch warning
+	remoteVersion.Store("2.5.1")
+	resMismatch, err := worker.TestConnection(context.Background(), localDB, repo.DatabaseSync{
+		RemoteURL:        srv.URL,
+		RemoteDatabaseID: remoteDBID,
+		APIKey:           "srv_testkey1234",
+		StaticFields:     map[string]any{"extra_tag": "plant-9"},
+	})
+	if err != nil {
+		t.Fatalf("TestConnection mismatch returned unexpected error: %v", err)
+	}
+	if !resMismatch.Success || resMismatch.RemoteVersion != "2.5.1" {
+		t.Fatalf("unexpected mismatch result: %+v", resMismatch)
+	}
+	if len(resMismatch.Warnings) != 3 || !strings.Contains(resMismatch.Warnings[2], "major version (2.5.1) differs") {
+		t.Fatalf("expected 3 warnings including major version mismatch, got: %+v", resMismatch.Warnings)
+	}
+
+	// Missing /api/info (404) -> still succeeds with empty RemoteVersion and no error
+	remoteVersion.Store("")
+	resNoInfo, err := worker.TestConnection(context.Background(), localDB, repo.DatabaseSync{
+		RemoteURL:        srv.URL,
+		RemoteDatabaseID: remoteDBID,
+		APIKey:           "srv_testkey1234",
+		StaticFields:     map[string]any{"extra_tag": "plant-9"},
+	})
+	if err != nil {
+		t.Fatalf("TestConnection without /api/info returned unexpected error: %v", err)
+	}
+	if !resNoInfo.Success || resNoInfo.RemoteVersion != "" || len(resNoInfo.Warnings) != 2 {
+		t.Fatalf("unexpected result without /api/info: %+v", resNoInfo)
+	}
+}
+
+func TestWorker_AutomaticMultiChunkCursorBackfillAndPauseResume(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	r, store, db := setupSyncTestEnv(t)
+
+	var mu sync.Mutex
+	uploadedFiles := make([]string, 0)
+	var failNext atomic.Bool
+
+	remoteDBID := ulid.New()
+	var remoteSeq atomic.Int64
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		if err := req.ParseMultipartForm(4 << 20); err != nil {
+			w.WriteHeader(http.StatusBadRequest)
+			return
+		}
+		var meta map[string]any
+		_ = json.Unmarshal([]byte(req.FormValue("metadata")), &meta)
+		fn, _ := meta["filename"].(string)
+
+		if failNext.Swap(false) {
+			w.WriteHeader(http.StatusBadRequest)
+			_, _ = w.Write([]byte(`{"error":"simulated transient reject"}`))
+			return
+		}
+
+		mu.Lock()
+		uploadedFiles = append(uploadedFiles, fn)
+		mu.Unlock()
+
+		id := remoteSeq.Add(1)
+		w.WriteHeader(http.StatusCreated)
+		_, _ = w.Write([]byte(`{"id":` + jsonNumber(id) + `,"status":"ready","created_at":1780713699000}`))
+	}))
+	defer srv.Close()
+
+	// Seed 5 entries: #1 match, #2 non-match, #3 match (pre-synced), #4 match, #5 match
+	var createdEntries []repo.Entry
+	for i := 1; i <= 5; i++ {
+		anomaly := i != 2
+		e, err := r.CreateEntry(ctx, db, repo.Entry{
+			FileName:     "img_" + jsonNumber(int64(i)) + ".bin",
+			Size:         4,
+			MimeType:     "application/octet-stream",
+			Status:       repo.EntryStatusReady,
+			CustomFields: map[string]any{"anomaly": anomaly},
+		})
+		if err != nil {
+			t.Fatalf("CreateEntry %d failed: %v", i, err)
+		}
+		if _, err := store.Write(ctx, db.ID, e.ID, strings.NewReader("DATA")); err != nil {
+			t.Fatalf("store.Write %d failed: %v", i, err)
+		}
+		createdEntries = append(createdEntries, e)
+	}
+
+	syncID := ulid.New()
+	rule, err := r.CreateDatabaseSync(ctx, repo.DatabaseSync{
+		ID:               syncID,
+		DatabaseID:       db.ID,
+		Name:             "AutoCursor",
+		RemoteURL:        srv.URL,
+		RemoteDatabaseID: remoteDBID,
+		APIKey:           "srv_cursor1234",
+		Filter: &repo.FilterGroup{
+			Operator:   "and",
+			Conditions: []repo.Condition{{Field: "anomaly", Operator: "=", Value: true}},
+		},
+		Enabled:      true,
+		SyncCursorID: 0,
+	})
+	if err != nil {
+		t.Fatalf("CreateDatabaseSync failed: %v", err)
+	}
+
+	// Mark #3 already synced prior to worker start to verify deduplication.
+	if err := r.EnqueueSyncEntry(ctx, syncID, createdEntries[2].ID); err != nil {
+		t.Fatalf("EnqueueSyncEntry failed: %v", err)
+	}
+	if _, _, err := r.ClaimNextSyncEntry(ctx, syncID); err != nil {
+		t.Fatalf("ClaimNextSyncEntry failed: %v", err)
+	}
+	if err := r.MarkSyncEntrySynced(ctx, syncID, createdEntries[2].ID, 99, time.Now()); err != nil {
+		t.Fatalf("MarkSyncEntrySynced failed: %v", err)
+	}
+
+	policy, _ := outbound.NewHostPolicy([]string{"127.0.0.1"})
+	worker := NewWorker(r, store, slog.Default(), Config{
+		HostPolicy:              policy,
+		InstanceID:              "hw_cursor",
+		Timeout:                 2 * time.Second,
+		MaxConcurrencyPerTarget: 2,
+		PollInterval:            50 * time.Millisecond,
+		CursorWindowSize:        2,
+		CursorBatchLimit:        1,
+		BaseBackoff:             10 * time.Millisecond,
+		MaxBackoff:              20 * time.Millisecond,
+	})
+	worker.Start(ctx)
+	t.Cleanup(func() {
+		sCtx, sCancel := context.WithTimeout(context.Background(), 2*time.Second)
+		defer sCancel()
+		_ = worker.Shutdown(sCtx)
+	})
+
+	// Wait until cursor reaches entry #5 and all 4 matching entries (#1, #3 already, #4, #5) are synced.
+	deadline := time.Now().Add(4 * time.Second)
+	for time.Now().Before(deadline) {
+		fresh, _ := r.GetDatabaseSync(ctx, db.ID, syncID)
+		stats, _ := r.GetSyncQueueStats(ctx, syncID)
+		if fresh.SyncCursorID == createdEntries[4].ID && stats.SyncedCount == 4 && stats.PendingCount == 0 && stats.InProgressCount == 0 {
+			break
+		}
+		time.Sleep(15 * time.Millisecond)
+	}
+	fresh, _ := r.GetDatabaseSync(ctx, db.ID, syncID)
+	stats, _ := r.GetSyncQueueStats(ctx, syncID)
+	if fresh.SyncCursorID != createdEntries[4].ID || stats.SyncedCount != 4 {
+		t.Fatalf("expected full cursor catch-up (cursor=%d synced=4), got cursor=%d stats=%+v", createdEntries[4].ID, fresh.SyncCursorID, stats)
+	}
+
+	// Pause rule, add #6 while paused, verify #6 is NOT uploaded and cursor stays at #5.
+	rule.Enabled = false
+	if _, err := r.UpdateDatabaseSync(ctx, rule); err != nil {
+		t.Fatalf("pause rule failed: %v", err)
+	}
+	e6, err := r.CreateEntry(ctx, db, repo.Entry{
+		FileName:     "img_6.bin",
+		Size:         4,
+		MimeType:     "application/octet-stream",
+		Status:       repo.EntryStatusReady,
+		CustomFields: map[string]any{"anomaly": true},
+	})
+	if err != nil {
+		t.Fatalf("CreateEntry 6 failed: %v", err)
+	}
+	if _, err := store.Write(ctx, db.ID, e6.ID, strings.NewReader("DATA6")); err != nil {
+		t.Fatalf("store.Write 6 failed: %v", err)
+	}
+	time.Sleep(120 * time.Millisecond)
+	statsPaused, _ := r.GetSyncQueueStats(ctx, syncID)
+	if statsPaused.SyncedCount != 4 {
+		t.Fatalf("expected no uploads while paused, got stats=%+v", statsPaused)
+	}
+
+	// Re-enable rule and notify -> #6 is automatically caught up, test one permanent failure + ResetSyncCursor retry!
+	failNext.Store(true)
+	rule.Enabled = true
+	if _, err := r.UpdateDatabaseSync(ctx, rule); err != nil {
+		t.Fatalf("re-enable rule failed: %v", err)
+	}
+	worker.Notify()
+
+	// Wait for #6 to land as 'failed' (HTTP 400 permanent) and cursor to reach e6.ID
+	deadline = time.Now().Add(3 * time.Second)
+	for time.Now().Before(deadline) {
+		fresh, _ = r.GetDatabaseSync(ctx, db.ID, syncID)
+		st, _ := r.GetSyncQueueStats(ctx, syncID)
+		if fresh.SyncCursorID == e6.ID && st.FailedCount == 1 {
+			break
+		}
+		time.Sleep(15 * time.Millisecond)
+	}
+	st, _ := r.GetSyncQueueStats(ctx, syncID)
+	if st.FailedCount != 1 {
+		t.Fatalf("expected 1 failed entry (#6) before ResetSyncCursor retry, got %+v", st)
+	}
+
+	// Trigger ResetSyncCursor with idstart-1 & retryFailed=true -> #6 retries and succeeds.
+	retried, err := r.ResetSyncCursor(ctx, db.ID, syncID, e6.ID-1, true)
+	if err != nil || retried != 1 {
+		t.Fatalf("ResetSyncCursor expected retried=1, got %d err=%v", retried, err)
+	}
+	worker.Notify()
+
+	deadline = time.Now().Add(3 * time.Second)
+	for time.Now().Before(deadline) {
+		st, _ = r.GetSyncQueueStats(ctx, syncID)
+		if st.SyncedCount == 5 && st.FailedCount == 0 && st.PendingCount == 0 {
+			break
+		}
+		time.Sleep(15 * time.Millisecond)
+	}
+	if st.SyncedCount != 5 || st.FailedCount != 0 {
+		t.Fatalf("expected 5 synced entries after ResetSyncCursor retry, got %+v", st)
+	}
+
+	mu.Lock()
+	defer mu.Unlock()
+	// #1, #4, #5, #6 uploaded (#2 filtered out, #3 pre-synced).
+	if len(uploadedFiles) != 4 {
+		t.Fatalf("expected 4 HTTP uploads (#1,#4,#5,#6), got %+v", uploadedFiles)
+	}
+}
+
+func jsonNumber(n int64) string {
+	b, _ := json.Marshal(n)
+	return string(b)
 }

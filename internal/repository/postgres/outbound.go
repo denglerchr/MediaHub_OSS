@@ -111,12 +111,16 @@ func (r *PostgresRepository) ListSyncOutEntries(ctx context.Context, syncID repo
 	return sqlutil.ListSyncOutEntries(ctx, r.DB, r.Builder, syncID, opts)
 }
 
-func (r *PostgresRepository) CountUnsyncedEntries(ctx context.Context, syncID repo.ULID) (int64, error) {
-	return sqlutil.CountUnsyncedEntries(ctx, r.DB, r.Builder, syncID)
+func (r *PostgresRepository) GetMaxEntryID(ctx context.Context, dbID repo.ULID) (int64, error) {
+	return sqlutil.GetMaxEntryID(ctx, r.DB, r.Builder, r.outboundDialect(), dbID)
 }
 
-func (r *PostgresRepository) BackfillSyncEntries(ctx context.Context, syncRule repo.DatabaseSync, customFields []repo.CustomFieldDef, opts repo.SyncBackfillOptions) (repo.SyncBackfillResult, error) {
-	return sqlutil.BackfillSyncEntries(ctx, r.DB, r.Builder, r.outboundDialect(), syncRule, customFields, opts)
+func (r *PostgresRepository) ResetSyncCursor(ctx context.Context, dbID, syncID repo.ULID, cursorID int64, retryFailed bool) (int, error) {
+	return sqlutil.ResetSyncCursor(ctx, r.DB, r.Builder, dbID, syncID, cursorID, retryFailed)
+}
+
+func (r *PostgresRepository) AdvanceSyncCursor(ctx context.Context, syncRule repo.DatabaseSync, customFields []repo.CustomFieldDef, windowSize int64, batchLimit int) (repo.SyncScanResult, error) {
+	return sqlutil.AdvanceSyncCursor(ctx, r.DB, r.Builder, r.outboundDialect(), syncRule, customFields, windowSize, batchLimit)
 }
 
 func (r *PostgresRepository) ClaimIdempotencyKey(ctx context.Context, dbID repo.ULID, key string) (repo.IdempotencyClaimResult, error) {

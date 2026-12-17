@@ -131,6 +131,8 @@ MEDIAHUB_STORAGE_S3_ACCESS_KEY="AKIA..."
 MEDIAHUB_STORAGE_S3_SECRET_KEY="secret..."
 ```
 
-:::note PostgreSQL JWT Secret Requirement
+:::note PostgreSQL JWT Secret & Outbound Sync Instance ID
 `MEDIAHUB_AUTH_JWT_SECRET` (or `auth.jwt.secret`) is **required** when `MEDIAHUB_DATABASE_DRIVER="postgres"`. Unlike SQLite deployments (which auto-generate and persist a secret if omitted), the server refuses to start with PostgreSQL unless a JWT secret is explicitly configured, preventing multi-instance JWT split-brain.
+
+Similarly, if you enable outbound Edge → Central synchronization (`sync.allowed_hosts` non-empty) on a PostgreSQL deployment, you must explicitly configure `MEDIAHUB_SYNC_INSTANCE_ID` (`sync.instance_id`) so all replicas share a consistent deduplication prefix instead of deriving per-container host IDs.
 :::

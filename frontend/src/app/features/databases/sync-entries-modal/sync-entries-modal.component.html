@@ -1,0 +1,174 @@
+<app-modal
+  [modalId]="modalId"
+  [modalTitle]="syncRule ? 'Sync Queue & Backfill: ' + syncRule.name : 'Sync Queue & Backfill'"
+  size="lg"
+>
+  <div *ngIf="database && syncRule" class="sync-entries-container">
+    <!-- Backfill & Cursor Panel -->
+    <div class="backfill-panel">
+      <div class="panel-header">
+        <h4>Backfill &amp; Scan Cursor</h4>
+        <div class="panel-badges">
+          <span class="badge badge-secondary mono">Cursor: #{{ syncRule.sync_cursor_id }}</span>
+          <span *ngIf="!syncEnabled" class="badge badge-secondary">Globally Disabled</span>
+        </div>
+      </div>
+      <p class="text-muted panel-desc">
+        Catch-up scans run automatically in the background in bounded chunks. Rewinding the cursor
+        schedules a re-scan from the selected entry ID without duplicating already-tracked rows.
+      </p>
+
+      <div *ngIf="backfillError" class="alert alert-danger" role="alert">
+        {{ backfillError }}
+      </div>
+      <div *ngIf="backfillResult" class="alert alert-success" role="status">
+        {{ backfillResult.message }}
+      </div>
+
+      <form [formGroup]="backfillForm" (ngSubmit)="onRunBackfill()" class="backfill-form">
+        <div class="backfill-id-field form-group">
+          <label for="bfIdStart" class="form-label">Min Entry ID (optional)</label>
+          <input
+            id="bfIdStart"
+            type="number"
+            min="0"
+            step="1"
+            formControlName="idstart"
+            placeholder="0 (scan from beginning)"
+            class="form-control form-control-sm"
+          />
+          <div
+            *ngIf="
+              backfillForm.get('idstart')?.invalid &&
+              (backfillForm.get('idstart')?.touched || backfillForm.get('idstart')?.dirty)
+            "
+            class="form-error"
+          >
+            Min Entry ID must be a non-negative integer.
+          </div>
+        </div>
+
+        <div class="backfill-actions-row">
+          <label class="checkbox-label">
+            <input type="checkbox" formControlName="retry_failed" />
+            <span>Reset existing failed entries to pending</span>
+          </label>
+
+          <button
+            type="submit"
+            class="btn btn-primary btn-sm"
+            [disabled]="!syncEnabled || isBackfilling || backfillForm.invalid"
+          >
+            {{ isBackfilling ? 'Scheduling...' : 'Schedule Backfill' }}
+          </button>
+        </div>
+      </form>
+    </div>
+
+    <!-- Outbound Entries Table -->
+    <div class="entries-panel">
+      <div class="entries-toolbar">
+        <h4>Outbound Sync State</h4>
+        <div class="toolbar-controls">
+          <select
+            [(ngModel)]="statusFilter"
+            (change)="onStatusFilterChange()"
+            class="form-control form-control-sm"
+            aria-label="Filter sync entries by status"
+          >
+            <option value="">All Statuses</option>
+            <option value="pending">pending</option>
+            <option value="in_progress">in_progress</option>
+            <option value="synced">synced</option>
+            <option value="failed">failed</option>
+          </select>
+          <button
+            type="button"
+            class="btn btn-secondary btn-sm"
+            (click)="loadEntries()"
+            [disabled]="isLoadingEntries"
+          >
+            {{ isLoadingEntries ? 'Loading...' : 'Refresh' }}
+          </button>
+        </div>
+      </div>
+
+      <div *ngIf="entriesError" class="alert alert-danger" role="alert">
+        {{ entriesError }}
+      </div>
+
+      <div *ngIf="!entriesError && entries.length === 0 && !isLoadingEntries" class="empty-state">
+        No rows found in the sync queue for this filter.
+      </div>
+
+      <div class="table-scroll" *ngIf="entries.length > 0">
+        <table class="entries-table">
+          <thead>
+            <tr>
+              <th>Local ID</th>
+              <th>Remote ID</th>
+              <th>Status</th>
+              <th>Attempts</th>
+              <th>Next Retry / Synced</th>
+              <th>Last Error</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr *ngFor="let item of entries; trackBy: trackByEntryId">
+              <td class="mono">#{{ item.local_entry_id }}</td>
+              <td class="mono">
+                {{ item.remote_entry_id !== null ? '#' + item.remote_entry_id : '—' }}
+              </td>
+              <td>
+                <span class="status-pill" [ngClass]="'status-' + item.status">
+                  {{ item.status }}
+                </span>
+              </td>
+              <td>{{ item.attempts }}</td>
+              <td class="text-muted small">
+                <ng-container *ngIf="item.status === 'synced' && item.remote_created_at">
+                  {{ item.remote_created_at | date: 'short' }}
+                </ng-container>
+                <ng-container *ngIf="item.status !== 'synced' && item.next_retry_at">
+                  {{ item.next_retry_at | date: 'short' }}
+                </ng-container>
+                <ng-container
+                  *ngIf="
+                    !(item.status === 'synced' && item.remote_created_at) && !item.next_retry_at
+                  "
+                >
+                  —
+                </ng-container>
+              </td>
+              <td class="error-cell">{{ item.last_error || '—' }}</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+
+      <div class="pagination-row">
+        <button
+          type="button"
+          class="btn btn-outline btn-sm"
+          (click)="prevPage()"
+          [disabled]="offset === 0 || isLoadingEntries"
+        >
+          Previous
+        </button>
+        <span class="text-muted small">Offset {{ offset }}</span>
+        <button
+          type="button"
+          class="btn btn-outline btn-sm"
+          (click)="nextPage()"
+          [disabled]="!hasNextPage || isLoadingEntries"
+        >
+          Next
+        </button>
+      </div>
+    </div>
+
+    <div class="modal-footer-actions">
+      <button type="button" class="btn btn-primary" (click)="onClose()">Close</button>
+    </div>
+  </div>
+</app-modal>

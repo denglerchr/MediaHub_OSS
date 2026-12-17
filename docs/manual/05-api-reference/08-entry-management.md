@@ -17,7 +17,8 @@ Uploads a single media file into a database using `multipart/form-data`.
 * **Path Parameters**:
   * `database_id` (string, required): ULID of the target database.
 * **Headers**:
-  * `Content-Type`: `multipart/form-data; boundary=...`
+  * `Content-Type` (required): `multipart/form-data; boundary=...`
+  * `Idempotency-Key` (optional, *New in v3.4*): General-purpose deduplication key (`1..128` printable ASCII non-whitespace characters; matching surrounding quotes are stripped before validation). Scoped per `{database_id}` in `entries_idempotency` and retained for the lifetime of the created entry so Edge sync retries or client uploads safely deduplicate without creating duplicates.
 * **Form Data Parts**:
   1. `metadata` (text field): Serialized JSON string containing entry timestamp, original filename, and custom field values.
      ```json
@@ -63,6 +64,11 @@ Returned for small, synchronous uploads.
 Returned for large files (`> max_sync_upload_size`) or queued jobs (`status` is `"processing"` or `"queued"`). Returns a partial metadata object (`database_id`, `id`, `status`, `timestamp`, `created_at`, `updated_at`, `mime_type`, `custom_fields`). The client should poll `GET /api/database/{database_id}/entry/{id}` until `status` becomes `"ready"`.
 
 If all processing slots are occupied and the database queue (`n_max_queued`) is full, the upload is rejected with `503 Service Unavailable`.
+
+### Response Case 3: Idempotent Replay (`200 OK`) *(New in v3.4)*
+When an `Idempotency-Key` header matches a previously accepted entry in `{database_id}`:
+* Returns `200 OK` with the existing entry metadata (`EntryResponse`, or partial metadata if still `"processing"` / `"queued"`) and response header **`X-MediaHub-Idempotency-Replayed: true`**, without creating a duplicate entry, re-running FFmpeg, or re-triggering webhooks/syncs.
+* If another request carrying the same `Idempotency-Key` is currently in flight, or the bound entry is currently `"deleting"`, returns **`409 Conflict`**. If the key is empty, exceeds 128 bytes, or contains whitespace / non-printable ASCII, returns **`400 Bad Request`**.
 
 ---
 
@@ -236,7 +242,7 @@ Deletes the entry's stored preview image, resets `preview_filesize` to `0`, and 
 
 ## `DELETE /api/database/{database_id}/entry/{id}`
 
-Deletes a media entry, removing its stored file, preview, and metadata from database.
+Deletes a media entry, removing its stored file, preview, and metadata from database. Any matching local deduplication rows (`entries_idempotency`) and outbound sync queue rows (`entries_sync_out`, scoped to `{database_id}`) are also deleted immediately; deletions are **never** propagated to Central sync targets.
 
 * **Role Required**: `can_delete` on database
 * **Path Parameters**:

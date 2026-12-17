@@ -150,8 +150,9 @@ type Repository interface {
 	MarkSyncEntryFailed(ctx context.Context, syncID ULID, localEntryID int64, attempts int, nextRetryAt time.Time, lastError string) error
 	DeleteSyncOutEntry(ctx context.Context, syncID ULID, localEntryID int64) (bool, error)
 	ListSyncOutEntries(ctx context.Context, syncID ULID, opts SyncOutQueryOptions) ([]SyncOutEntry, error)
-	CountUnsyncedEntries(ctx context.Context, syncID ULID) (int64, error)
-	BackfillSyncEntries(ctx context.Context, sync DatabaseSync, customFields []CustomFieldDef, opts SyncBackfillOptions) (SyncBackfillResult, error)
+	GetMaxEntryID(ctx context.Context, dbID ULID) (int64, error)
+	ResetSyncCursor(ctx context.Context, dbID, syncID ULID, cursorID int64, retryFailed bool) (int, error)
+	AdvanceSyncCursor(ctx context.Context, sync DatabaseSync, customFields []CustomFieldDef, windowSize int64, batchLimit int) (SyncScanResult, error)
 
 	// Inbound Idempotency
 	ClaimIdempotencyKey(ctx context.Context, dbID ULID, key string) (IdempotencyClaimResult, error)

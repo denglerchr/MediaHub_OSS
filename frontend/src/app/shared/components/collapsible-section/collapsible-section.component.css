@@ -1,0 +1,163 @@
+:host {
+  display: block;
+}
+
+.collapsible-card {
+  background: var(--content-bg);
+  border-radius: 0.5rem;
+  border: 1px solid var(--border-color);
+  margin-bottom: 1.5rem;
+  overflow: hidden;
+}
+
+.collapsible-card.danger-zone {
+  border-color: var(--text-danger);
+}
+
+.collapsible-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+  padding: 1.125rem 1.5rem;
+  transition: background-color 0.15s ease;
+}
+
+.collapsible-card.is-expanded .collapsible-header {
+  border-bottom: 1px solid var(--border-color);
+}
+
+.collapsible-header:hover {
+  background-color: rgba(255, 255, 255, 0.02);
+}
+
+:host-context(body.light-theme) .collapsible-header:hover {
+  background-color: rgba(0, 0, 0, 0.02);
+}
+
+.collapsible-toggle {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  flex: 1 1 auto;
+  min-width: 0;
+  background: none;
+  border: none;
+  padding: 0;
+  text-align: left;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+
+.collapsible-toggle:focus-visible {
+  outline: 2px solid var(--input-focus-border);
+  outline-offset: 4px;
+  border-radius: 0.25rem;
+}
+
+.chevron-icon {
+  flex-shrink: 0;
+  color: var(--text-muted);
+  transition: transform 0.2s ease;
+}
+
+.chevron-icon.rotated {
+  transform: rotate(90deg);
+}
+
+.collapsible-heading-text {
+  display: flex;
+  flex-direction: column;
+  gap: 0.2rem;
+  min-width: 0;
+}
+
+.collapsible-title-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.625rem;
+}
+
+.collapsible-title {
+  font-size: var(--text-lg);
+  font-weight: 600;
+  color: var(--text-primary);
+  line-height: 1.25;
+}
+
+.collapsible-card.danger-zone .collapsible-title {
+  color: var(--text-danger);
+}
+
+.collapsible-subtitle {
+  font-size: 0.85rem;
+  color: var(--text-muted);
+}
+
+.collapsible-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 0.15rem 0.55rem;
+  border-radius: 9999px;
+  font-size: 0.75rem;
+  font-weight: 600;
+  border: 1px solid transparent;
+}
+
+.badge-variant-neutral {
+  background-color: rgba(160, 174, 192, 0.15);
+  color: var(--text-secondary);
+  border-color: rgba(160, 174, 192, 0.3);
+}
+
+.badge-variant-primary {
+  background-color: rgba(66, 153, 225, 0.15);
+  color: var(--text-accent);
+  border-color: rgba(66, 153, 225, 0.3);
+}
+
+.badge-variant-success {
+  background-color: rgba(72, 187, 120, 0.15);
+  color: var(--text-success);
+  border-color: rgba(72, 187, 120, 0.3);
+}
+
+.badge-variant-warning {
+  background-color: rgba(237, 137, 54, 0.15);
+  color: var(--text-warning);
+  border-color: rgba(237, 137, 54, 0.3);
+}
+
+.badge-variant-danger {
+  background-color: rgba(229, 62, 62, 0.15);
+  color: var(--text-danger);
+  border-color: rgba(229, 62, 62, 0.3);
+}
+
+.collapsible-actions {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  flex-shrink: 0;
+}
+
+.collapsible-actions:empty {
+  display: none;
+}
+
+.collapsible-body {
+  padding: 1.5rem 2rem;
+}
+
+@media (max-width: 640px) {
+  .collapsible-header {
+    padding: 1rem;
+    flex-wrap: wrap;
+  }
+
+  .collapsible-body {
+    padding: 1.25rem 1rem;
+  }
+}

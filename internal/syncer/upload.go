@@ -59,6 +59,16 @@ func (w *Worker) processRule(ctx context.Context, rule repo.DatabaseSync) {
 			return
 		}
 		if !ok {
+			queued, scanErr := w.advanceCursorUntilQueued(ctx, rule)
+			if scanErr != nil {
+				if !errors.Is(scanErr, customerrors.ErrNotFound) && ctx.Err() == nil {
+					w.logger.Warn("Failed to advance sync cursor", "sync_id", rule.ID, "error", scanErr)
+				}
+				return
+			}
+			if queued {
+				continue
+			}
 			return
 		}
 
@@ -66,6 +76,64 @@ func (w *Worker) processRule(ctx context.Context, rule repo.DatabaseSync) {
 		w.trySpawnTargetWorker(rule, false)
 
 		w.syncSingleEntry(ctx, rule, claimed)
+	}
+}
+
+func (w *Worker) advanceCursorUntilQueued(ctx context.Context, rule repo.DatabaseSync) (bool, error) {
+	if !w.tryBeginScan(rule.ID) {
+		return false, nil
+	}
+	defer w.endScan(rule.ID)
+
+	db, err := w.repo.GetDatabase(ctx, rule.DatabaseID)
+	if err != nil {
+		if errors.Is(err, customerrors.ErrNotFound) {
+			return false, nil
+		}
+		return false, err
+	}
+
+	firstIter := true
+	for {
+		if ctx.Err() != nil || w.shuttingDown.Load() {
+			return false, nil
+		}
+		if !firstIter {
+			freshRule, err := w.repo.GetDatabaseSync(ctx, rule.DatabaseID, rule.ID)
+			if err != nil {
+				if errors.Is(err, customerrors.ErrNotFound) {
+					return false, nil
+				}
+				return false, err
+			}
+			if !freshRule.Enabled {
+				return false, nil
+			}
+			rule = freshRule
+		}
+		firstIter = false
+
+		res, err := w.repo.AdvanceSyncCursor(ctx, rule, db.CustomFields, w.cursorWindowSize, w.cursorBatchLimit)
+		if err != nil {
+			return false, err
+		}
+		if res.QueuedCount > 0 {
+			return true, nil
+		}
+		if !res.HasMore {
+			return false, nil
+		}
+
+		timer := time.NewTimer(defaultEmptyWindowYield)
+		select {
+		case <-ctx.Done():
+			timer.Stop()
+			return false, nil
+		case <-w.stopPollCh:
+			timer.Stop()
+			return false, nil
+		case <-timer.C:
+		}
 	}
 }
 

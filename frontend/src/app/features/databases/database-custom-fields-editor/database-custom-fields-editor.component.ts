@@ -24,6 +24,7 @@ import { validateCustomFieldName } from '../../../shared/utils/validation';
 export class DatabaseCustomFieldsEditorComponent implements OnChanges {
   @Input() database!: Database;
   @Input() canAdmin = false;
+  @Input() embedded = false;
 
   public newFieldName = '';
   public newFieldType: CustomFieldType = 'TEXT';

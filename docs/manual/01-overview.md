@@ -19,7 +19,8 @@ MediaHub is specifically designed for **data acquisition pipelines** and **edge 
 * **Camera & Machine Vision Pipelines**: Storing image or video streams in production environments (e.g., quality control, defect detection, wildlife observation).
 * **Audio Condition Monitoring**: Ingesting audio samples captured via microphones for industrial machine monitoring or environmental acoustics.
 * **Edge Storage with Auto-Purging**: Operating on disk-constrained edge hardware with strict retention rules.
-* **ML & AI Ingestion Pipelines**: Attaching custom metadata (e.g., model predictions, bounding boxes, sensor metrics) to stored media entries and querying via indexed fields.
+* **Edge-to-Central Pipelines**: Collecting and filtering media on distributed edge nodes before replicating selected entries upstream to a central server.
+* **ML & AI Ingestion Pipelines**: Attaching custom metadata (e.g., model predictions, bounding boxes, sensor metrics) to stored media entries, triggering downstream webhooks, and querying via indexed fields.
 
 Of course it can also be used to store media in other contexts, but in that case, other solutions might fit better.
 
@@ -48,6 +49,12 @@ Of course it can also be used to store media in other contexts, but in that case
   * Dedicated administrator break-glass bypass (`/login?local=1`) when OIDC-only mode is enforced.
 * **Single Binary Deployment**:
   * The Angular web UI is compiled and embedded into the Go executable for zero-dependency execution.
+* **Event-Driven Webhooks** *(New in v3.4)*:
+  * Configure per-database outbound HTTP `POST` webhooks for `entry.ready`, `entry.updated`, and `entry.failed` lifecycle events.
+  * Filter notifications with reusable `FilterGroup` predicates, Standard Webhooks headers (`webhook-id`, `webhook-timestamp`), optional custom headers, configurable `allowed_hosts` host policies, and non-blocking in-memory worker dispatch.
+* **One-Way Edge → Central Synchronization** *(New in v3.4)*:
+  * Replicate matching ready entries (metadata, streamed file binary, and WebP preview) from edge MediaHub nodes to central archives in FIFO order (`create-only`, never deletes on Central).
+  * Supports `Idempotency-Key` upload deduplication (`POST /api/database/{database_id}/entry`), `static_fields` edge attribution, automatic cursor-based chunked backfills and catch-up, and connection/schema validation.
 * **Bulk Export & Import**:
   * Export and import databases and media entries via compressed ZIP archives.
 

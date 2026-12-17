@@ -66,6 +66,17 @@ Any setting provided as a CLI flag takes precedence over environment variables, 
 | `--auth-oidc-redirect-url` | `MEDIAHUB_AUTH_OIDC_REDIRECT_URL` | `redirect_url` | OIDC redirect callback URL (must end in `/auth/callback`). Defaults to `<origin>/auth/callback` if omitted. | `""` |
 | `--auth-oidc-default-user-rights` | `MEDIAHUB_AUTH_OIDC_DEFAULT_USER_RIGHTS` | `default_user_rights` | Default permission role assigned to auto-provisioned OIDC users | `"_oidc_user"` |
 | `--auth-oidc-disable-login-page` | `MEDIAHUB_AUTH_OIDC_DISABLE_LOGIN_PAGE` | `disable_login_page` | Disables the local login form and directs users to OIDC. Access `/login?local=1` to bypass and display the form. | `false` |
+| **Webhook Settings** *(New in v3.4)* | | `[webhooks]` | | |
+| `--webhooks-allowed-hosts` | `MEDIAHUB_WEBHOOKS_ALLOWED_HOSTS` | `allowed_hosts` | Allowed target hosts, wildcard/glob patterns (including `*` to allow all), IPs, or CIDRs for outbound webhooks (empty disables globally) | `[]` |
+| `--webhooks-timeout` | `MEDIAHUB_WEBHOOKS_TIMEOUT` | `timeout` | HTTP request timeout per webhook delivery attempt | `"10s"` |
+| `--webhooks-max-concurrency` | `MEDIAHUB_WEBHOOKS_MAX_CONCURRENCY` | `max_concurrency` | Maximum concurrent webhook worker goroutines | `2` |
+| `--webhooks-queue-size` | `MEDIAHUB_WEBHOOKS_QUEUE_SIZE` | `queue_size` | Bounded capacity of the in-memory webhook event channel | `128` |
+| **Sync Settings** *(New in v3.4)* | | `[sync]` | | |
+| `--sync-allowed-hosts` | `MEDIAHUB_SYNC_ALLOWED_HOSTS` | `allowed_hosts` | Allowed target hosts, wildcard/glob patterns (including `*` to allow all), IPs, or CIDRs for Edge → Central sync (empty disables globally) | `[]` |
+| `--sync-instance-id` | `MEDIAHUB_SYNC_INSTANCE_ID` | `instance_id` | Edge instance identifier prefix used in `Idempotency-Key` generation (falls back to hashed OS machine ID on SQLite; required on PostgreSQL when sync is enabled) | `""` |
+| `--sync-timeout` | `MEDIAHUB_SYNC_TIMEOUT` | `timeout` | Dial, response-header, and streaming idle timeout per sync upload | `"10s"` |
+| `--sync-max-concurrency-per-target` | `MEDIAHUB_SYNC_MAX_CONCURRENCY_PER_TARGET` | `max_concurrency_per_target` | Maximum concurrent sync uploads per target rule | `2` |
+| `--sync-poll-interval` | `MEDIAHUB_SYNC_POLL_INTERVAL` | `poll_interval` | Fallback poll interval for sync retries and pending rows | `"30s"` |
 
 ---
 
@@ -120,7 +131,31 @@ client_id = "mediahub"
 client_secret = "your-client-secret"
 redirect_url = "" # Optional; defaults to <origin>/auth/callback
 default_user_rights = "_oidc_user"
+
+# Outbound Event Webhooks (New in v3.4)
+[webhooks]
+# Empty list disables webhooks globally
+allowed_hosts = []
+timeout = "10s"
+max_concurrency = 2
+queue_size = 128
+
+# Outbound Edge -> Central Synchronization (New in v3.4)
+[sync]
+# Empty list disables outbound sync globally
+allowed_hosts = []
+# Unique Edge identifier prefix; leave empty on SQLite to derive from hardware machine ID
+instance_id = ""
+timeout = "10s"
+max_concurrency_per_target = 2
+poll_interval = "30s"
 ```
+
+:::info Outbound Host Policy, Timeouts & Edge Identity (`[webhooks]` / `[sync]`)
+* **Host Allowlist (`allowed_hosts`)**: Accepts `["*"]` (or `"*:port"`) to allow any target host, exact hostnames (e.g., `central.example.com`), wildcard subdomains (`*.internal`), glob patterns (`worker-*.internal`), IPs, and CIDR blocks (`10.0.0.0/8`). Leaving `allowed_hosts` empty disables the corresponding feature globally (`features.webhooks` / `features.sync` report `false` in `/api/info`). HTTP redirects and ambient `HTTP_PROXY` / `HTTPS_PROXY` settings are supported cleanly, and all requests/redirects validate against `allowed_hosts`.
+* **Sync Idle Timeout (`sync.timeout`)**: Controls dial, response-header, and streaming idle timeouts rather than total upload duration, allowing large video or archive transfers to complete reliably over slower edge links as long as bytes keep flowing.
+* **Sync Instance ID (`sync.instance_id`)**: When `sync.allowed_hosts` is non-empty and `instance_id` is omitted on SQLite, MediaHub derives a deterministic `hw_<16-hex>` identifier from the OS machine ID (`/etc/machine-id` on Linux, `MachineGuid` on Windows, `IOPlatformUUID` on macOS), falling back to a hashed hostname with a warning if unavailable. On PostgreSQL, `sync.instance_id` must be configured explicitly whenever outbound sync is enabled.
+:::
 
 :::tip Admin Break-Glass Access (`/login?local=1`)
 When `disable_login_page = true` is configured, MediaHub disables the standard username/password login form and forwards users to the external OIDC identity provider.

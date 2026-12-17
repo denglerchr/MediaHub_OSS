@@ -8,26 +8,23 @@ import (
 	"net/http"
 	"net/netip"
 	"net/url"
+	"path"
 	"strings"
 	"time"
 )
 
-// ErrRedirectBlocked is returned when an outbound webhook or sync request
-// receives an HTTP redirect, preventing open-redirect SSRF bypasses.
-var ErrRedirectBlocked = errors.New("outbound HTTP redirects are disabled")
+// ErrHostNotAllowed is returned when a target URL or host is outside the configured
+// allowed_hosts policy.
+var ErrHostNotAllowed = errors.New("target host is not allowed by allowed_hosts policy")
 
-// ErrHostNotAllowed is returned when a target URL or resolved IP is outside
-// the configured allowlist or resolves to a restricted local address.
-var ErrHostNotAllowed = errors.New("target host or IP is not allowed by allowed_hosts policy")
-
-// HostPolicy enforces the outbound allowed_hosts policy at both URL validation
-// time and connection dial time (preventing DNS rebinding and redirect SSRF).
+// HostPolicy enforces the outbound allowed_hosts policy for webhook and sync targets.
 type HostPolicy struct {
 	enabled         bool
+	allowAllRules   []hostRule
 	exactHosts      []hostRule
 	wildcardDomains []hostRule
+	globHosts       []hostRule
 	cidrs           []cidrRule
-	lookupIPAddr    func(ctx context.Context, host string) ([]net.IPAddr, error)
 }
 
 type hostRule struct {
@@ -43,9 +40,7 @@ type cidrRule struct {
 // NewHostPolicy parses an allowed_hosts list into an immutable HostPolicy.
 // An empty list produces a disabled policy (IsEnabled() == false).
 func NewHostPolicy(allowedHosts []string) (*HostPolicy, error) {
-	p := &HostPolicy{
-		lookupIPAddr: net.DefaultResolver.LookupIPAddr,
-	}
+	p := &HostPolicy{}
 
 	for _, raw := range allowedHosts {
 		entry := strings.TrimSpace(raw)
@@ -54,10 +49,16 @@ func NewHostPolicy(allowedHosts []string) (*HostPolicy, error) {
 		}
 		p.enabled = true
 
-		// Support either full URL-like entries accidentally pasted or bare host/CIDR/wildcard patterns.
+		// Support either exact hosts, CIDR prefixes, IP literals, wildcard subdomains, "*", or glob patterns.
 		host, port, err := splitHostPatternAndPort(entry)
 		if err != nil {
 			return nil, fmt.Errorf("invalid allowed_hosts entry %q: %w", raw, err)
+		}
+
+		// Bare "*" (or "*:port") allows all hosts.
+		if host == "*" {
+			p.allowAllRules = append(p.allowAllRules, hostRule{host: "*", port: port})
+			continue
 		}
 
 		// CIDR prefix?
@@ -82,14 +83,20 @@ func NewHostPolicy(allowedHosts []string) (*HostPolicy, error) {
 		lowerHost := strings.TrimSuffix(strings.ToLower(host), ".")
 		if strings.HasPrefix(lowerHost, "*.") {
 			suffix := strings.TrimPrefix(lowerHost, "*.")
-			if suffix == "" || strings.Contains(suffix, "*") {
+			if suffix == "" {
 				return nil, fmt.Errorf("invalid wildcard host in allowed_hosts %q", raw)
 			}
-			p.wildcardDomains = append(p.wildcardDomains, hostRule{host: suffix, port: port})
-			continue
+			if !strings.Contains(suffix, "*") {
+				p.wildcardDomains = append(p.wildcardDomains, hostRule{host: suffix, port: port})
+				continue
+			}
 		}
 		if strings.Contains(lowerHost, "*") {
-			return nil, fmt.Errorf("invalid wildcard syntax in allowed_hosts %q (only leading '*.' is supported)", raw)
+			if _, err := path.Match(lowerHost, ""); err != nil {
+				return nil, fmt.Errorf("invalid wildcard pattern in allowed_hosts %q: %w", raw, err)
+			}
+			p.globHosts = append(p.globHosts, hostRule{host: lowerHost, port: port})
+			continue
 		}
 
 		p.exactHosts = append(p.exactHosts, hostRule{host: lowerHost, port: port})
@@ -141,8 +148,7 @@ func (p *HostPolicy) IsEnabled() bool {
 	return p != nil && p.enabled
 }
 
-// ValidateURL validates that rawURL is an http/https URL (without userinfo)
-// permitted by this HostPolicy.
+// ValidateURL validates that rawURL is an http/https URL permitted by this HostPolicy.
 func (p *HostPolicy) ValidateURL(rawURL string) error {
 	if !p.IsEnabled() {
 		return ErrHostNotAllowed
@@ -154,9 +160,6 @@ func (p *HostPolicy) ValidateURL(rawURL string) error {
 	scheme := strings.ToLower(u.Scheme)
 	if scheme != "http" && scheme != "https" {
 		return fmt.Errorf("URL scheme must be http or https")
-	}
-	if u.User != nil {
-		return fmt.Errorf("URL must not contain userinfo credentials")
 	}
 	host := u.Hostname()
 	if host == "" {
@@ -184,6 +187,12 @@ func (p *HostPolicy) matchesHostPort(host, port string) bool {
 		return false
 	}
 
+	for _, rule := range p.allowAllRules {
+		if rule.port == "" || rule.port == port {
+			return true
+		}
+	}
+
 	if addr, err := netip.ParseAddr(host); err == nil {
 		return p.matchesAddrPort(addr.Unmap(), port)
 	}
@@ -200,6 +209,11 @@ func (p *HostPolicy) matchesHostPort(host, port string) bool {
 			return true
 		}
 	}
+	for _, rule := range p.globHosts {
+		if matched, err := path.Match(rule.host, lowerHost); err == nil && matched && (rule.port == "" || rule.port == port) {
+			return true
+		}
+	}
 	return false
 }
 
@@ -213,28 +227,23 @@ func (p *HostPolicy) matchesAddrPort(addr netip.Addr, port string) bool {
 	return false
 }
 
-func isLocalhostName(host string) bool {
-	lowerHost := strings.TrimSuffix(strings.ToLower(host), ".")
-	return lowerHost == "localhost" || strings.HasSuffix(lowerHost, ".localhost")
+type policyRoundTripper struct {
+	policy *HostPolicy
+	base   http.RoundTripper
 }
 
-func isSafeDialIP(addr netip.Addr, allowLoopback, allowLinkLocal bool) bool {
-	addr = addr.Unmap()
-	if !addr.IsValid() || addr.IsUnspecified() || addr.IsMulticast() {
-		return false
+func (rt *policyRoundTripper) RoundTrip(req *http.Request) (*http.Response, error) {
+	if req == nil || req.URL == nil {
+		return nil, fmt.Errorf("invalid outbound HTTP request")
 	}
-	if addr.IsLoopback() {
-		return allowLoopback
+	if err := rt.policy.ValidateURL(req.URL.String()); err != nil {
+		return nil, err
 	}
-	if addr.IsLinkLocalUnicast() || addr.IsLinkLocalMulticast() {
-		return allowLinkLocal
-	}
-	return true
+	return rt.base.RoundTrip(req)
 }
 
-// NewSafeHTTPClient returns an HTTP client whose DialContext validates both the
-// hostname/IP allowlist and resolved IP addresses at connection time, and rejects
-// all HTTP redirects.
+// NewSafeHTTPClient returns an HTTP client configured with allowed_hosts request/redirect
+// validation, environment proxy support, and timeouts.
 //
 // When idleOnly is true (used for Sync uploads), Client.Timeout is left 0 so
 // streaming large media over slow connections is never aborted mid-transfer;
@@ -251,7 +260,7 @@ func (p *HostPolicy) NewSafeHTTPClient(timeout time.Duration, idleOnly bool) *ht
 	}
 
 	transport := &http.Transport{
-		Proxy:                 nil, // Never bypass host allowlist via ambient HTTP_PROXY
+		Proxy:                 http.ProxyFromEnvironment,
 		ForceAttemptHTTP2:     true,
 		MaxIdleConns:          16,
 		IdleConnTimeout:       maxDuration(timeout, 30*time.Second),
@@ -259,93 +268,30 @@ func (p *HostPolicy) NewSafeHTTPClient(timeout time.Duration, idleOnly bool) *ht
 		ResponseHeaderTimeout: timeout,
 		ExpectContinueTimeout: minDuration(timeout, 2*time.Second),
 		DialContext: func(ctx context.Context, network, addr string) (net.Conn, error) {
-			return p.safeDialContext(ctx, dialer, network, addr, idleOnly, timeout)
+			conn, err := dialer.DialContext(ctx, network, addr)
+			if err != nil {
+				return nil, err
+			}
+			return wrapIdleConn(conn, idleOnly, timeout), nil
 		},
 	}
 
 	client := &http.Client{
-		Transport: transport,
-		CheckRedirect: func(*http.Request, []*http.Request) error {
-			return ErrRedirectBlocked
+		Transport: &policyRoundTripper{
+			policy: p,
+			base:   transport,
+		},
+		CheckRedirect: func(req *http.Request, via []*http.Request) error {
+			if len(via) >= 10 {
+				return errors.New("stopped after 10 redirects")
+			}
+			return p.ValidateURL(req.URL.String())
 		},
 	}
 	if !idleOnly {
 		client.Timeout = timeout
 	}
 	return client
-}
-
-func (p *HostPolicy) safeDialContext(
-	ctx context.Context,
-	dialer *net.Dialer,
-	network string,
-	addr string,
-	idleOnly bool,
-	idleTimeout time.Duration,
-) (net.Conn, error) {
-	if !p.IsEnabled() {
-		return nil, ErrHostNotAllowed
-	}
-	host, port, err := net.SplitHostPort(addr)
-	if err != nil {
-		return nil, fmt.Errorf("invalid dial address %q: %w", addr, err)
-	}
-	if !p.matchesHostPort(host, port) {
-		return nil, fmt.Errorf("%w: host %q", ErrHostNotAllowed, host)
-	}
-
-	// Literal IP target: allowed if explicitly matched by a literal IP / CIDR rule (already checked above).
-	if parsedIP, parseErr := netip.ParseAddr(host); parseErr == nil {
-		unmapped := parsedIP.Unmap()
-		if !isSafeDialIP(unmapped, true, true) {
-			return nil, fmt.Errorf("%w: resolved IP %s", ErrHostNotAllowed, unmapped.String())
-		}
-		conn, dialErr := dialer.DialContext(ctx, network, net.JoinHostPort(unmapped.String(), port))
-		if dialErr != nil {
-			return nil, dialErr
-		}
-		return wrapIdleConn(conn, idleOnly, idleTimeout), nil
-	}
-
-	// Hostname: resolve DNS once and dial the validated IP directly (prevents DNS rebinding).
-	lookup := p.lookupIPAddr
-	if lookup == nil {
-		lookup = net.DefaultResolver.LookupIPAddr
-	}
-	ips, err := lookup(ctx, host)
-	if err != nil || len(ips) == 0 {
-		if err == nil {
-			err = errors.New("no addresses resolved")
-		}
-		return nil, fmt.Errorf("DNS resolution failed for %q: %w", host, err)
-	}
-
-	loopbackAllowedForHost := isLocalhostName(host)
-	var safeIPs []netip.Addr
-	for _, ipAddr := range ips {
-		addrVal, ok := netip.AddrFromSlice(ipAddr.IP)
-		if !ok {
-			continue
-		}
-		addrVal = addrVal.Unmap()
-		if !isSafeDialIP(addrVal, loopbackAllowedForHost, false) {
-			return nil, fmt.Errorf("%w: %q resolved to restricted IP %s", ErrHostNotAllowed, host, addrVal.String())
-		}
-		safeIPs = append(safeIPs, addrVal)
-	}
-	if len(safeIPs) == 0 {
-		return nil, fmt.Errorf("%w: no valid resolved IPs for %q", ErrHostNotAllowed, host)
-	}
-
-	var lastErr error
-	for _, safeIP := range safeIPs {
-		conn, dialErr := dialer.DialContext(ctx, network, net.JoinHostPort(safeIP.String(), port))
-		if dialErr == nil {
-			return wrapIdleConn(conn, idleOnly, idleTimeout), nil
-		}
-		lastErr = dialErr
-	}
-	return nil, lastErr
 }
 
 func wrapIdleConn(conn net.Conn, idleOnly bool, idleTimeout time.Duration) net.Conn {

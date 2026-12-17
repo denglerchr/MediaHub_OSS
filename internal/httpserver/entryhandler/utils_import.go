@@ -152,6 +152,11 @@ func (h *EntryHandler) processImportJobWithLimits(ctx context.Context, db repo.D
 
 	// 5. Process Rows
 	var successCount, skipCount, errorCount int
+	defer func() {
+		if successCount > 0 && ctx.Err() == nil && h.SyncNotifier != nil {
+			h.SyncNotifier.Notify()
+		}
+	}()
 
 	for rowNum := 2; ; rowNum++ {
 		if ctx.Err() != nil {

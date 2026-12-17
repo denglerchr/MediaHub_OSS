@@ -13,13 +13,13 @@ import (
 )
 
 // @Summary Create a database sync rule
-// @Description Creates a new Edge -> Central synchronization rule and optionally backfills up to 1000 matching ready entries.
+// @Description Creates a new Edge -> Central synchronization rule and sets its initial sync_cursor_id (0 if backfill=true, or current max entry ID if backfill=false).
 // @Tags sync
 // @Accept json
 // @Produce json
 // @Param database_id path string true "Database ID"
 // @Param sync body SyncCreatePayload true "Sync rule configuration"
-// @Success 201 {object} SyncCreateResponse
+// @Success 201 {object} SyncResponse
 // @Failure 400 {object} utils.ErrorResponse "Invalid payload, remote_url, remote_database_id, api_key, filter, or static_fields"
 // @Failure 401 {object} utils.ErrorResponse "Unauthorized"
 // @Failure 403 {object} utils.ErrorResponse "Forbidden"
@@ -91,6 +91,16 @@ func (h *SyncHandler) CreateSync(w http.ResponseWriter, r *http.Request) {
 		staticFields = map[string]any{}
 	}
 
+	var initialCursor int64
+	if !backfill {
+		maxID, err := h.Repo.GetMaxEntryID(ctx, dbID)
+		if err != nil {
+			utils.RespondRuleRepoError(w, h.Logger, err, "Database not found.", "", "Failed to determine initial sync cursor")
+			return
+		}
+		initialCursor = maxID
+	}
+
 	created, err := h.Repo.CreateDatabaseSync(ctx, repo.DatabaseSync{
 		ID:               ulid.New(),
 		DatabaseID:       dbID,
@@ -102,14 +112,14 @@ func (h *SyncHandler) CreateSync(w http.ResponseWriter, r *http.Request) {
 		Filter:           payload.Filter,
 		StaticFields:     staticFields,
 		Enabled:          enabled,
+		SyncCursorID:     initialCursor,
 	})
 	if err != nil {
 		utils.RespondRuleRepoError(w, h.Logger, err, "Database not found.", "A sync rule with the requested name already exists in this database.", "Failed to create sync rule")
 		return
 	}
 
-	// Audit rule creation immediately after commit (even if optional initial backfill fails);
-	// never log api_key in audit details.
+	// Never log api_key in audit details.
 	h.logAudit(r, "database.sync_create", fmt.Sprintf("%s:%s", dbID.String(), created.ID.String()), map[string]any{
 		"database_id":        dbID.String(),
 		"name":               created.Name,
@@ -117,30 +127,14 @@ func (h *SyncHandler) CreateSync(w http.ResponseWriter, r *http.Request) {
 		"remote_database_id": created.RemoteDatabaseID.String(),
 		"enabled":            created.Enabled,
 		"backfill":           backfill,
+		"sync_cursor_id":     created.SyncCursorID,
 	})
 
-	var bfRes repo.SyncBackfillResult
-	if backfill {
-		bfRes, err = h.Repo.BackfillSyncEntries(ctx, created, db.CustomFields, repo.SyncBackfillOptions{
-			Limit: repo.MaxQueryLimit,
-		})
-		if err != nil {
-			h.Logger.Error("Initial sync backfill failed", "sync_id", created.ID.String(), "error", err)
-			utils.RespondWithError(w, http.StatusInternalServerError, "Sync rule created but initial backfill failed.")
-			return
-		}
-		if created.Enabled && bfRes.QueuedCount > 0 && h.Worker != nil {
-			h.Worker.Notify()
-		}
+	if created.Enabled && backfill && h.Worker != nil {
+		h.Worker.Notify()
 	}
 
-	stats, _ := h.Repo.GetSyncQueueStats(ctx, created.ID)
-
-	utils.RespondWithJSON(w, http.StatusCreated, SyncCreateResponse{
-		SyncResponse:    mapSyncResponse(created, stats),
-		BackfillQueued:  bfRes.QueuedCount,
-		BackfillHasMore: bfRes.HasMore,
-	})
+	utils.RespondWithJSON(w, http.StatusCreated, mapSyncResponse(created, repo.SyncQueueStats{}))
 }
 
 // @Summary Update a database sync rule

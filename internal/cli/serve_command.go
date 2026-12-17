@@ -104,13 +104,13 @@ func registerFlags(cmd *cobra.Command) {
 	cmd.Flags().String("auth-oidc-redirect-url", "", "OIDC Redirect callback URL (must end in /auth/callback). Defaults to '<origin>/auth/callback' if omitted.")
 
 	// Webhook Settings
-	cmd.Flags().StringSlice("webhooks-allowed-hosts", []string{}, "Allowed target hosts, wildcard domains, IPs, or CIDRs for outbound webhooks (empty disables globally).")
+	cmd.Flags().StringSlice("webhooks-allowed-hosts", []string{}, "Allowed target hosts, wildcard/glob patterns (including '*' to allow all), IPs, or CIDRs for outbound webhooks (empty disables globally).")
 	cmd.Flags().String("webhooks-timeout", "10s", "HTTP request timeout per webhook delivery attempt.")
 	cmd.Flags().Int("webhooks-max-concurrency", 2, "Maximum concurrent webhook worker goroutines.")
 	cmd.Flags().Int("webhooks-queue-size", 128, "Bounded capacity of the in-memory webhook event channel.")
 
 	// Sync Settings
-	cmd.Flags().StringSlice("sync-allowed-hosts", []string{}, "Allowed target hosts, wildcard domains, IPs, or CIDRs for Edge -> Central sync (empty disables globally).")
+	cmd.Flags().StringSlice("sync-allowed-hosts", []string{}, "Allowed target hosts, wildcard/glob patterns (including '*' to allow all), IPs, or CIDRs for Edge -> Central sync (empty disables globally).")
 	cmd.Flags().String("sync-instance-id", "", "Edge instance identifier used in outbound Idempotency-Key generation (defaults to hardware ID on SQLite).")
 	cmd.Flags().String("sync-timeout", "10s", "Dial, response-header, and streaming idle timeout per sync upload.")
 	cmd.Flags().Int("sync-max-concurrency-per-target", 2, "Maximum concurrent sync uploads per target rule.")
@@ -304,6 +304,7 @@ func buildHandlers(cfg *config.Config, repo repository.Repository, storageProvid
 			Processor:              svcs.processor,
 			Imports:                svcs.importManager,
 			EventListener:          svcs.eventListener,
+			SyncNotifier:           svcs.syncWorker,
 		},
 		DatabaseHandler: dbh.DatabaseHandler{
 			Logger:      logger,

@@ -1,0 +1,302 @@
+<app-modal
+  [modalId]="modalId"
+  [modalTitle]="isEditMode ? 'Edit Sync Target' : 'Add Sync Target (Edge -> Central)'"
+  size="lg"
+>
+  <form *ngIf="database" [formGroup]="syncForm" (ngSubmit)="onSubmit()" class="modal-form">
+    <div *ngIf="serverError" class="alert alert-danger" role="alert">
+      {{ serverError }}
+    </div>
+
+    <div class="form-row-two">
+      <div class="form-group">
+        <label for="syncName" class="form-label"
+          >Rule Name <span class="required-asterisk">*</span></label
+        >
+        <input
+          id="syncName"
+          type="text"
+          formControlName="name"
+          class="form-control"
+          placeholder="e.g. Central Anomaly Archive"
+          maxlength="64"
+        />
+        <div
+          *ngIf="syncForm.get('name')?.invalid && syncForm.get('name')?.touched"
+          class="form-error"
+        >
+          <span *ngIf="syncForm.get('name')?.hasError('required')">Rule name is required.</span>
+          <span *ngIf="syncForm.get('name')?.hasError('maxlength')"
+            >Rule name cannot exceed 64 characters.</span
+          >
+        </div>
+      </div>
+
+      <div class="form-group">
+        <label for="syncEnabled" class="form-label">Status</label>
+        <app-toggle-switch
+          formControlName="enabled"
+          inputId="syncEnabled"
+          trueLabel="Enabled"
+          falseLabel="Paused"
+        ></app-toggle-switch>
+      </div>
+    </div>
+
+    <div class="form-row-equal">
+      <div class="form-group">
+        <label for="syncRemoteUrl" class="form-label"
+          >Central Base URL <span *ngIf="!isEditMode" class="required-asterisk">*</span></label
+        >
+        <input
+          id="syncRemoteUrl"
+          type="url"
+          formControlName="remote_url"
+          class="form-control"
+          placeholder="https://central.example.com"
+        />
+        <small class="text-muted" *ngIf="!isEditMode">
+          Must match <code>sync.allowed_hosts</code>. Immutable after creation.
+        </small>
+        <small class="text-muted" *ngIf="isEditMode">
+          Immutable after creation to preserve entry mapping integrity.
+        </small>
+        <div
+          *ngIf="syncForm.get('remote_url')?.invalid && syncForm.get('remote_url')?.touched"
+          class="form-error"
+        >
+          <span *ngIf="syncForm.get('remote_url')?.hasError('required')"
+            >Remote URL is required.</span
+          >
+          <span *ngIf="syncForm.get('remote_url')?.hasError('invalidUrl')"
+            >Enter a valid http:// or https:// URL.</span
+          >
+        </div>
+      </div>
+
+      <div class="form-group">
+        <label for="syncRemoteDbId" class="form-label"
+          >Remote Database ULID <span *ngIf="!isEditMode" class="required-asterisk">*</span></label
+        >
+        <input
+          id="syncRemoteDbId"
+          type="text"
+          formControlName="remote_database_id"
+          class="form-control mono-input"
+          placeholder="01CENTRAL00000000000000001"
+          maxlength="26"
+        />
+        <small class="text-muted" *ngIf="isEditMode">Immutable after creation.</small>
+        <div
+          *ngIf="
+            syncForm.get('remote_database_id')?.invalid &&
+            syncForm.get('remote_database_id')?.touched
+          "
+          class="form-error"
+        >
+          <span *ngIf="syncForm.get('remote_database_id')?.hasError('required')"
+            >Remote Database ULID is required.</span
+          >
+          <span *ngIf="syncForm.get('remote_database_id')?.hasError('invalidUlid')"
+            >Must be a valid 26-character ULID.</span
+          >
+        </div>
+      </div>
+    </div>
+
+    <div class="form-group">
+      <label for="syncApiKey" class="form-label">
+        Central API Key <span *ngIf="!isEditMode" class="required-asterisk">*</span>
+      </label>
+      <div class="input-with-action">
+        <input
+          id="syncApiKey"
+          [type]="showApiKey ? 'text' : 'password'"
+          formControlName="api_key"
+          class="form-control"
+          autocomplete="new-password"
+          [placeholder]="
+            isEditMode && editingSync
+              ? 'Leave blank to keep existing key (' + editingSync.api_key_hint + ')'
+              : 'srv_... (requires can_create + scope_create on Central)'
+          "
+        />
+        <button
+          type="button"
+          class="btn btn-outline btn-sm"
+          [attr.aria-pressed]="showApiKey"
+          (click)="showApiKey = !showApiKey"
+        >
+          {{ showApiKey ? 'Hide' : 'Show' }}
+        </button>
+      </div>
+      <div
+        *ngIf="syncForm.get('api_key')?.invalid && syncForm.get('api_key')?.touched"
+        class="form-error"
+      >
+        Central API Key is required.
+      </div>
+    </div>
+
+    <div class="form-group" *ngIf="!isEditMode">
+      <label class="checkbox-inline-card">
+        <input type="checkbox" formControlName="backfill" />
+        <div>
+          <span class="checkbox-title">Backfill existing ready entries</span>
+          <small class="text-muted" style="display: block">
+            Automatically scans and uploads all matching ready entries in bounded background chunks.
+            Leave unchecked to sync only newly uploaded entries.
+          </small>
+        </div>
+      </label>
+    </div>
+
+    <div class="form-group">
+      <div class="section-sub-header">
+        <div>
+          <span class="form-label" style="margin-bottom: 0.15rem"
+            >Static Attribution Fields (Optional)</span
+          >
+          <small class="text-muted">
+            Merged into uploaded metadata.custom_fields (per-entry fields take precedence on key
+            collision).
+          </small>
+        </div>
+        <button type="button" class="btn btn-secondary btn-sm" (click)="addStaticFieldRow()">
+          + Add Field
+        </button>
+      </div>
+
+      <div
+        formArrayName="static_fields"
+        class="static-fields-list"
+        *ngIf="staticFieldsArray.length > 0"
+      >
+        <div
+          *ngFor="let row of staticFieldsArray.controls; let i = index; trackBy: trackByIndex"
+          [formGroupName]="i"
+          class="static-row-wrap"
+        >
+          <div class="static-row">
+            <input
+              type="text"
+              formControlName="key"
+              placeholder="Field key (e.g. site)"
+              class="form-control form-control-sm"
+              maxlength="64"
+              aria-label="Static field key"
+            />
+            <select
+              formControlName="type"
+              (change)="onStaticFieldTypeChange(i)"
+              class="form-control form-control-sm"
+              aria-label="Static field type"
+            >
+              <option *ngFor="let t of staticFieldTypes" [value]="t">{{ t }}</option>
+            </select>
+
+            <ng-container [ngSwitch]="row.get('type')?.value">
+              <select
+                *ngSwitchCase="'BOOLEAN'"
+                formControlName="value"
+                class="form-control form-control-sm"
+                aria-label="Static boolean value"
+              >
+                <option value="true">true</option>
+                <option value="false">false</option>
+              </select>
+
+              <div *ngSwitchCase="'COORDINATE'" class="coord-pair">
+                <input
+                  type="number"
+                  step="any"
+                  formControlName="lat"
+                  placeholder="Latitude"
+                  class="form-control form-control-sm"
+                  aria-label="Latitude"
+                />
+                <input
+                  type="number"
+                  step="any"
+                  formControlName="lng"
+                  placeholder="Longitude"
+                  class="form-control form-control-sm"
+                  aria-label="Longitude"
+                />
+              </div>
+
+              <input
+                *ngSwitchCase="'INTEGER'"
+                type="number"
+                step="1"
+                formControlName="value"
+                placeholder="Integer value"
+                class="form-control form-control-sm"
+                aria-label="Static integer value"
+              />
+
+              <input
+                *ngSwitchCase="'REAL'"
+                type="number"
+                step="any"
+                formControlName="value"
+                placeholder="Numeric value"
+                class="form-control form-control-sm"
+                aria-label="Static real value"
+              />
+
+              <input
+                *ngSwitchDefault
+                type="text"
+                formControlName="value"
+                placeholder="String value"
+                class="form-control form-control-sm"
+                aria-label="Static text value"
+              />
+            </ng-container>
+
+            <button
+              type="button"
+              class="btn-icon btn-icon-danger"
+              (click)="removeStaticFieldRow(i)"
+              title="Remove static field"
+              aria-label="Remove static field"
+            >
+              &times;
+            </button>
+          </div>
+          <div
+            *ngIf="(row.touched || row.dirty) && getStaticFieldRowError(i) as sfErr"
+            class="form-error"
+          >
+            {{ sfErr }}
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <div class="form-group">
+      <span class="form-label">Entry Selection Filter (Optional)</span>
+      <app-filter-group-editor
+        [contentType]="database.content_type"
+        [customFields]="database.custom_fields"
+        [initialFilter]="initialFilter"
+        emptyHint="No filter set — all ready entries are queued for replication to Central."
+      ></app-filter-group-editor>
+    </div>
+
+    <div class="modal-footer-actions">
+      <button
+        type="button"
+        class="btn btn-secondary"
+        (click)="onCancel()"
+        [disabled]="isSubmitting"
+      >
+        Cancel
+      </button>
+      <button type="submit" class="btn btn-primary" [disabled]="isSubmitting">
+        {{ isSubmitting ? 'Saving...' : isEditMode ? 'Save Sync Target' : 'Create Sync Target' }}
+      </button>
+    </div>
+  </form>
+</app-modal>

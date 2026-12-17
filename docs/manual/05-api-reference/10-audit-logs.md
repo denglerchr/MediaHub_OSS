@@ -58,3 +58,13 @@ When audit logs are stored in the database (`logging.audit.type = "database"`), 
 * **`logging.audit.retention > 0`** (e.g. `31d`, `7d`): Scheduled housekeeping periodically purges audit records older than the configured duration.
 * **`logging.audit.retention = 0`** (e.g. `"0"`, `"0d"`): Automated purging is disabled and all audit logs are retained indefinitely.
 
+---
+
+## 🔔 Webhook & Sync Audit Events *(New in v3.4)*
+
+Administrative webhook and Edge → Central sync actions are also recorded in the audit log:
+* **Webhooks**: `database.webhook_create`, `database.webhook_update`, `database.webhook_delete`, `database.webhook_test`
+* **Sync Targets**: `database.sync_create`, `database.sync_update`, `database.sync_delete`, `database.sync_test`, `database.sync_backfill`
+
+Sensitive credentials (custom webhook header values and Central `api_key` values) are **never** written into audit `details`.
+

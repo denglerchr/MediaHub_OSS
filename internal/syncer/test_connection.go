@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"strconv"
 	"strings"
 	"time"
 
@@ -18,10 +19,15 @@ type TestConnectionResult struct {
 	Success            bool     `json:"success"`
 	LatencyMs          int64    `json:"latency_ms"`
 	RemoteDatabaseName string   `json:"remote_database_name"`
+	RemoteVersion      string   `json:"remote_version"`
 	CanCreate          bool     `json:"can_create"`
 	ContentTypeMatch   bool     `json:"content_type_match"`
 	Warnings           []string `json:"warnings"`
 	Error              string   `json:"error"`
+}
+
+type remoteInfoResponse struct {
+	Version string `json:"version"`
 }
 
 type remoteMeResponse struct {
@@ -46,8 +52,9 @@ type remoteDatabaseResponse struct {
 	Error string `json:"error"`
 }
 
-// TestConnection queries GET {remote_url}/api/me and GET {remote_url}/api/database/{remote_database_id}
-// on Central to validate connectivity, can_create permissions, and schema alignment.
+// TestConnection queries GET {remote_url}/api/me, GET {remote_url}/api/database/{remote_database_id},
+// and best-effort GET {remote_url}/api/info on Central to validate connectivity, can_create permissions,
+// schema alignment, and major version compatibility.
 func (w *Worker) TestConnection(ctx context.Context, localDB repo.Database, rule repo.DatabaseSync) (TestConnectionResult, error) {
 	if err := w.hostPolicy.ValidateURL(rule.RemoteURL); err != nil {
 		return TestConnectionResult{}, err
@@ -96,8 +103,8 @@ func (w *Worker) TestConnection(ctx context.Context, localDB repo.Database, rule
 	// 2. Verify target database existence, content_type, and schema compatibility.
 	dbURL := fmt.Sprintf("%s/api/database/%s", baseURL, targetDBStr)
 	dbStatus, dbBody, err := w.doCentralGet(ctx, dbURL, rule.APIKey)
-	result.LatencyMs = time.Since(started).Milliseconds()
 	if err != nil {
+		result.LatencyMs = time.Since(started).Milliseconds()
 		result.Error = fmt.Sprintf("failed to inspect target database on Central: %v", err)
 		return result, nil
 	}
@@ -105,6 +112,7 @@ func (w *Worker) TestConnection(ctx context.Context, localDB repo.Database, rule
 	var remoteDB remoteDatabaseResponse
 	_ = json.Unmarshal(dbBody, &remoteDB)
 	if dbStatus != http.StatusOK {
+		result.LatencyMs = time.Since(started).Milliseconds()
 		msg := fmt.Sprintf("Central database inspection returned HTTP %d", dbStatus)
 		if remoteDB.Error != "" {
 			msg += ": " + remoteDB.Error
@@ -153,6 +161,10 @@ func (w *Worker) TestConnection(ctx context.Context, localDB repo.Database, rule
 			fmt.Sprintf("Edge auto_conversion (%s) differs from Central (%s); Central may re-encode uploaded files.", localDB.Config.AutoConversion, remoteDB.Config.AutoConversion))
 	}
 
+	// 3. Best-effort check of Central MediaHub major version via GET /api/info.
+	w.checkRemoteVersion(ctx, baseURL, rule.APIKey, &result)
+	result.LatencyMs = time.Since(started).Milliseconds()
+
 	if !result.CanCreate {
 		result.Error = fmt.Sprintf("API key lacks effective can_create permission for target database %s.", targetDBStr)
 		return result, nil
@@ -164,6 +176,51 @@ func (w *Worker) TestConnection(ctx context.Context, localDB repo.Database, rule
 
 	result.Success = true
 	return result, nil
+}
+
+func (w *Worker) checkRemoteVersion(ctx context.Context, baseURL, apiKey string, result *TestConnectionResult) {
+	infoStatus, infoBody, err := w.doCentralGet(ctx, baseURL+"/api/info", apiKey)
+	if err != nil || infoStatus != http.StatusOK {
+		return
+	}
+	var info remoteInfoResponse
+	if err := json.Unmarshal(infoBody, &info); err != nil {
+		return
+	}
+	remoteVer := strings.TrimSpace(info.Version)
+	if remoteVer == "" {
+		return
+	}
+	result.RemoteVersion = remoteVer
+
+	localVer := strings.TrimSpace(w.localVersion)
+	localMajor, localOK := parseMajorVersion(localVer)
+	remoteMajor, remoteOK := parseMajorVersion(remoteVer)
+	if localOK && remoteOK && localMajor != remoteMajor {
+		result.Warnings = append(result.Warnings,
+			fmt.Sprintf("Target MediaHub major version (%s) differs from this instance (%s); API incompatibilities may occur.", remoteVer, localVer))
+	}
+}
+
+func parseMajorVersion(raw string) (int, bool) {
+	s := strings.TrimSpace(raw)
+	s = strings.TrimPrefix(s, "v")
+	s = strings.TrimPrefix(s, "V")
+	if s == "" {
+		return 0, false
+	}
+	end := 0
+	for end < len(s) && s[end] >= '0' && s[end] <= '9' {
+		end++
+	}
+	if end == 0 {
+		return 0, false
+	}
+	v, err := strconv.Atoi(s[:end])
+	if err != nil {
+		return 0, false
+	}
+	return v, true
 }
 
 func isStaticValueCompatible(val any, remoteType string) bool {

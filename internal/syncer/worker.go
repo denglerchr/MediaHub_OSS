@@ -14,22 +14,28 @@ import (
 )
 
 const (
-	// MaxBacklogPerRule caps total unsynced rows allowed before backfill rejects new queuing.
-	MaxBacklogPerRule = 10000
+	// DefaultCursorWindowSize bounds the primary-key range inspected per AdvanceSyncCursor query.
+	DefaultCursorWindowSize int64 = 5000
+	// DefaultCursorBatchLimit caps how many matching ready entry IDs are inserted per cursor scan.
+	DefaultCursorBatchLimit = 500
 
-	defaultSyncBaseBackoff = 2 * time.Second
-	defaultSyncMaxBackoff  = 15 * time.Minute
+	defaultEmptyWindowYield = 10 * time.Millisecond
+	defaultSyncBaseBackoff  = 2 * time.Second
+	defaultSyncMaxBackoff   = 15 * time.Minute
 )
 
 // Config configures the Edge -> Central synchronization worker pool.
 type Config struct {
-	HostPolicy             *outbound.HostPolicy
-	InstanceID             string
-	Timeout                time.Duration // Dial, response-header, and stream idle timeout
+	HostPolicy              *outbound.HostPolicy
+	InstanceID              string
+	LocalVersion            string
+	Timeout                 time.Duration // Dial, response-header, and stream idle timeout
 	MaxConcurrencyPerTarget int
-	PollInterval           time.Duration
-	BaseBackoff            time.Duration // Optional test override
-	MaxBackoff             time.Duration // Optional test override
+	PollInterval            time.Duration
+	CursorWindowSize        int64         // Optional override (defaults to DefaultCursorWindowSize)
+	CursorBatchLimit        int           // Optional override (defaults to DefaultCursorBatchLimit)
+	BaseBackoff             time.Duration // Optional test override
+	MaxBackoff              time.Duration // Optional test override
 }
 
 // Worker replicates matching ready entries from local Edge databases to Central
@@ -42,16 +48,20 @@ type Worker struct {
 	httpClient *http.Client
 	testClient *http.Client
 
-	instanceID    string
-	maxPerTarget  int
-	pollInterval  time.Duration
-	baseBackoff   time.Duration
-	maxBackoff    time.Duration
-	notifyCh      chan struct{}
+	instanceID       string
+	localVersion     string
+	maxPerTarget     int
+	pollInterval     time.Duration
+	cursorWindowSize int64
+	cursorBatchLimit int
+	baseBackoff      time.Duration
+	maxBackoff       time.Duration
+	notifyCh         chan struct{}
 
 	mu              sync.Mutex
 	activeTargets   map[repo.ULID]int
-	activeBackfills map[repo.ULID]struct{}
+	scanningTargets map[repo.ULID]bool
+	recheckTargets  map[repo.ULID]bool
 
 	workerCtx    context.Context
 	workerCancel context.CancelFunc
@@ -92,25 +102,37 @@ func NewWorker(repository repo.Repository, store storage.StorageProvider, logger
 		policy, _ = outbound.NewHostPolicy(nil)
 	}
 
+	cursorWindowSize := cfg.CursorWindowSize
+	if cursorWindowSize <= 0 {
+		cursorWindowSize = DefaultCursorWindowSize
+	}
+	cursorBatchLimit := cfg.CursorBatchLimit
+	if cursorBatchLimit <= 0 {
+		cursorBatchLimit = DefaultCursorBatchLimit
+	}
 	workerCtx, workerCancel := context.WithCancel(context.Background())
 	return &Worker{
-		repo:            repository,
-		storage:         store,
-		logger:          logger,
-		hostPolicy:      policy,
-		httpClient:      policy.NewSafeHTTPClient(timeout, true),  // idle timeout only for large streams
-		testClient:      policy.NewSafeHTTPClient(timeout, false), // bounded request timeout for TestConnection
-		instanceID:      cfg.InstanceID,
-		maxPerTarget:    maxPerTarget,
-		pollInterval:    pollInterval,
-		baseBackoff:     baseBackoff,
-		maxBackoff:      maxBackoff,
-		notifyCh:      make(chan struct{}, 1),
-		activeTargets:   make(map[repo.ULID]int),
-		activeBackfills: make(map[repo.ULID]struct{}),
-		stopPollCh:      make(chan struct{}),
-		workerCtx:       workerCtx,
-		workerCancel:    workerCancel,
+		repo:             repository,
+		storage:          store,
+		logger:           logger,
+		hostPolicy:       policy,
+		httpClient:       policy.NewSafeHTTPClient(timeout, true),  // idle timeout only for large streams
+		testClient:       policy.NewSafeHTTPClient(timeout, false), // bounded request timeout for TestConnection
+		instanceID:       cfg.InstanceID,
+		localVersion:     cfg.LocalVersion,
+		maxPerTarget:     maxPerTarget,
+		pollInterval:     pollInterval,
+		cursorWindowSize: cursorWindowSize,
+		cursorBatchLimit: cursorBatchLimit,
+		baseBackoff:      baseBackoff,
+		maxBackoff:       maxBackoff,
+		notifyCh:         make(chan struct{}, 1),
+		activeTargets:    make(map[repo.ULID]int),
+		scanningTargets:  make(map[repo.ULID]bool),
+		recheckTargets:   make(map[repo.ULID]bool),
+		stopPollCh:       make(chan struct{}),
+		workerCtx:        workerCtx,
+		workerCancel:     workerCancel,
 	}
 }
 
@@ -138,27 +160,25 @@ func (w *Worker) Notify() {
 	}
 }
 
-// TryAcquireBackfill claims the per-rule backfill lock, returning false if already running.
-func (w *Worker) TryAcquireBackfill(syncID repo.ULID) bool {
+func (w *Worker) tryBeginScan(syncID repo.ULID) bool {
 	if w == nil {
-		return true
+		return false
 	}
 	w.mu.Lock()
 	defer w.mu.Unlock()
-	if _, exists := w.activeBackfills[syncID]; exists {
+	if w.scanningTargets[syncID] {
 		return false
 	}
-	w.activeBackfills[syncID] = struct{}{}
+	w.scanningTargets[syncID] = true
 	return true
 }
 
-// ReleaseBackfill releases the per-rule backfill lock.
-func (w *Worker) ReleaseBackfill(syncID repo.ULID) {
+func (w *Worker) endScan(syncID repo.ULID) {
 	if w == nil {
 		return
 	}
 	w.mu.Lock()
-	delete(w.activeBackfills, syncID)
+	delete(w.scanningTargets, syncID)
 	w.mu.Unlock()
 }
 
@@ -298,6 +318,7 @@ func (w *Worker) trySpawnTargetWorker(rule repo.DatabaseSync, onlyIfIdle bool) {
 	}
 	cur := w.activeTargets[rule.ID]
 	if onlyIfIdle && cur > 0 {
+		w.recheckTargets[rule.ID] = true
 		w.mu.Unlock()
 		return
 	}
@@ -305,19 +326,28 @@ func (w *Worker) trySpawnTargetWorker(rule repo.DatabaseSync, onlyIfIdle bool) {
 		w.mu.Unlock()
 		return
 	}
+	delete(w.recheckTargets, rule.ID)
 	w.activeTargets[rule.ID] = cur + 1
 	w.wg.Add(1)
 	w.mu.Unlock()
 
 	go func() {
 		defer func() {
+			var shouldNotify bool
 			w.mu.Lock()
 			if w.activeTargets[rule.ID] <= 1 {
 				delete(w.activeTargets, rule.ID)
+				if w.recheckTargets[rule.ID] {
+					delete(w.recheckTargets, rule.ID)
+					shouldNotify = true
+				}
 			} else {
 				w.activeTargets[rule.ID]--
 			}
 			w.mu.Unlock()
+			if shouldNotify {
+				w.Notify()
+			}
 			w.wg.Done()
 		}()
 		w.processRule(w.workerCtx, rule)

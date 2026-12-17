@@ -221,15 +221,18 @@ func CreateDatabaseSync(ctx context.Context, db *sql.DB, builder squirrel.Statem
 		s.UpdatedAt = s.CreatedAt
 	}
 
+	if s.SyncCursorID < 0 {
+		return repo.DatabaseSync{}, fmt.Errorf("%w: sync_cursor_id cannot be negative", customerrors.ErrValidation)
+	}
 	query, args, err := builder.Insert("database_syncs").
 		Columns(
 			"id", "database_id", "name", "remote_url", "remote_database_id",
-			"api_key", "api_key_hint", "filter", "static_fields", "enabled",
+			"api_key", "api_key_hint", "filter", "static_fields", "enabled", "sync_cursor_id",
 			"last_error", "last_error_at", "last_synced_at", "created_at", "updated_at",
 		).
 		Values(
 			s.ID, s.DatabaseID, s.Name, s.RemoteURL, s.RemoteDatabaseID,
-			s.APIKey, s.APIKeyHint, filterNull, staticJSON, s.Enabled,
+			s.APIKey, s.APIKeyHint, filterNull, staticJSON, s.Enabled, s.SyncCursorID,
 			"", nil, nil, s.CreatedAt.UnixMilli(), s.UpdatedAt.UnixMilli(),
 		).
 		ToSql()
@@ -342,26 +345,23 @@ func UpdateDatabaseSync(ctx context.Context, db *sql.DB, builder squirrel.Statem
 		Set("enabled", s.Enabled).
 		Set("updated_at", updatedMs).
 		Where(squirrel.Eq{"database_id": s.DatabaseID, "id": s.ID}).
+		Suffix("RETURNING " + strings.Join(SyncSelectColumns, ", ")).
 		ToSql()
 	if err != nil {
 		return repo.DatabaseSync{}, fmt.Errorf("failed to build update sync query: %w", err)
 	}
 
-	res, err := db.ExecContext(ctx, query, args...)
+	updated, err := ScanDatabaseSync(db.QueryRowContext(ctx, query, args...))
 	if err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return repo.DatabaseSync{}, customerrors.ErrNotFound
+		}
 		if dialect.IsUniqueErr != nil && dialect.IsUniqueErr(err) {
 			return repo.DatabaseSync{}, customerrors.ErrConflict
 		}
 		return repo.DatabaseSync{}, fmt.Errorf("failed to update sync rule: %w", err)
 	}
-	n, _ := res.RowsAffected()
-	if n == 0 {
-		return repo.DatabaseSync{}, customerrors.ErrNotFound
-	}
-	if s.StaticFields == nil {
-		s.StaticFields = map[string]any{}
-	}
-	return s, nil
+	return updated, nil
 }
 
 func DeleteDatabaseSync(ctx context.Context, db *sql.DB, builder squirrel.StatementBuilderType, dbID, syncID repo.ULID) error {
@@ -690,201 +690,270 @@ func ListSyncOutEntries(ctx context.Context, db *sql.DB, builder squirrel.Statem
 	return items, nil
 }
 
-func CountUnsyncedEntries(ctx context.Context, db *sql.DB, builder squirrel.StatementBuilderType, syncID repo.ULID) (int64, error) {
-	query, args, err := builder.Select("COUNT(1)").
-		From("entries_sync_out").
-		Where(squirrel.Eq{
-			"sync_id": syncID,
-			"status":  []string{string(repo.SyncStatusPending), string(repo.SyncStatusInProgress), string(repo.SyncStatusFailed)},
-		}).
+func GetMaxEntryID(ctx context.Context, db *sql.DB, builder squirrel.StatementBuilderType, dialect OutboundDialect, dbID repo.ULID) (int64, error) {
+	tableName := fmt.Sprintf(`"entries_%s"`, dbID.String())
+	query, args, err := builder.Select("COALESCE(MAX(id), 0)").
+		From(tableName).
 		ToSql()
 	if err != nil {
-		return 0, fmt.Errorf("failed to build count unsynced query: %w", err)
+		return 0, fmt.Errorf("failed to build get max entry id query: %w", err)
 	}
-	var count int64
-	if err := db.QueryRowContext(ctx, query, args...).Scan(&count); err != nil {
-		return 0, fmt.Errorf("failed to count unsynced sync entries: %w", err)
+	var maxID int64
+	if err := db.QueryRowContext(ctx, query, args...).Scan(&maxID); err != nil {
+		if dialect.IsUndefinedTable != nil && dialect.IsUndefinedTable(err) {
+			return 0, customerrors.ErrNotFound
+		}
+		return 0, fmt.Errorf("failed to query max entry id: %w", err)
 	}
-	return count, nil
+	return maxID, nil
 }
 
-// BackfillSyncEntries compiles FilterGroup + NOT EXISTS directly into SQL with
-// a hard limit <= 1000 and optionally resets failed rows within the same batch budget.
-func BackfillSyncEntries(
+func ResetSyncCursor(ctx context.Context, db *sql.DB, builder squirrel.StatementBuilderType, dbID, syncID repo.ULID, cursorID int64, retryFailed bool) (int, error) {
+	if cursorID < 0 {
+		return 0, fmt.Errorf("%w: sync_cursor_id cannot be negative", customerrors.ErrValidation)
+	}
+
+	tx, err := db.BeginTx(ctx, nil)
+	if err != nil {
+		return 0, fmt.Errorf("failed to begin reset sync cursor transaction: %w", err)
+	}
+	defer tx.Rollback()
+
+	updCursor, updArgs, err := builder.Update("database_syncs").
+		Set("sync_cursor_id", cursorID).
+		Where(squirrel.Eq{"database_id": dbID, "id": syncID}).
+		ToSql()
+	if err != nil {
+		return 0, fmt.Errorf("failed to build reset sync cursor query: %w", err)
+	}
+	res, err := tx.ExecContext(ctx, updCursor, updArgs...)
+	if err != nil {
+		return 0, fmt.Errorf("failed to reset sync_cursor_id: %w", err)
+	}
+	n, _ := res.RowsAffected()
+	if n == 0 {
+		return 0, customerrors.ErrNotFound
+	}
+
+	retried := 0
+	if retryFailed {
+		updFailed, updFailedArgs, err := builder.Update("entries_sync_out").
+			Set("status", string(repo.SyncStatusPending)).
+			Set("attempts", 0).
+			Set("next_retry_at", nil).
+			Set("last_error", "").
+			Where(squirrel.Eq{"sync_id": syncID, "status": string(repo.SyncStatusFailed)}).
+			ToSql()
+		if err != nil {
+			return 0, fmt.Errorf("failed to build failed retry reset query: %w", err)
+		}
+		fRes, err := tx.ExecContext(ctx, updFailed, updFailedArgs...)
+		if err != nil {
+			return 0, fmt.Errorf("failed to reset failed sync rows: %w", err)
+		}
+		fn, _ := fRes.RowsAffected()
+		retried = int(fn)
+	}
+
+	if err := tx.Commit(); err != nil {
+		return 0, fmt.Errorf("failed to commit reset sync cursor tx: %w", err)
+	}
+	return retried, nil
+}
+
+// AdvanceSyncCursor scans one bounded primary-key window (currentCursor, windowEnd]
+// for matching ready entries not yet tracked in entries_sync_out, inserts up to
+// batchLimit rows idempotently, and advances sync_cursor_id with an optimistic CAS guard.
+func AdvanceSyncCursor(
 	ctx context.Context,
 	db *sql.DB,
 	builder squirrel.StatementBuilderType,
 	dialect OutboundDialect,
 	syncRule repo.DatabaseSync,
 	customFields []repo.CustomFieldDef,
-	opts repo.SyncBackfillOptions,
-) (repo.SyncBackfillResult, error) {
-	limit := opts.Limit
-	if limit <= 0 {
-		limit = repo.MaxQueryLimit
-	} else if limit > repo.MaxQueryLimit {
-		return repo.SyncBackfillResult{}, fmt.Errorf("%w: limit cannot exceed %d", customerrors.ErrValidation, repo.MaxQueryLimit)
+	windowSize int64,
+	batchLimit int,
+) (repo.SyncScanResult, error) {
+	if windowSize <= 0 {
+		windowSize = 5000
+	}
+	if batchLimit <= 0 {
+		batchLimit = 500
 	}
 
 	tx, err := db.BeginTx(ctx, nil)
 	if err != nil {
-		return repo.SyncBackfillResult{}, fmt.Errorf("failed to begin backfill transaction: %w", err)
+		return repo.SyncScanResult{}, fmt.Errorf("failed to begin advance sync cursor tx: %w", err)
 	}
 	defer tx.Rollback()
 
-	queued := 0
-	hasMore := false
-	remaining := limit
-
-	if opts.RetryFailed && remaining > 0 {
-		selFailed, selArgs, err := builder.Select("local_entry_id").
-			From("entries_sync_out").
-			Where(squirrel.Eq{"sync_id": syncRule.ID, "status": string(repo.SyncStatusFailed)}).
-			OrderBy("local_entry_id ASC").
-			Limit(uint64(remaining + 1)).
-			ToSql()
-		if err != nil {
-			return repo.SyncBackfillResult{}, fmt.Errorf("failed to build failed-retry select query: %w", err)
+	selCursor, selCursorArgs, err := builder.Select("sync_cursor_id").
+		From("database_syncs").
+		Where(squirrel.Eq{"database_id": syncRule.DatabaseID, "id": syncRule.ID}).
+		ToSql()
+	if err != nil {
+		return repo.SyncScanResult{}, fmt.Errorf("failed to build sync cursor lookup query: %w", err)
+	}
+	var currentCursor int64
+	if err := tx.QueryRowContext(ctx, selCursor, selCursorArgs...).Scan(&currentCursor); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return repo.SyncScanResult{}, customerrors.ErrNotFound
 		}
-		rows, err := tx.QueryContext(ctx, selFailed, selArgs...)
-		if err != nil {
-			return repo.SyncBackfillResult{}, fmt.Errorf("failed to query failed sync rows: %w", err)
-		}
-		var failedIDs []int64
-		for rows.Next() {
-			var id int64
-			if err := rows.Scan(&id); err != nil {
-				rows.Close()
-				return repo.SyncBackfillResult{}, err
-			}
-			failedIDs = append(failedIDs, id)
-		}
-		rowsErr := rows.Err()
-		rows.Close()
-		if rowsErr != nil {
-			return repo.SyncBackfillResult{}, rowsErr
-		}
-
-		if len(failedIDs) > remaining {
-			hasMore = true
-			failedIDs = failedIDs[:remaining]
-		}
-		if len(failedIDs) > 0 {
-			updFailed, updArgs, err := builder.Update("entries_sync_out").
-				Set("status", string(repo.SyncStatusPending)).
-				Set("attempts", 0).
-				Set("next_retry_at", nil).
-				Set("last_error", "").
-				Where(squirrel.Eq{"sync_id": syncRule.ID, "local_entry_id": failedIDs, "status": string(repo.SyncStatusFailed)}).
-				ToSql()
-			if err != nil {
-				return repo.SyncBackfillResult{}, fmt.Errorf("failed to build failed reset query: %w", err)
-			}
-			res, err := tx.ExecContext(ctx, updFailed, updArgs...)
-			if err != nil {
-				return repo.SyncBackfillResult{}, fmt.Errorf("failed to reset failed sync rows: %w", err)
-			}
-			n, _ := res.RowsAffected()
-			queued += int(n)
-			remaining -= len(failedIDs)
-		}
+		return repo.SyncScanResult{}, fmt.Errorf("failed to read sync_cursor_id: %w", err)
 	}
 
-	if remaining > 0 || !hasMore {
-		tableName := fmt.Sprintf(`"entries_%s"`, syncRule.DatabaseID.String())
-		probeLimit := remaining + 1
-		if remaining == 0 {
-			// Check whether at least one untracked matching row still exists.
-			probeLimit = 1
+	tableName := fmt.Sprintf(`"entries_%s"`, syncRule.DatabaseID.String())
+	maxQuery, maxArgs, err := builder.Select("COALESCE(MAX(id), 0)").From(tableName).ToSql()
+	if err != nil {
+		return repo.SyncScanResult{}, fmt.Errorf("failed to build max entry id query: %w", err)
+	}
+	var maxID int64
+	if err := tx.QueryRowContext(ctx, maxQuery, maxArgs...).Scan(&maxID); err != nil {
+		if dialect.IsUndefinedTable != nil && dialect.IsUndefinedTable(err) {
+			return repo.SyncScanResult{}, customerrors.ErrNotFound
 		}
+		return repo.SyncScanResult{}, fmt.Errorf("failed to query max entry id: %w", err)
+	}
 
-		b := builder.Select("id").
-			From(tableName).
-			Where(squirrel.Eq{"status": uint8(repo.EntryStatusReady)})
+	// Never advance sync_cursor_id past any in-flight entry (Processing/Queued), such as
+	// an active bulk import or slow async media job, so those entries are scanned once Ready.
+	minInFlightQuery, minInFlightArgs, err := builder.Select("COALESCE(MIN(id), 0)").
+		From(tableName).
+		Where(squirrel.Gt{"id": currentCursor}).
+		Where(squirrel.Eq{"status": []int{int(repo.EntryStatusProcessing), int(repo.EntryStatusQueued)}}).
+		ToSql()
+	if err != nil {
+		return repo.SyncScanResult{}, fmt.Errorf("failed to build min in-flight entry id query: %w", err)
+	}
+	var minInFlightID int64
+	if err := tx.QueryRowContext(ctx, minInFlightQuery, minInFlightArgs...).Scan(&minInFlightID); err != nil {
+		return repo.SyncScanResult{}, fmt.Errorf("failed to query min in-flight entry id: %w", err)
+	}
+	if minInFlightID > 0 && minInFlightID-1 < maxID {
+		maxID = minInFlightID - 1
+	}
 
-		if !opts.TStart.IsZero() {
-			b = b.Where(squirrel.GtOrEq{"timestamp": opts.TStart.UnixMilli()})
-		}
-		if !opts.TEnd.IsZero() {
-			b = b.Where(squirrel.LtOrEq{"timestamp": opts.TEnd.UnixMilli()})
-		}
-		if opts.IDStart > 0 {
-			b = b.Where(squirrel.GtOrEq{"id": opts.IDStart})
-		}
-		if syncRule.Filter != nil && len(syncRule.Filter.Conditions) > 0 {
-			filterExpr, err := BuildBackfillFilter(syncRule.Filter, customFields, dialect.SearchDialect)
-			if err != nil {
-				return repo.SyncBackfillResult{}, err
-			}
-			b = b.Where(filterExpr)
-		}
-		b = b.Where(squirrel.Expr(
-			fmt.Sprintf(`NOT EXISTS (SELECT 1 FROM entries_sync_out s WHERE s.sync_id = ? AND s.local_entry_id = %s.id)`, tableName),
-			syncRule.ID,
-		))
-		b = b.OrderBy("id ASC").Limit(uint64(probeLimit))
+	if maxID <= currentCursor {
+		return repo.SyncScanResult{
+			QueuedCount: 0,
+			NewCursorID: currentCursor,
+			HasMore:     false,
+		}, nil
+	}
 
-		selNew, selNewArgs, err := b.ToSql()
+	windowEnd := maxID
+	if maxID-currentCursor > windowSize {
+		windowEnd = currentCursor + windowSize
+	}
+
+	b := builder.Select("id").
+		From(tableName).
+		Where(squirrel.Gt{"id": currentCursor}).
+		Where(squirrel.LtOrEq{"id": windowEnd}).
+		Where(squirrel.Eq{"status": uint8(repo.EntryStatusReady)})
+
+	if syncRule.Filter != nil && len(syncRule.Filter.Conditions) > 0 {
+		filterExpr, err := BuildBackfillFilter(syncRule.Filter, customFields, dialect.SearchDialect)
 		if err != nil {
-			return repo.SyncBackfillResult{}, fmt.Errorf("failed to build backfill select query: %w", err)
+			return repo.SyncScanResult{}, err
 		}
-		rows, err := tx.QueryContext(ctx, selNew, selNewArgs...)
-		if err != nil {
-			if dialect.IsUndefinedTable != nil && dialect.IsUndefinedTable(err) {
-				return repo.SyncBackfillResult{}, customerrors.ErrNotFound
-			}
-			return repo.SyncBackfillResult{}, fmt.Errorf("failed to execute backfill query: %w", err)
-		}
-		var newIDs []int64
-		for rows.Next() {
-			var id int64
-			if err := rows.Scan(&id); err != nil {
-				rows.Close()
-				return repo.SyncBackfillResult{}, err
-			}
-			newIDs = append(newIDs, id)
-		}
-		rowsErr := rows.Err()
-		rows.Close()
-		if rowsErr != nil {
-			return repo.SyncBackfillResult{}, rowsErr
-		}
+		b = b.Where(filterExpr)
+	}
+	b = b.Where(squirrel.Expr(
+		fmt.Sprintf(`NOT EXISTS (SELECT 1 FROM entries_sync_out s WHERE s.sync_id = ? AND s.local_entry_id = %s.id)`, tableName),
+		syncRule.ID,
+	))
+	b = b.OrderBy("id ASC").Limit(uint64(batchLimit + 1))
 
-		if remaining == 0 {
-			if len(newIDs) > 0 {
-				hasMore = true
-			}
-		} else {
-			if len(newIDs) > remaining {
-				hasMore = true
-				newIDs = newIDs[:remaining]
-			}
-			if len(newIDs) > 0 {
-				ins := builder.Insert("entries_sync_out").
-					Columns("sync_id", "local_entry_id", "status", "attempts", "last_error").
-					Suffix("ON CONFLICT (sync_id, local_entry_id) DO NOTHING")
-				for _, entryID := range newIDs {
-					ins = ins.Values(syncRule.ID, entryID, string(repo.SyncStatusPending), 0, "")
-				}
-				insQuery, insArgs, err := ins.ToSql()
-				if err != nil {
-					return repo.SyncBackfillResult{}, fmt.Errorf("failed to build backfill insert query: %w", err)
-				}
-				res, err := tx.ExecContext(ctx, insQuery, insArgs...)
-				if err != nil {
-					return repo.SyncBackfillResult{}, fmt.Errorf("failed to insert backfill rows: %w", err)
-				}
-				n, _ := res.RowsAffected()
-				queued += int(n)
-			}
+	selNew, selNewArgs, err := b.ToSql()
+	if err != nil {
+		return repo.SyncScanResult{}, fmt.Errorf("failed to build cursor scan query: %w", err)
+	}
+	rows, err := tx.QueryContext(ctx, selNew, selNewArgs...)
+	if err != nil {
+		if dialect.IsUndefinedTable != nil && dialect.IsUndefinedTable(err) {
+			return repo.SyncScanResult{}, customerrors.ErrNotFound
 		}
+		return repo.SyncScanResult{}, fmt.Errorf("failed to execute cursor scan query: %w", err)
+	}
+	var matchedIDs []int64
+	for rows.Next() {
+		var id int64
+		if err := rows.Scan(&id); err != nil {
+			rows.Close()
+			return repo.SyncScanResult{}, err
+		}
+		matchedIDs = append(matchedIDs, id)
+	}
+	rowsErr := rows.Err()
+	rows.Close()
+	if rowsErr != nil {
+		return repo.SyncScanResult{}, rowsErr
+	}
+
+	var nextCursor int64
+	var hasMore bool
+	if len(matchedIDs) > batchLimit {
+		matchedIDs = matchedIDs[:batchLimit]
+		nextCursor = matchedIDs[batchLimit-1]
+		hasMore = true
+	} else {
+		nextCursor = windowEnd
+		hasMore = windowEnd < maxID
+	}
+
+	// Optimistic CAS guard prevents clobbering a concurrent ResetSyncCursor rewind.
+	casUpd, casArgs, err := builder.Update("database_syncs").
+		Set("sync_cursor_id", nextCursor).
+		Where(squirrel.Eq{
+			"database_id":    syncRule.DatabaseID,
+			"id":             syncRule.ID,
+			"sync_cursor_id": currentCursor,
+		}).
+		ToSql()
+	if err != nil {
+		return repo.SyncScanResult{}, fmt.Errorf("failed to build sync cursor CAS update: %w", err)
+	}
+	casRes, err := tx.ExecContext(ctx, casUpd, casArgs...)
+	if err != nil {
+		return repo.SyncScanResult{}, fmt.Errorf("failed to advance sync_cursor_id: %w", err)
+	}
+	casRows, _ := casRes.RowsAffected()
+	if casRows == 0 {
+		// Concurrent ResetSyncCursor changed sync_cursor_id (or rule was deleted); abort without writing.
+		return repo.SyncScanResult{
+			QueuedCount: 0,
+			NewCursorID: currentCursor,
+			HasMore:     true,
+		}, nil
+	}
+
+	queued := 0
+	for _, chunk := range chunkInt64(matchedIDs, 100) {
+		ins := builder.Insert("entries_sync_out").
+			Columns("sync_id", "local_entry_id", "status", "attempts", "last_error").
+			Suffix("ON CONFLICT (sync_id, local_entry_id) DO NOTHING")
+		for _, entryID := range chunk {
+			ins = ins.Values(syncRule.ID, entryID, string(repo.SyncStatusPending), 0, "")
+		}
+		insQuery, insArgs, err := ins.ToSql()
+		if err != nil {
+			return repo.SyncScanResult{}, fmt.Errorf("failed to build cursor batch insert query: %w", err)
+		}
+		insRes, err := tx.ExecContext(ctx, insQuery, insArgs...)
+		if err != nil {
+			return repo.SyncScanResult{}, fmt.Errorf("failed to insert cursor scan rows: %w", err)
+		}
+		n, _ := insRes.RowsAffected()
+		queued += int(n)
 	}
 
 	if err := tx.Commit(); err != nil {
-		return repo.SyncBackfillResult{}, fmt.Errorf("failed to commit backfill tx: %w", err)
+		return repo.SyncScanResult{}, fmt.Errorf("failed to commit advance sync cursor tx: %w", err)
 	}
-	return repo.SyncBackfillResult{
+	return repo.SyncScanResult{
 		QueuedCount: queued,
+		NewCursorID: nextCursor,
 		HasMore:     hasMore,
 	}, nil
 }

@@ -531,13 +531,13 @@ const docTemplate = `{
             },
             "synchandler.SyncBackfillResponse": {
                 "properties": {
-                    "has_more": {
-                        "type": "boolean"
-                    },
                     "message": {
                         "type": "string"
                     },
-                    "queued_count": {
+                    "retried_failed_count": {
+                        "type": "integer"
+                    },
+                    "sync_cursor_id": {
                         "type": "integer"
                     },
                     "sync_id": {
@@ -572,72 +572,6 @@ const docTemplate = `{
                     "static_fields": {
                         "additionalProperties": {},
                         "type": "object"
-                    }
-                },
-                "type": "object"
-            },
-            "synchandler.SyncCreateResponse": {
-                "properties": {
-                    "api_key_hint": {
-                        "type": "string"
-                    },
-                    "backfill_has_more": {
-                        "type": "boolean"
-                    },
-                    "backfill_queued": {
-                        "type": "integer"
-                    },
-                    "created_at": {
-                        "type": "integer"
-                    },
-                    "database_id": {
-                        "type": "string"
-                    },
-                    "enabled": {
-                        "type": "boolean"
-                    },
-                    "failed_count": {
-                        "type": "integer"
-                    },
-                    "filter": {
-                        "$ref": "#/components/schemas/repository.FilterGroup"
-                    },
-                    "id": {
-                        "type": "string"
-                    },
-                    "in_progress_count": {
-                        "type": "integer"
-                    },
-                    "last_error": {
-                        "type": "string"
-                    },
-                    "last_error_at": {
-                        "type": "integer"
-                    },
-                    "last_synced_at": {
-                        "type": "integer"
-                    },
-                    "name": {
-                        "type": "string"
-                    },
-                    "pending_count": {
-                        "type": "integer"
-                    },
-                    "remote_database_id": {
-                        "type": "string"
-                    },
-                    "remote_url": {
-                        "type": "string"
-                    },
-                    "static_fields": {
-                        "additionalProperties": {},
-                        "type": "object"
-                    },
-                    "synced_count": {
-                        "type": "integer"
-                    },
-                    "updated_at": {
-                        "type": "integer"
                     }
                 },
                 "type": "object"
@@ -739,6 +673,9 @@ const docTemplate = `{
                         "additionalProperties": {},
                         "type": "object"
                     },
+                    "sync_cursor_id": {
+                        "type": "integer"
+                    },
                     "synced_count": {
                         "type": "integer"
                     },
@@ -763,6 +700,9 @@ const docTemplate = `{
                         "type": "integer"
                     },
                     "remote_database_name": {
+                        "type": "string"
+                    },
+                    "remote_version": {
                         "type": "string"
                     },
                     "success": {
@@ -3546,7 +3486,7 @@ const docTemplate = `{
         },
         "/database/{database_id}/sync": {
             "post": {
-                "description": "Creates a new Edge -\u003e Central synchronization rule and optionally backfills up to 1000 matching ready entries.",
+                "description": "Creates a new Edge -\u003e Central synchronization rule and sets its initial sync_cursor_id (0 if backfill=true, or current max entry ID if backfill=false).",
                 "parameters": [
                     {
                         "description": "Database ID",
@@ -3576,7 +3516,7 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/synchandler.SyncCreateResponse"
+                                    "$ref": "#/components/schemas/synchandler.SyncResponse"
                                 }
                             }
                         },
@@ -3995,7 +3935,7 @@ const docTemplate = `{
         },
         "/database/{database_id}/sync/{syncID}/backfill": {
             "post": {
-                "description": "Enqueues up to 1000 matching ready entries in SQL for outbound synchronization.",
+                "description": "Resets sync_cursor_id (from optional idstart, defaulting to 0), optionally resets failed queue rows back to pending, and wakes the background sync worker.",
                 "parameters": [
                     {
                         "description": "Database ID",
@@ -4016,31 +3956,7 @@ const docTemplate = `{
                         }
                     },
                     {
-                        "description": "Max entries to enqueue in this call (1..1000, default 1000)",
-                        "in": "query",
-                        "name": "limit",
-                        "schema": {
-                            "type": "integer"
-                        }
-                    },
-                    {
-                        "description": "Inclusive entry timestamp lower bound (Unix ms)",
-                        "in": "query",
-                        "name": "tstart",
-                        "schema": {
-                            "type": "integer"
-                        }
-                    },
-                    {
-                        "description": "Inclusive entry timestamp upper bound (Unix ms)",
-                        "in": "query",
-                        "name": "tend",
-                        "schema": {
-                            "type": "integer"
-                        }
-                    },
-                    {
-                        "description": "Inclusive entry ID lower bound (\u003e= 0)",
+                        "description": "Inclusive entry ID lower bound (\u003e= 0; sets sync_cursor_id = max(0, idstart - 1))",
                         "in": "query",
                         "name": "idstart",
                         "schema": {
@@ -4048,7 +3964,7 @@ const docTemplate = `{
                         }
                     },
                     {
-                        "description": "Re-queue existing failed rows before scanning untracked entries",
+                        "description": "Re-queue existing failed rows back to pending",
                         "in": "query",
                         "name": "retry_failed",
                         "schema": {
@@ -4057,7 +3973,7 @@ const docTemplate = `{
                     }
                 ],
                 "responses": {
-                    "200": {
+                    "202": {
                         "content": {
                             "application/json": {
                                 "schema": {
@@ -4065,7 +3981,7 @@ const docTemplate = `{
                                 }
                             }
                         },
-                        "description": "OK"
+                        "description": "Accepted"
                     },
                     "400": {
                         "content": {
@@ -4107,16 +4023,6 @@ const docTemplate = `{
                         },
                         "description": "Database or sync rule not found"
                     },
-                    "409": {
-                        "content": {
-                            "application/json": {
-                                "schema": {
-                                    "$ref": "#/components/schemas/utils.ErrorResponse"
-                                }
-                            }
-                        },
-                        "description": "Backfill already in progress or unsynced backlog cap reached"
-                    },
                     "500": {
                         "content": {
                             "application/json": {
@@ -4146,7 +4052,7 @@ const docTemplate = `{
                         "BearerAuth": []
                     }
                 ],
-                "summary": "Backfill existing entries into a sync rule",
+                "summary": "Rewind sync cursor / retry failed entries",
                 "tags": [
                     "sync"
                 ]
@@ -4280,7 +4186,7 @@ const docTemplate = `{
         },
         "/database/{database_id}/sync/{syncID}/test": {
             "post": {
-                "description": "Verifies Central connectivity, effective can_create permissions via /api/me, and schema compatibility via /api/database/{remote_database_id}.",
+                "description": "Verifies Central connectivity, effective can_create permissions via /api/me, schema compatibility via /api/database/{remote_database_id}, and major version compatibility via /api/info.",
                 "parameters": [
                     {
                         "description": "Database ID",

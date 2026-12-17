@@ -1,11 +1,9 @@
 package outbound
 
 import (
-	"context"
 	"errors"
 	"io"
 	"log/slog"
-	"net"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -30,6 +28,7 @@ func TestHostPolicy_ValidationAndWildcardAndPort(t *testing.T) {
 	p, err := NewHostPolicy([]string{
 		"ml-worker.internal:8443",
 		"*.hooks.example.com",
+		"worker-*.internal",
 		"10.0.0.0/8",
 		"[::1]:9090",
 	})
@@ -42,8 +41,10 @@ func TestHostPolicy_ValidationAndWildcardAndPort(t *testing.T) {
 
 	valid := []string{
 		"https://ml-worker.internal:8443/hook",
+		"https://user:pass@sub.hooks.example.com/hook",
 		"http://sub.hooks.example.com/v1",
 		"https://deep.sub.hooks.example.com:9443/v1",
+		"https://worker-1.internal/hook",
 		"http://10.1.2.3:8080/api",
 		"http://[::1]:9090/hook",
 	}
@@ -55,9 +56,9 @@ func TestHostPolicy_ValidationAndWildcardAndPort(t *testing.T) {
 
 	invalid := []string{
 		"ftp://ml-worker.internal:8443/hook",
-		"https://user:pass@sub.hooks.example.com/hook",
 		"https://ml-worker.internal:443/hook", // wrong port
 		"https://hooks.example.com/hook",       // bare domain doesn't match *.hooks.example.com
+		"https://other-1.internal/hook",
 		"http://127.0.0.1:8080/hook",
 		"http://[::1]:8080/hook", // wrong port for ::1 rule
 		"https://evil.com/hook",
@@ -67,32 +68,81 @@ func TestHostPolicy_ValidationAndWildcardAndPort(t *testing.T) {
 			t.Errorf("expected %q to be rejected", u)
 		}
 	}
+
+	// Wildcard "*" allows any HTTP/HTTPS host or IP.
+	allowAll, err := NewHostPolicy([]string{"*"})
+	if err != nil {
+		t.Fatalf("failed to build '*' policy: %v", err)
+	}
+	for _, u := range []string{
+		"https://example.com/hook",
+		"http://localhost:8080/hook",
+		"http://127.0.0.1:8080/hook",
+		"http://[::1]:9090/hook",
+		"https://user:pass@10.0.0.5/api",
+	} {
+		if err := allowAll.ValidateURL(u); err != nil {
+			t.Errorf("expected '*' policy to allow %q, got: %v", u, err)
+		}
+	}
+
+	// "*:8080" allows any host on port 8080 and rejects other ports.
+	portAll, err := NewHostPolicy([]string{"*:8080"})
+	if err != nil {
+		t.Fatalf("failed to build '*:8080' policy: %v", err)
+	}
+	if err := portAll.ValidateURL("http://anything.local:8080/hook"); err != nil {
+		t.Errorf("expected '*:8080' to allow port 8080, got: %v", err)
+	}
+	if err := portAll.ValidateURL("http://anything.local:9090/hook"); err == nil {
+		t.Errorf("expected '*:8080' to reject port 9090")
+	}
 }
 
-func TestHostPolicy_DNSRebindingBlocked(t *testing.T) {
-	p, err := NewHostPolicy([]string{"rebind.example.com"})
+func TestHostPolicy_AllowAllAndLoopback(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/start" {
+			http.Redirect(w, r, "/done", http.StatusFound)
+			return
+		}
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write([]byte("ok"))
+	}))
+	defer srv.Close()
+
+	p, err := NewHostPolicy([]string{"*"})
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
 
-	// Simulate DNS resolving to loopback or cloud metadata IP
-	for _, ipStr := range []string{"127.0.0.1", "169.254.169.254", "::1", "0.0.0.0"} {
-		p.lookupIPAddr = func(ctx context.Context, host string) ([]net.IPAddr, error) {
-			return []net.IPAddr{{IP: net.ParseIP(ipStr)}}, nil
-		}
-		client := p.NewSafeHTTPClient(2*time.Second, false)
-		_, dialErr := client.Get("http://rebind.example.com/test")
-		if dialErr == nil || !errors.Is(dialErr, ErrHostNotAllowed) {
-			t.Errorf("expected ErrHostNotAllowed for rebind IP %s, got: %v", ipStr, dialErr)
-		}
+	client := p.NewSafeHTTPClient(2*time.Second, false)
+	resp, err := client.Get(srv.URL + "/start")
+	if err != nil {
+		t.Fatalf("expected '*' policy request + redirect to succeed, got: %v", err)
+	}
+	defer resp.Body.Close()
+	body, _ := io.ReadAll(resp.Body)
+	if resp.StatusCode != http.StatusOK || string(body) != "ok" {
+		t.Fatalf("unexpected response %d %q", resp.StatusCode, string(body))
 	}
 }
 
-func TestHostPolicy_RedirectBlocked(t *testing.T) {
-	target := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		http.Redirect(w, r, "http://169.254.169.254/latest/meta-data", http.StatusFound)
+func TestHostPolicy_RedirectValidation(t *testing.T) {
+	allowedDest := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write([]byte("reached"))
 	}))
-	defer target.Close()
+	defer allowedDest.Close()
+
+	disallowedTarget := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, "https://blocked.example.com/hook", http.StatusFound)
+	}))
+	defer disallowedTarget.Close()
+
+	allowedTarget := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, allowedDest.URL, http.StatusFound)
+	}))
+	defer allowedTarget.Close()
 
 	p, err := NewHostPolicy([]string{"127.0.0.1"})
 	if err != nil {
@@ -100,12 +150,24 @@ func TestHostPolicy_RedirectBlocked(t *testing.T) {
 	}
 
 	client := p.NewSafeHTTPClient(2*time.Second, false)
-	resp, err := client.Get(target.URL)
-	if resp != nil {
-		resp.Body.Close()
+
+	// Redirect to an allowed host (127.0.0.1) succeeds.
+	respOk, err := client.Get(allowedTarget.URL)
+	if err != nil {
+		t.Fatalf("expected redirect to allowlisted host to succeed, got: %v", err)
 	}
-	if err == nil || !errors.Is(err, ErrRedirectBlocked) {
-		t.Fatalf("expected ErrRedirectBlocked, got: %v", err)
+	respOk.Body.Close()
+	if respOk.StatusCode != http.StatusOK {
+		t.Fatalf("expected 200 OK, got %d", respOk.StatusCode)
+	}
+
+	// Redirect to a host outside allowed_hosts fails with ErrHostNotAllowed.
+	respBlocked, err := client.Get(disallowedTarget.URL)
+	if respBlocked != nil {
+		respBlocked.Body.Close()
+	}
+	if err == nil || !errors.Is(err, ErrHostNotAllowed) {
+		t.Fatalf("expected ErrHostNotAllowed on disallowed redirect, got: %v", err)
 	}
 }
 
@@ -200,29 +262,6 @@ func TestHostPolicy_IdleTimeoutAllowsSlowStreamingUpload(t *testing.T) {
 	got, _ := io.ReadAll(resp.Body)
 	if len(got) != 40 {
 		t.Fatalf("expected 40 uploaded bytes, got %d (%q)", len(got), string(got))
-	}
-}
-
-func TestHostPolicy_MixedRulesDoNotLeakLoopbackPermission(t *testing.T) {
-	p, err := NewHostPolicy([]string{"127.0.0.1", "partner.example.com", "*.localhost"})
-	if err != nil {
-		t.Fatalf("unexpected error: %v", err)
-	}
-	p.lookupIPAddr = func(ctx context.Context, host string) ([]net.IPAddr, error) {
-		return []net.IPAddr{{IP: net.ParseIP("127.0.0.1")}}, nil
-	}
-
-	client := p.NewSafeHTTPClient(2*time.Second, false)
-	// partner.example.com resolving to 127.0.0.1 MUST be blocked even though 127.0.0.1 is in allowed_hosts!
-	if _, err := client.Get("http://partner.example.com:8080/hook"); err == nil || !errors.Is(err, ErrHostNotAllowed) {
-		t.Fatalf("expected ErrHostNotAllowed for partner.example.com -> 127.0.0.1, got: %v", err)
-	}
-	// app.localhost resolves to loopback cleanly via *.localhost.
-	if err := p.ValidateURL("http://app.localhost:8080/hook"); err != nil {
-		t.Fatalf("expected app.localhost to pass ValidateURL: %v", err)
-	}
-	if _, err := client.Get("http://app.localhost:1/"); err != nil && errors.Is(err, ErrHostNotAllowed) {
-		t.Fatalf("expected *.localhost dial not to be blocked by ErrHostNotAllowed, got: %v", err)
 	}
 }
 

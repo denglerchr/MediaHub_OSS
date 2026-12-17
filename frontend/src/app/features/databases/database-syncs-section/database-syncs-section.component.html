@@ -1,0 +1,165 @@
+<div class="outbound-section">
+  <div *ngIf="!syncEnabled" class="alert alert-warning left-alert">
+    Outbound Edge &rarr; Central synchronization is globally disabled on this server (<code
+      >sync.allowed_hosts</code
+    >
+    is empty). Existing rules and queue history can still be inspected or deleted.
+  </div>
+
+  <div *ngIf="isLoading && syncRules.length === 0" class="section-state">
+    Loading sync targets...
+  </div>
+
+  <div *ngIf="loadError && !isLoading && syncRules.length === 0" class="alert alert-danger">
+    <span>{{ loadError }}</span>
+    <button
+      type="button"
+      class="btn btn-outline btn-xs"
+      style="margin-left: 0.75rem"
+      (click)="loadSyncs()"
+    >
+      Retry
+    </button>
+  </div>
+
+  <div *ngIf="!isLoading && !loadError && syncRules.length === 0" class="section-empty">
+    <p class="text-muted">No Edge &rarr; Central sync targets configured for this database yet.</p>
+    <button
+      *ngIf="syncEnabled"
+      type="button"
+      class="btn btn-primary btn-sm"
+      (click)="openCreateModal()"
+    >
+      + Add First Sync Target
+    </button>
+  </div>
+
+  <div class="rules-list" *ngIf="syncRules.length > 0">
+    <div *ngFor="let rule of syncRules; trackBy: trackById" class="rule-card">
+      <div class="rule-header">
+        <div class="rule-title-group">
+          <span class="rule-name">{{ rule.name }}</span>
+          <span
+            class="badge"
+            [class.badge-success]="rule.enabled"
+            [class.badge-secondary]="!rule.enabled"
+          >
+            {{ rule.enabled ? 'Enabled' : 'Paused' }}
+          </span>
+          <span class="api-hint mono" *ngIf="rule.api_key_hint">
+            Key: {{ rule.api_key_hint }}
+          </span>
+        </div>
+
+        <div class="rule-actions">
+          <button
+            type="button"
+            class="btn btn-outline btn-xs"
+            (click)="onTestConnection(rule)"
+            [disabled]="!syncEnabled || testingId !== null"
+          >
+            {{ testingId === rule.id ? 'Testing...' : 'Test' }}
+          </button>
+          <button type="button" class="btn btn-outline btn-xs" (click)="openQueueModal(rule)">
+            Queue / Backfill
+          </button>
+          <button
+            type="button"
+            class="btn btn-outline btn-xs"
+            (click)="onToggleEnabled(rule)"
+            [disabled]="!syncEnabled || mutatingId !== null"
+          >
+            {{ rule.enabled ? 'Pause' : 'Enable' }}
+          </button>
+          <button
+            type="button"
+            class="btn btn-secondary btn-xs"
+            (click)="openEditModal(rule)"
+            [disabled]="!syncEnabled || mutatingId === rule.id || testingId === rule.id"
+          >
+            Edit
+          </button>
+          <button
+            type="button"
+            class="btn btn-danger btn-xs"
+            (click)="onDeleteSync(rule)"
+            [disabled]="mutatingId !== null"
+          >
+            Delete
+          </button>
+        </div>
+      </div>
+
+      <div class="rule-target mono">
+        {{ rule.remote_url }} &rarr; DB {{ rule.remote_database_id }}
+      </div>
+
+      <div class="rule-pills">
+        <span class="pill">Filter: {{ formatFilter(rule) }}</span>
+        <span class="pill" *ngIf="staticFieldKeys(rule).length > 0">
+          Static fields: {{ staticFieldKeys(rule).join(', ') }}
+        </span>
+      </div>
+
+      <div class="queue-counters">
+        <span class="counter-pill counter-pending">Pending: {{ rule.pending_count }}</span>
+        <span class="counter-pill counter-progress">In Progress: {{ rule.in_progress_count }}</span>
+        <span class="counter-pill counter-synced">Synced: {{ rule.synced_count }}</span>
+        <span
+          class="counter-pill"
+          [class.counter-failed]="rule.failed_count > 0"
+          [class.counter-neutral]="rule.failed_count === 0"
+        >
+          Failed: {{ rule.failed_count }}
+        </span>
+      </div>
+
+      <!-- Inline Connection Test Diagnostics -->
+      <div
+        *ngIf="testResults[rule.id] as res"
+        class="test-result-box"
+        [class.test-ok]="res.success"
+        [class.test-fail]="!res.success"
+      >
+        <div class="test-result-header">
+          <strong>
+            {{ res.success ? 'Connection Verified' : 'Connection Check Failed' }}
+            ({{ res.latency_ms }} ms)
+          </strong>
+          <button type="button" class="btn-link" (click)="dismissTestResult(rule.id)">
+            Dismiss
+          </button>
+        </div>
+        <div class="test-meta" *ngIf="res.remote_database_name">
+          Target DB: <strong>{{ res.remote_database_name }}</strong>
+          <ng-container *ngIf="res.remote_version">
+            &bull; Version: <strong class="mono">{{ res.remote_version }}</strong>
+          </ng-container>
+          &bull; Can Create: <strong>{{ res.can_create ? 'Yes' : 'No' }}</strong> &bull; Content
+          Type Match:
+          <strong>{{ res.content_type_match ? 'Yes' : 'No' }}</strong>
+        </div>
+        <div *ngIf="res.error" class="text-danger small">{{ res.error }}</div>
+        <ul *ngIf="res.warnings && res.warnings.length > 0" class="warnings-list">
+          <li *ngFor="let w of res.warnings">{{ w }}</li>
+        </ul>
+      </div>
+
+      <div class="rule-status-line" *ngIf="rule.last_synced_at !== null || rule.last_error">
+        <span *ngIf="rule.last_synced_at !== null" class="text-muted">
+          Last synced: {{ rule.last_synced_at | date: 'short' }}
+        </span>
+        <span
+          *ngIf="rule.last_error"
+          [class.text-danger]="isErrorActive(rule)"
+          [class.text-muted]="!isErrorActive(rule)"
+        >
+          {{ isErrorActive(rule) ? 'Active error: ' : 'Previous error: ' }}{{ rule.last_error }}
+          <ng-container *ngIf="rule.last_error_at !== null">
+            ({{ rule.last_error_at | date: 'short' }})
+          </ng-container>
+        </span>
+      </div>
+    </div>
+  </div>
+</div>

@@ -4,15 +4,12 @@ import (
 	"fmt"
 	"net/http"
 	"strconv"
-	"time"
 
 	"mediahub_oss/internal/httpserver/utils"
-	repo "mediahub_oss/internal/repository"
-	"mediahub_oss/internal/syncer"
 )
 
 // @Summary Test a database sync rule
-// @Description Verifies Central connectivity, effective can_create permissions via /api/me, and schema compatibility via /api/database/{remote_database_id}.
+// @Description Verifies Central connectivity, effective can_create permissions via /api/me, schema compatibility via /api/database/{remote_database_id}, and major version compatibility via /api/info.
 // @Tags sync
 // @Produce json
 // @Param database_id path string true "Database ID"
@@ -74,23 +71,19 @@ func (h *SyncHandler) TestSync(w http.ResponseWriter, r *http.Request) {
 	utils.RespondWithJSON(w, http.StatusOK, res)
 }
 
-// @Summary Backfill existing entries into a sync rule
-// @Description Enqueues up to 1000 matching ready entries in SQL for outbound synchronization.
+// @Summary Rewind sync cursor / retry failed entries
+// @Description Resets sync_cursor_id (from optional idstart, defaulting to 0), optionally resets failed queue rows back to pending, and wakes the background sync worker.
 // @Tags sync
 // @Produce json
 // @Param database_id path string true "Database ID"
 // @Param syncID path string true "Sync Rule ID"
-// @Param limit query int false "Max entries to enqueue in this call (1..1000, default 1000)"
-// @Param tstart query int false "Inclusive entry timestamp lower bound (Unix ms)"
-// @Param tend query int false "Inclusive entry timestamp upper bound (Unix ms)"
-// @Param idstart query int false "Inclusive entry ID lower bound (>= 0)"
-// @Param retry_failed query bool false "Re-queue existing failed rows before scanning untracked entries"
-// @Success 200 {object} SyncBackfillResponse
+// @Param idstart query int false "Inclusive entry ID lower bound (>= 0; sets sync_cursor_id = max(0, idstart - 1))"
+// @Param retry_failed query bool false "Re-queue existing failed rows back to pending"
+// @Success 202 {object} SyncBackfillResponse
 // @Failure 400 {object} utils.ErrorResponse "Invalid IDs or query parameters"
 // @Failure 401 {object} utils.ErrorResponse "Unauthorized"
 // @Failure 403 {object} utils.ErrorResponse "Forbidden"
 // @Failure 404 {object} utils.ErrorResponse "Database or sync rule not found"
-// @Failure 409 {object} utils.ErrorResponse "Backfill already in progress or unsynced backlog cap reached"
 // @Failure 500 {object} utils.ErrorResponse "Internal server error"
 // @Failure 503 {object} utils.ErrorResponse "Outbound sync globally disabled"
 // @Security BasicAuth
@@ -111,13 +104,13 @@ func (h *SyncHandler) BackfillSync(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	opts, err := parseBackfillOptions(r)
+	cursorID, retryFailed, err := parseBackfillParams(r)
 	if err != nil {
 		utils.RespondWithError(w, http.StatusBadRequest, err.Error())
 		return
 	}
 
-	db, ok := utils.GetDatabaseForRule(ctx, w, r, h.Repo, h.Logger, dbID)
+	_, ok = utils.GetDatabaseForRule(ctx, w, r, h.Repo, h.Logger, dbID)
 	if !ok {
 		return
 	}
@@ -127,100 +120,56 @@ func (h *SyncHandler) BackfillSync(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if !h.Worker.TryAcquireBackfill(syncID) {
-		utils.RespondWithError(w, http.StatusConflict, "Another backfill operation is already running for this sync rule.")
-		return
-	}
-	defer h.Worker.ReleaseBackfill(syncID)
-
-	unsynced, err := h.Repo.CountUnsyncedEntries(ctx, syncID)
+	retriedCount, err := h.Repo.ResetSyncCursor(ctx, dbID, syncID, cursorID, retryFailed)
 	if err != nil {
-		h.Logger.Error("Failed to count unsynced entries", "sync_id", syncID.String(), "error", err)
-		utils.RespondWithError(w, http.StatusInternalServerError, "Failed to check sync queue backlog.")
-		return
-	}
-	if unsynced >= syncer.MaxBacklogPerRule {
-		utils.RespondWithError(w, http.StatusConflict, fmt.Sprintf("Unsynced backlog has reached the safety limit (%d rows).", syncer.MaxBacklogPerRule))
+		utils.RespondRuleRepoError(w, h.Logger, err, "Sync rule or database not found.", "", "Failed to schedule sync backfill")
 		return
 	}
 
-	res, err := h.Repo.BackfillSyncEntries(ctx, rule, db.CustomFields, opts)
-	if err != nil {
-		utils.RespondRuleRepoError(w, h.Logger, err, "Database not found.", "", "Failed to execute sync backfill")
-		return
-	}
-
-	if rule.Enabled && res.QueuedCount > 0 {
+	if rule.Enabled {
 		h.Worker.Notify()
 	}
 
 	h.logAudit(r, "database.sync_backfill", fmt.Sprintf("%s:%s", dbID.String(), syncID.String()), map[string]any{
-		"database_id":  dbID.String(),
-		"name":         rule.Name,
-		"queued_count": res.QueuedCount,
-		"has_more":     res.HasMore,
-		"retry_failed": opts.RetryFailed,
+		"database_id":          dbID.String(),
+		"name":                 rule.Name,
+		"sync_cursor_id":       cursorID,
+		"retried_failed_count": retriedCount,
+		"retry_failed":         retryFailed,
 	})
 
-	utils.RespondWithJSON(w, http.StatusOK, SyncBackfillResponse{
-		SyncID:      syncID.String(),
-		QueuedCount: res.QueuedCount,
-		HasMore:     res.HasMore,
-		Message:     fmt.Sprintf("Queued %d existing matching entries for synchronization.", res.QueuedCount),
+	msg := fmt.Sprintf("Scheduled background backfill from sync cursor #%d.", cursorID)
+	if retriedCount > 0 {
+		msg = fmt.Sprintf("Scheduled background backfill from sync cursor #%d and re-queued %d failed entries.", cursorID, retriedCount)
+	}
+
+	utils.RespondWithJSON(w, http.StatusAccepted, SyncBackfillResponse{
+		SyncID:             syncID.String(),
+		SyncCursorID:       cursorID,
+		RetriedFailedCount: retriedCount,
+		Message:            msg,
 	})
 }
 
-func parseBackfillOptions(r *http.Request) (repo.SyncBackfillOptions, error) {
+func parseBackfillParams(r *http.Request) (cursorID int64, retryFailed bool, err error) {
 	q := r.URL.Query()
-	limit, err := utils.ParseQueryInt(r, "limit", repo.MaxQueryLimit)
-	if err != nil {
-		return repo.SyncBackfillOptions{}, err
-	}
-	if limit < 1 || limit > repo.MaxQueryLimit {
-		return repo.SyncBackfillOptions{}, fmt.Errorf("limit must be between 1 and %d", repo.MaxQueryLimit)
-	}
-
-	opts := repo.SyncBackfillOptions{Limit: limit}
-
-	var hasTStart, hasTEnd bool
-	var tstartMs, tendMs int64
-	if raw := q.Get("tstart"); raw != "" {
-		v, err := strconv.ParseInt(raw, 10, 64)
-		if err != nil {
-			return repo.SyncBackfillOptions{}, fmt.Errorf("invalid value for parameter 'tstart': must be an integer")
-		}
-		hasTStart = true
-		tstartMs = v
-		opts.TStart = time.UnixMilli(v)
-	}
-	if raw := q.Get("tend"); raw != "" {
-		v, err := strconv.ParseInt(raw, 10, 64)
-		if err != nil {
-			return repo.SyncBackfillOptions{}, fmt.Errorf("invalid value for parameter 'tend': must be an integer")
-		}
-		hasTEnd = true
-		tendMs = v
-		opts.TEnd = time.UnixMilli(v)
-	}
-	if hasTStart && hasTEnd && tstartMs > tendMs {
-		return repo.SyncBackfillOptions{}, fmt.Errorf("tstart must not exceed tend")
-	}
-
 	if raw := q.Get("idstart"); raw != "" {
-		v, err := strconv.ParseInt(raw, 10, 64)
-		if err != nil || v < 0 {
-			return repo.SyncBackfillOptions{}, fmt.Errorf("idstart must be a non-negative integer")
+		v, parseErr := strconv.ParseInt(raw, 10, 64)
+		if parseErr != nil || v < 0 {
+			return 0, false, fmt.Errorf("idstart must be a non-negative integer")
 		}
-		opts.IDStart = v
+		if v > 0 {
+			cursorID = v - 1
+		}
 	}
 
 	if raw := q.Get("retry_failed"); raw != "" {
-		v, err := strconv.ParseBool(raw)
-		if err != nil {
-			return repo.SyncBackfillOptions{}, fmt.Errorf("invalid value for parameter 'retry_failed': must be a boolean")
+		v, parseErr := strconv.ParseBool(raw)
+		if parseErr != nil {
+			return 0, false, fmt.Errorf("invalid value for parameter 'retry_failed': must be a boolean")
 		}
-		opts.RetryFailed = v
+		retryFailed = v
 	}
 
-	return opts, nil
+	return cursorID, retryFailed, nil
 }

@@ -17,13 +17,16 @@
 
 import { TestBed, ComponentFixture } from '@angular/core/testing';
 import { ActivatedRoute, convertToParamMap, ParamMap, provideRouter } from '@angular/router';
-import { BehaviorSubject, Observable, of, Subject, throwError } from 'rxjs';
+import { BehaviorSubject, EMPTY, Observable, of, Subject, throwError } from 'rxjs';
 import { DatabaseSettingsComponent } from './database-settings.component';
+import { AppInfoService } from '../../../core/services/app-info.service';
 import { AuthService } from '../../../core/services/auth.service';
 import { DatabaseService, DatabaseUpdatePayload } from '../../../core/services/database.service';
 import { ModalService } from '../../../core/services/modal.service';
 import { NotificationService } from '../../../core/services/notification.service';
-import { ContentType, Database, User } from '../../../core/models';
+import { SyncService } from '../../../core/services/sync.service';
+import { WebhookService } from '../../../core/services/webhook.service';
+import { AppInfo, ContentType, Database, User } from '../../../core/models';
 
 /** Spec-local parser: sums "number + unit" tokens, mirroring the backend emitters' output. */
 function parseDurationToSeconds(str: string): number {
@@ -59,6 +62,12 @@ describe('DatabaseSettingsComponent — FE-002 regression', () => {
   let databaseSpy: jasmine.SpyObj<DatabaseService>;
   let updateDatabaseSpy: jasmine.Spy;
   let notificationSpy: jasmine.SpyObj<NotificationService>;
+  let appInfoSpy: jasmine.SpyObj<AppInfoService>;
+  let webhookSpy: jasmine.SpyObj<WebhookService>;
+  let syncSpy: jasmine.SpyObj<SyncService>;
+  let modalSpy: jasmine.SpyObj<ModalService>;
+  let authSpy: jasmine.SpyObj<AuthService>;
+  let userSubject: BehaviorSubject<User | null>;
 
   // What internal/shared/strgen.go emits for the saved values "25h" / "1536M" / "90m":
   const serverHousekeeping = {
@@ -105,16 +114,63 @@ describe('DatabaseSettingsComponent — FE-002 regression', () => {
     });
     updateDatabaseSpy = databaseSpy.updateDatabase.and.returnValue(of(musicDb));
 
-    const authSpy = jasmine.createSpyObj<AuthService>('AuthService', ['getCurrentUser'], {
-      currentUser$: of(adminUser),
+    userSubject = new BehaviorSubject<User | null>(adminUser);
+    authSpy = jasmine.createSpyObj<AuthService>('AuthService', ['getCurrentUser'], {
+      currentUser$: userSubject.asObservable(),
     });
-    authSpy.getCurrentUser.and.returnValue(adminUser);
+    authSpy.getCurrentUser.and.callFake(() => userSubject.value);
 
-    const modalSpy = jasmine.createSpyObj<ModalService>('ModalService', [
+    modalSpy = jasmine.createSpyObj<ModalService>('ModalService', [
       'open',
       'close',
       'confirm',
+      'getModalEvents',
+      'getLayerIndex',
+      'isTopmostOpen',
+      'hasOpenModals',
+      'release',
+      'abandon',
     ]);
+    modalSpy.getModalEvents.and.returnValue(EMPTY);
+    modalSpy.getLayerIndex.and.returnValue(0);
+    modalSpy.isTopmostOpen.and.returnValue(false);
+    modalSpy.hasOpenModals.and.returnValue(false);
+
+    const mockInfo: AppInfo = {
+      service_name: 'MediaHub',
+      version: '3.3.0',
+      uptime: '1m',
+      features: {
+        audit_logs: true,
+        webhooks: true,
+        sync: true,
+      },
+    };
+    appInfoSpy = jasmine.createSpyObj<AppInfoService>('AppInfoService', ['loadInfo']);
+    appInfoSpy.loadInfo.and.returnValue(of(mockInfo));
+
+    webhookSpy = jasmine.createSpyObj<WebhookService>('WebhookService', [
+      'listWebhooks',
+      'getWebhook',
+      'createWebhook',
+      'updateWebhook',
+      'deleteWebhook',
+      'testWebhook',
+    ]);
+    webhookSpy.listWebhooks.and.returnValue(of([]));
+
+    syncSpy = jasmine.createSpyObj<SyncService>('SyncService', [
+      'listSyncs',
+      'getSync',
+      'createSync',
+      'updateSync',
+      'deleteSync',
+      'testSync',
+      'listSyncEntries',
+      'backfillSync',
+    ]);
+    syncSpy.listSyncs.and.returnValue(of([]));
+
     notificationSpy = jasmine.createSpyObj<NotificationService>('NotificationService', [
       'showSuccess',
       'showError',
@@ -128,6 +184,9 @@ describe('DatabaseSettingsComponent — FE-002 regression', () => {
         { provide: AuthService, useValue: authSpy },
         { provide: ModalService, useValue: modalSpy },
         { provide: NotificationService, useValue: notificationSpy },
+        { provide: AppInfoService, useValue: appInfoSpy },
+        { provide: WebhookService, useValue: webhookSpy },
+        { provide: SyncService, useValue: syncSpy },
         { provide: ActivatedRoute, useValue: { paramMap: paramMapSubject.asObservable() } },
       ],
     }).compileComponents();
@@ -386,5 +445,70 @@ describe('DatabaseSettingsComponent — FE-002 regression', () => {
     expect(formEl).toBeTruthy();
     expect(editorEl).toBeTruthy();
     expect(formEl.contains(editorEl)).toBeFalse();
+  });
+
+  it('defaults General & Media Configuration expanded and collapses secondary sections', () => {
+    expect(component.isGeneralExpanded).toBeTrue();
+    expect(component.isCustomFieldsExpanded).toBeFalse();
+    expect(component.isWebhooksExpanded).toBeFalse();
+    expect(component.isSyncsExpanded).toBeFalse();
+    expect(component.isDataMgmtExpanded).toBeFalse();
+    expect(component.isDangerExpanded).toBeFalse();
+
+    const sections = fixture.nativeElement.querySelectorAll('app-collapsible-section');
+    expect(sections.length).toBe(6);
+  });
+
+  it('disables Add Webhook and Add Sync Target actions when features are disabled globally', () => {
+    appInfoSpy.loadInfo.and.returnValue(
+      of({
+        service_name: 'MediaHub',
+        version: '3.3.0',
+        uptime: '1m',
+        features: { audit_logs: false, webhooks: false, sync: false },
+      }),
+    );
+
+    component.ngOnInit();
+    fixture.detectChanges();
+
+    expect(component.webhooksEnabled).toBeFalse();
+    expect(component.syncEnabled).toBeFalse();
+    expect(component.webhooksBadgeText).toBe('Globally Disabled');
+    expect(component.syncsBadgeText).toBe('Globally Disabled');
+
+    const buttons = Array.from(
+      fixture.nativeElement.querySelectorAll('button'),
+    ) as HTMLButtonElement[];
+    const addWebhookBtn = buttons.find((b) => b.textContent?.includes('+ Add Webhook'));
+    const addSyncBtn = buttons.find((b) => b.textContent?.includes('+ Add Sync Target'));
+    expect(addWebhookBtn?.disabled).toBeTrue();
+    expect(addSyncBtn?.disabled).toBeTrue();
+  });
+
+  it('hides Webhooks, Sync Targets, and Danger Zone for non-admin users', () => {
+    const viewerUser: User = {
+      id: 'viewer1',
+      username: 'viewer',
+      is_admin: false,
+      account_type: 'local',
+      permissions: [
+        {
+          database_id: 'db1',
+          can_view: true,
+          can_create: false,
+          can_edit: false,
+          can_delete: false,
+          can_admin: false,
+        },
+      ],
+    };
+    userSubject.next(viewerUser);
+    fixture.detectChanges();
+
+    expect(component.canAdmin).toBeFalse();
+    expect(fixture.nativeElement.querySelector('app-database-webhooks-section')).toBeNull();
+    expect(fixture.nativeElement.querySelector('app-database-syncs-section')).toBeNull();
+    expect(fixture.nativeElement.textContent).not.toContain('Danger Zone');
   });
 });

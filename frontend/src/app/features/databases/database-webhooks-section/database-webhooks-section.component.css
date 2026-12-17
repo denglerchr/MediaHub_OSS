@@ -1,0 +1,121 @@
+.outbound-section {
+  display: flex;
+  flex-direction: column;
+  gap: 1rem;
+}
+
+.left-alert {
+  text-align: left;
+  margin-bottom: 0.25rem;
+  font-size: 0.875rem;
+}
+
+.section-state,
+.section-empty {
+  text-align: center;
+  padding: 1.25rem;
+  border: 1px dashed var(--border-color-light);
+  border-radius: 0.375rem;
+}
+
+.section-empty p {
+  margin: 0 0 0.75rem;
+}
+
+.rules-list {
+  display: flex;
+  flex-direction: column;
+  gap: 0.875rem;
+}
+
+.rule-card {
+  border: 1px solid var(--border-color);
+  border-radius: 0.5rem;
+  padding: 1rem 1.125rem;
+  background-color: var(--input-bg);
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+}
+
+.rule-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.75rem;
+}
+
+.rule-title-group {
+  display: flex;
+  align-items: center;
+  gap: 0.625rem;
+}
+
+.rule-name {
+  font-weight: 600;
+  font-size: 1rem;
+  color: var(--text-primary);
+}
+
+.badge-success {
+  background-color: rgba(72, 187, 120, 0.15);
+  color: var(--text-success);
+  border: 1px solid rgba(72, 187, 120, 0.3);
+}
+
+.rule-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.4rem;
+}
+
+.btn-xs {
+  padding: 0.25rem 0.6rem;
+  font-size: 0.78rem;
+}
+
+.btn-sm {
+  padding: 0.4rem 0.85rem;
+  font-size: 0.82rem;
+}
+
+.rule-target {
+  font-size: 0.85rem;
+  color: var(--text-secondary);
+  word-break: break-all;
+}
+
+.mono {
+  font-family: monospace;
+}
+
+.rule-pills {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.4rem;
+}
+
+.pill {
+  display: inline-block;
+  padding: 0.15rem 0.5rem;
+  border-radius: 0.25rem;
+  font-size: 0.76rem;
+  background-color: var(--content-bg);
+  border: 1px solid var(--border-color);
+  color: var(--text-secondary);
+}
+
+.pill-accent {
+  color: var(--text-accent);
+  border-color: rgba(66, 153, 225, 0.3);
+}
+
+.rule-status-line {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.75rem;
+  font-size: 0.8rem;
+  padding-top: 0.25rem;
+  border-top: 1px solid var(--border-color);
+}

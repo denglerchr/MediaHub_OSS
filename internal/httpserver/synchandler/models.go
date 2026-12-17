@@ -51,9 +51,10 @@ type SyncResponse struct {
 	RemoteDatabaseID string                  `json:"remote_database_id"`
 	APIKeyHint       string                  `json:"api_key_hint"`
 	Filter           *repository.FilterGroup `json:"filter"`
-	StaticFields     map[string]any    `json:"static_fields"`
-	Enabled          bool              `json:"enabled"`
-	PendingCount     uint64            `json:"pending_count"`
+	StaticFields     map[string]any `json:"static_fields"`
+	Enabled          bool           `json:"enabled"`
+	SyncCursorID     int64          `json:"sync_cursor_id"`
+	PendingCount     uint64         `json:"pending_count"`
 	InProgressCount  uint64            `json:"in_progress_count"`
 	SyncedCount      uint64            `json:"synced_count"`
 	FailedCount      uint64            `json:"failed_count"`
@@ -64,19 +65,12 @@ type SyncResponse struct {
 	UpdatedAt        int64             `json:"updated_at"`
 }
 
-// SyncCreateResponse extends SyncResponse with initial backfill results.
-type SyncCreateResponse struct {
-	SyncResponse
-	BackfillQueued  int  `json:"backfill_queued"`
-	BackfillHasMore bool `json:"backfill_has_more"`
-}
-
 // SyncBackfillResponse represents the result of POST /api/database/{database_id}/sync/{syncID}/backfill.
 type SyncBackfillResponse struct {
-	SyncID      string `json:"sync_id"`
-	QueuedCount int    `json:"queued_count"`
-	HasMore     bool   `json:"has_more"`
-	Message     string `json:"message"`
+	SyncID             string `json:"sync_id"`
+	SyncCursorID       int64  `json:"sync_cursor_id"`
+	RetriedFailedCount int    `json:"retried_failed_count"`
+	Message            string `json:"message"`
 }
 
 // SyncOutEntryResponse represents a single row in entries_sync_out.

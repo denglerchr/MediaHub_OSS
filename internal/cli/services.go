@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
+	"mediahub_oss/docs"
 	"mediahub_oss/internal/cli/config"
 	"mediahub_oss/internal/housekeeping"
 	"mediahub_oss/internal/httpserver/auth"
@@ -93,6 +94,7 @@ func initServices(ctx context.Context, cfg *config.Config, repo repository.Repos
 	syncWorker := syncer.NewWorker(repo, storageProvider, logger, syncer.Config{
 		HostPolicy:              syncPolicy,
 		InstanceID:              instanceID,
+		LocalVersion:            docs.SwaggerInfo.Version,
 		Timeout:                 syncCfg.Timeout,
 		MaxConcurrencyPerTarget: syncCfg.MaxConcurrencyPerTarget,
 		PollInterval:            syncCfg.PollInterval,

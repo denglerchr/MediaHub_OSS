@@ -1,0 +1,108 @@
+<div class="outbound-section">
+  <div *ngIf="!webhooksEnabled" class="alert alert-warning left-alert">
+    Outbound webhooks are globally disabled on this server (<code>webhooks.allowed_hosts</code> is
+    empty). Existing webhooks can be inspected or deleted, while creating, editing, or testing is
+    unavailable.
+  </div>
+
+  <div *ngIf="isLoading && webhooks.length === 0" class="section-state">Loading webhooks...</div>
+
+  <div *ngIf="loadError && !isLoading && webhooks.length === 0" class="alert alert-danger">
+    <span>{{ loadError }}</span>
+    <button
+      type="button"
+      class="btn btn-outline btn-xs"
+      style="margin-left: 0.75rem"
+      (click)="loadWebhooks()"
+    >
+      Retry
+    </button>
+  </div>
+
+  <div *ngIf="!isLoading && !loadError && webhooks.length === 0" class="section-empty">
+    <p class="text-muted">No webhooks configured for this database yet.</p>
+    <button
+      *ngIf="webhooksEnabled"
+      type="button"
+      class="btn btn-primary btn-sm"
+      (click)="openCreateModal()"
+    >
+      + Add First Webhook
+    </button>
+  </div>
+
+  <div class="rules-list" *ngIf="webhooks.length > 0">
+    <div *ngFor="let wh of webhooks; trackBy: trackById" class="rule-card">
+      <div class="rule-header">
+        <div class="rule-title-group">
+          <span class="rule-name">{{ wh.name }}</span>
+          <span
+            class="badge"
+            [class.badge-success]="wh.enabled"
+            [class.badge-secondary]="!wh.enabled"
+          >
+            {{ wh.enabled ? 'Enabled' : 'Disabled' }}
+          </span>
+        </div>
+
+        <div class="rule-actions">
+          <button
+            type="button"
+            class="btn btn-outline btn-xs"
+            (click)="onTestWebhook(wh)"
+            [disabled]="!webhooksEnabled || testingId !== null"
+          >
+            {{ testingId === wh.id ? 'Testing...' : 'Test' }}
+          </button>
+          <button
+            type="button"
+            class="btn btn-outline btn-xs"
+            (click)="onToggleEnabled(wh)"
+            [disabled]="!webhooksEnabled || mutatingId !== null"
+          >
+            {{ wh.enabled ? 'Disable' : 'Enable' }}
+          </button>
+          <button
+            type="button"
+            class="btn btn-secondary btn-xs"
+            (click)="openEditModal(wh)"
+            [disabled]="!webhooksEnabled || mutatingId === wh.id || testingId === wh.id"
+          >
+            Edit
+          </button>
+          <button
+            type="button"
+            class="btn btn-danger btn-xs"
+            (click)="onDeleteWebhook(wh)"
+            [disabled]="mutatingId !== null"
+          >
+            Delete
+          </button>
+        </div>
+      </div>
+
+      <div class="rule-target mono">{{ wh.url }}</div>
+
+      <div class="rule-pills">
+        <span *ngFor="let ev of wh.events" class="pill pill-accent mono">{{ ev }}</span>
+        <span class="pill">Filter: {{ formatFilter(wh) }}</span>
+        <span *ngIf="headerCount(wh) > 0" class="pill">
+          {{ headerCount(wh) }} custom {{ headerCount(wh) === 1 ? 'header' : 'headers' }}
+        </span>
+      </div>
+
+      <div class="rule-status-line" *ngIf="wh.last_triggered_at > 0 || wh.last_error">
+        <span *ngIf="wh.last_triggered_at > 0" class="text-muted">
+          Last delivery: HTTP {{ wh.last_status_code }} ({{ wh.last_triggered_at | date: 'short' }})
+        </span>
+        <span
+          *ngIf="wh.last_error"
+          [class.text-danger]="isErrorActive(wh)"
+          [class.text-muted]="!isErrorActive(wh)"
+        >
+          {{ isErrorActive(wh) ? 'Active error: ' : 'Last error: ' }}{{ wh.last_error }}
+        </span>
+      </div>
+    </div>
+  </div>
+</div>

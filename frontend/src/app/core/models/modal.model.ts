@@ -1,6 +1,7 @@
 // frontend/src/app/models/modal.model.ts
 
 import { ApiKey } from './api-key.model';
+import { SyncEntriesModalData, SyncModalData, WebhookModalData } from './outbound.model';
 
 export interface ConfirmationModalData {
   title?: string;
@@ -34,6 +35,9 @@ export interface ModalRegistry {
   editEntryModal: { data: undefined; result: boolean };
   entryDetailModal: { data: undefined; result: void };
   fullscreenSettingsModal: { data: undefined; result: FullscreenSettings };
+  webhookModal: { data: WebhookModalData; result: boolean };
+  syncModal: { data: SyncModalData; result: boolean };
+  syncEntriesModal: { data: SyncEntriesModalData; result: boolean };
 }
 
 export type ModalId = keyof ModalRegistry;

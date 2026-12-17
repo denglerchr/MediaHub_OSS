@@ -1,11 +1,12 @@
 import { CommonModule } from '@angular/common';
-import { Component, DestroyRef, OnInit, inject } from '@angular/core';
+import { Component, DestroyRef, OnInit, Optional, inject } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { ActivatedRoute, RouterLink } from '@angular/router';
 import { FormBuilder, FormGroup, ReactiveFormsModule, Validators } from '@angular/forms';
 import { Observable, of, EMPTY } from 'rxjs';
 import { switchMap, filter, finalize, catchError } from 'rxjs/operators';
 import { Database, User, DatabaseConfig, ConfirmationModalData } from '../../../core/models';
+import { AppInfoService } from '../../../core/services/app-info.service';
 import { DatabaseService, DatabaseUpdatePayload } from '../../../core/services/database.service';
 import { AuthService } from '../../../core/services/auth.service';
 import { ModalService } from '../../../core/services/modal.service';
@@ -20,9 +21,24 @@ import { resolveDatabasePermissions } from '../../../shared/utils/permissions';
 import { supportsAutoPreview } from '../../../shared/utils/entry-domain';
 import { FormatBytesPipe } from '../../../shared/pipes/format-bytes.pipe';
 import { PageHeaderComponent } from '../../../shared/components/page-header/page-header.component';
+import {
+  CollapsibleBadgeVariant,
+  CollapsibleSectionComponent,
+} from '../../../shared/components/collapsible-section/collapsible-section.component';
 import { DatabaseMediaConfigComponent } from '../database-media-config/database-media-config.component';
 import { HousekeepingFieldsComponent } from '../housekeeping-fields/housekeeping-fields.component';
 import { DatabaseCustomFieldsEditorComponent } from '../database-custom-fields-editor/database-custom-fields-editor.component';
+import {
+  DatabaseWebhooksSectionComponent,
+  WebhooksSummary,
+} from '../database-webhooks-section/database-webhooks-section.component';
+import {
+  DatabaseSyncsSectionComponent,
+  SyncsSummary,
+} from '../database-syncs-section/database-syncs-section.component';
+import { WebhookModalComponent } from '../webhook-modal/webhook-modal.component';
+import { SyncModalComponent } from '../sync-modal/sync-modal.component';
+import { SyncEntriesModalComponent } from '../sync-entries-modal/sync-entries-modal.component';
 
 @Component({
   selector: 'app-database-settings',
@@ -35,9 +51,15 @@ import { DatabaseCustomFieldsEditorComponent } from '../database-custom-fields-e
     RouterLink,
     FormatBytesPipe,
     PageHeaderComponent,
+    CollapsibleSectionComponent,
     DatabaseMediaConfigComponent,
     HousekeepingFieldsComponent,
     DatabaseCustomFieldsEditorComponent,
+    DatabaseWebhooksSectionComponent,
+    DatabaseSyncsSectionComponent,
+    WebhookModalComponent,
+    SyncModalComponent,
+    SyncEntriesModalComponent,
   ],
 })
 export class DatabaseSettingsComponent implements OnInit {
@@ -55,6 +77,18 @@ export class DatabaseSettingsComponent implements OnInit {
   public canCreate = false;
   public canDelete = false;
   public isGlobalAdmin = false;
+
+  public isGeneralExpanded = true;
+  public isCustomFieldsExpanded = false;
+  public isWebhooksExpanded = false;
+  public isSyncsExpanded = false;
+  public isDataMgmtExpanded = false;
+  public isDangerExpanded = false;
+
+  public webhooksEnabled = false;
+  public syncEnabled = false;
+  public webhooksSummary: WebhooksSummary = { total: 0, active: 0, hasErrors: false };
+  public syncsSummary: SyncsSummary = { total: 0, active: 0, pending: 0, failed: 0 };
 
   // FE-002: raw server strings for housekeeping values that could not be parsed.
   // While one is pending, saving is blocked: the backend silently zeroes any string
@@ -96,6 +130,7 @@ export class DatabaseSettingsComponent implements OnInit {
     private modalService: ModalService,
     private notificationService: NotificationService,
     private fb: FormBuilder,
+    @Optional() private appInfoService?: AppInfoService,
   ) {
     this.selectedDatabase$ = this.databaseService.selectedDatabase$;
     this.currentUser$ = this.authService.currentUser$;
@@ -148,6 +183,14 @@ export class DatabaseSettingsComponent implements OnInit {
   }
 
   ngOnInit(): void {
+    this.appInfoService
+      ?.loadInfo()
+      .pipe(takeUntilDestroyed(this.destroyRef))
+      .subscribe((info) => {
+        this.webhooksEnabled = Boolean(info?.features?.webhooks);
+        this.syncEnabled = Boolean(info?.features?.sync);
+      });
+
     // FE-002: as soon as the admin edits a housekeeping row, its raw pass-through
     // value is replaced by the value the admin entered.
     const housekeepingGroup = this.settingsForm.get('housekeeping');
@@ -176,6 +219,14 @@ export class DatabaseSettingsComponent implements OnInit {
           const id = params.get('id'); // UPDATED: Extract 'id' instead of 'name'
           this.saveRequestSeq++;
           this.isSavingSettings = false;
+          this.isGeneralExpanded = true;
+          this.isCustomFieldsExpanded = false;
+          this.isWebhooksExpanded = false;
+          this.isSyncsExpanded = false;
+          this.isDataMgmtExpanded = false;
+          this.isDangerExpanded = false;
+          this.webhooksSummary = { total: 0, active: 0, hasErrors: false };
+          this.syncsSummary = { total: 0, active: 0, pending: 0, failed: 0 };
           this.settingsForm.reset();
           this.housekeepingRaw = {};
           this.updateHousekeepingParseState();
@@ -307,6 +358,84 @@ export class DatabaseSettingsComponent implements OnInit {
 
   get housekeepingGroup(): FormGroup {
     return this.settingsForm.get('housekeeping') as FormGroup;
+  }
+
+  get generalBadgeText(): string {
+    return this.settingsForm.dirty ? 'Unsaved changes' : '';
+  }
+
+  get generalBadgeVariant(): CollapsibleBadgeVariant {
+    return this.settingsForm.dirty ? 'warning' : 'neutral';
+  }
+
+  get customFieldsBadgeText(): string {
+    const count = this.currentDb?.custom_fields?.length ?? 0;
+    return count === 1 ? '1 field' : `${count} fields`;
+  }
+
+  get webhooksBadgeText(): string {
+    if (!this.webhooksEnabled) {
+      return 'Globally Disabled';
+    }
+    if (this.webhooksSummary.total === 0) {
+      return 'None';
+    }
+    const base = `${this.webhooksSummary.active}/${this.webhooksSummary.total} active`;
+    return this.webhooksSummary.hasErrors ? `${base} (errors)` : base;
+  }
+
+  get webhooksBadgeVariant(): CollapsibleBadgeVariant {
+    if (!this.webhooksEnabled) {
+      return 'neutral';
+    }
+    if (this.webhooksSummary.hasErrors) {
+      return 'danger';
+    }
+    if (this.webhooksSummary.active > 0) {
+      return 'success';
+    }
+    return 'neutral';
+  }
+
+  get syncsBadgeText(): string {
+    if (!this.syncEnabled) {
+      return 'Globally Disabled';
+    }
+    if (this.syncsSummary.total === 0) {
+      return 'None';
+    }
+    const parts = [`${this.syncsSummary.active}/${this.syncsSummary.total} active`];
+    if (this.syncsSummary.pending > 0) {
+      parts.push(`${this.syncsSummary.pending} pending`);
+    }
+    if (this.syncsSummary.failed > 0) {
+      parts.push(`${this.syncsSummary.failed} failed`);
+    }
+    return parts.join(' • ');
+  }
+
+  get syncsBadgeVariant(): CollapsibleBadgeVariant {
+    if (!this.syncEnabled) {
+      return 'neutral';
+    }
+    if (this.syncsSummary.failed > 0) {
+      return 'danger';
+    }
+    if (this.syncsSummary.pending > 0) {
+      return 'warning';
+    }
+    if (this.syncsSummary.active > 0) {
+      return 'success';
+    }
+    return 'neutral';
+  }
+
+  onWebhooksSummaryChange(summary: WebhooksSummary): void {
+    this.webhooksSummary = summary;
+  }
+
+  onSyncsSummaryChange(summary: SyncsSummary): void {
+    this.syncsSummary = summary;
   }
 
   private updateHousekeepingParseState(): void {

@@ -16,6 +16,10 @@ type previewEntryLock struct {
 	refs int
 }
 
+type SyncNotifier interface {
+	Notify()
+}
+
 type EntryHandler struct {
 	Logger                 *slog.Logger
 	Auditor                audit.AuditLogger
@@ -26,6 +30,7 @@ type EntryHandler struct {
 	Processor              *processing.Processor
 	Imports                *ImportManager
 	EventListener          outbound.EntryEventListener
+	SyncNotifier           SyncNotifier
 
 	maxImportUploadBytes int64
 	previewMu            sync.Mutex

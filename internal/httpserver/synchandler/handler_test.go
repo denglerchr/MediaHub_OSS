@@ -191,7 +191,7 @@ func TestSyncHandler_CRUD_ImmutableFields_Test_Backfill_And_Entries(t *testing.T
 	defer centralSrv.Close()
 
 	u, _ := url.Parse(centralSrv.URL)
-	h, r, aud, db, worker := setupSyncHandler(t, []string{u.Hostname()})
+	h, r, aud, db, _ := setupSyncHandler(t, []string{u.Hostname()})
 
 	// Seed 2 ready entries (1 matching anomaly=true, 1 not matching)
 	_, err := r.CreateEntry(context.Background(), db, repo.Entry{
@@ -219,7 +219,7 @@ func TestSyncHandler_CRUD_ImmutableFields_Test_Backfill_And_Entries(t *testing.T
 		t.Fatalf("CreateEntry 2: %v", err)
 	}
 
-	// 1. Create with disabled=true and backfill=true -> 201 and queues matching entry
+	// 1. Create with disabled=true and backfill=true -> 201 and sets sync_cursor_id=0
 	rec := httptest.NewRecorder()
 	h.CreateSync(rec, reqWithUser(http.MethodPost, "/", `{
 		"name":"Central Anomaly",
@@ -241,12 +241,33 @@ func TestSyncHandler_CRUD_ImmutableFields_Test_Backfill_And_Entries(t *testing.T
 		t.Fatalf("audit details must never include api_key")
 	}
 
-	var created synchandler.SyncCreateResponse
+	var created synchandler.SyncResponse
 	if err := json.NewDecoder(rec.Body).Decode(&created); err != nil {
 		t.Fatalf("decode create: %v", err)
 	}
-	if created.BackfillQueued != 1 || created.PendingCount != 1 {
-		t.Fatalf("expected 1 queued backfill row, got %+v", created)
+	if created.SyncCursorID != 0 {
+		t.Fatalf("expected sync_cursor_id=0 when backfill=true, got %+v", created)
+	}
+
+	// 1b. Create with backfill=false -> 201 and sets sync_cursor_id=max entry id (2)
+	recNoBF := httptest.NewRecorder()
+	h.CreateSync(recNoBF, reqWithUser(http.MethodPost, "/", `{
+		"name":"Central Live Only",
+		"remote_url":"`+centralSrv.URL+`",
+		"remote_database_id":"`+remoteDB.String()+`",
+		"api_key":"srv_my_secret_api_key_9999",
+		"enabled":false,
+		"backfill":false
+	}`, map[string]string{"database_id": db.ID.String()}))
+	if recNoBF.Code != http.StatusCreated {
+		t.Fatalf("expected 201 Created for backfill=false, got %d: %s", recNoBF.Code, recNoBF.Body.String())
+	}
+	var createdNoBF synchandler.SyncResponse
+	if err := json.NewDecoder(recNoBF.Body).Decode(&createdNoBF); err != nil {
+		t.Fatalf("decode createNoBF: %v", err)
+	}
+	if createdNoBF.SyncCursorID != 2 {
+		t.Fatalf("expected sync_cursor_id=2 when backfill=false, got %+v", createdNoBF)
 	}
 
 	// 2. PATCH attempting to change immutable remote_url -> 400
@@ -270,26 +291,50 @@ func TestSyncHandler_CRUD_ImmutableFields_Test_Backfill_And_Entries(t *testing.T
 		t.Fatalf("expected TestSync success, got %+v", testResp)
 	}
 
-	// 4. Concurrent backfill lock -> 409
+	// 4. BackfillSync with idstart=2 and retry_failed=true -> 202 Accepted and cursor=1
 	syncULID, _ := ulid.Parse(created.ID)
-	if !worker.TryAcquireBackfill(syncULID) {
-		t.Fatalf("expected TryAcquireBackfill to succeed")
+	_ = r.EnqueueSyncEntry(context.Background(), syncULID, 1)
+	if _, _, err := r.ClaimNextSyncEntry(context.Background(), syncULID); err != nil {
+		t.Fatalf("ClaimNextSyncEntry failed: %v", err)
 	}
-	rec = httptest.NewRecorder()
-	h.BackfillSync(rec, reqWithUser(http.MethodPost, "/?limit=10", "", map[string]string{"database_id": db.ID.String(), "syncID": created.ID}))
-	worker.ReleaseBackfill(syncULID)
-	if rec.Code != http.StatusConflict {
-		t.Fatalf("expected 409 when backfill already active, got %d", rec.Code)
+	if err := r.MarkSyncEntryFailed(context.Background(), syncULID, 1, 1, time.Time{}, "err"); err != nil {
+		t.Fatalf("MarkSyncEntryFailed failed: %v", err)
 	}
 
-	// 5. Out-of-range limit -> 400
 	rec = httptest.NewRecorder()
-	h.BackfillSync(rec, reqWithUser(http.MethodPost, "/?limit=1001", "", map[string]string{"database_id": db.ID.String(), "syncID": created.ID}))
+	h.BackfillSync(rec, reqWithUser(http.MethodPost, "/?idstart=2&retry_failed=true", "", map[string]string{"database_id": db.ID.String(), "syncID": createdNoBF.ID}))
+	if rec.Code != http.StatusAccepted {
+		t.Fatalf("expected 202 Accepted for BackfillSync, got %d: %s", rec.Code, rec.Body.String())
+	}
+	var bfResp synchandler.SyncBackfillResponse
+	if err := json.NewDecoder(rec.Body).Decode(&bfResp); err != nil {
+		t.Fatalf("decode backfill: %v", err)
+	}
+	if bfResp.SyncCursorID != 1 || bfResp.RetriedFailedCount != 0 {
+		t.Fatalf("unexpected backfill response on createdNoBF: %+v", bfResp)
+	}
+
+	// Default backfill with retry_failed=true on created rule resets failed entry & sets cursor=0
+	rec = httptest.NewRecorder()
+	h.BackfillSync(rec, reqWithUser(http.MethodPost, "/?retry_failed=true", "", map[string]string{"database_id": db.ID.String(), "syncID": created.ID}))
+	if rec.Code != http.StatusAccepted {
+		t.Fatalf("expected 202 Accepted for BackfillSync retry, got %d: %s", rec.Code, rec.Body.String())
+	}
+	if err := json.NewDecoder(rec.Body).Decode(&bfResp); err != nil {
+		t.Fatalf("decode backfill retry: %v", err)
+	}
+	if bfResp.SyncCursorID != 0 || bfResp.RetriedFailedCount != 1 {
+		t.Fatalf("expected cursor=0 retried=1, got %+v", bfResp)
+	}
+
+	// 5. Negative idstart -> 400
+	rec = httptest.NewRecorder()
+	h.BackfillSync(rec, reqWithUser(http.MethodPost, "/?idstart=-5", "", map[string]string{"database_id": db.ID.String(), "syncID": created.ID}))
 	if rec.Code != http.StatusBadRequest {
-		t.Fatalf("expected 400 for limit=1001, got %d", rec.Code)
+		t.Fatalf("expected 400 for negative idstart, got %d", rec.Code)
 	}
 
-	// 6. List entries filtered by status=pending -> 1 row
+	// 6. List entries filtered by status=pending -> 1 row (after retry_failed reset)
 	rec = httptest.NewRecorder()
 	h.ListSyncEntries(rec, reqWithUser(http.MethodGet, "/?status=pending&limit=50&offset=0", "", map[string]string{"database_id": db.ID.String(), "syncID": created.ID}))
 	if rec.Code != http.StatusOK {

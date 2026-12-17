@@ -194,7 +194,7 @@ func ScanDatabaseWebhookRows(rows *sql.Rows) ([]repo.DatabaseWebhook, error) {
 
 var SyncSelectColumns = []string{
 	"id", "database_id", "name", "remote_url", "remote_database_id",
-	"api_key", "api_key_hint", "filter", "static_fields", "enabled",
+	"api_key", "api_key_hint", "filter", "static_fields", "enabled", "sync_cursor_id",
 	"last_error", "last_error_at", "last_synced_at", "created_at", "updated_at",
 }
 
@@ -208,7 +208,7 @@ func ScanDatabaseSync(scanner RowScanner) (repo.DatabaseSync, error) {
 
 	if err := scanner.Scan(
 		&s.ID, &s.DatabaseID, &s.Name, &s.RemoteURL, &s.RemoteDatabaseID,
-		&s.APIKey, &s.APIKeyHint, &filterNull, &staticJSON, &s.Enabled,
+		&s.APIKey, &s.APIKeyHint, &filterNull, &staticJSON, &s.Enabled, &s.SyncCursorID,
 		&s.LastError, &lastErrorAtNull, &lastSyncedAtNull, &createdAtMs, &updatedAtMs,
 	); err != nil {
 		return repo.DatabaseSync{}, err

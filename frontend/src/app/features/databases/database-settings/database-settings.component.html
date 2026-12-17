@@ -21,8 +21,13 @@
     </div>
 
     <form [formGroup]="settingsForm" (ngSubmit)="onSaveSettings()">
-      <div class="settings-card">
-        <h3>General Settings</h3>
+      <app-collapsible-section
+        title="General & Media Configuration"
+        subtitle="Database name, queue capacity, media conversion, and housekeeping rules"
+        [(expanded)]="isGeneralExpanded"
+        [badgeText]="generalBadgeText"
+        [badgeVariant]="generalBadgeVariant"
+      >
         <div class="form-group">
           <label for="dbName" class="form-label">Database Name</label>
           <input
@@ -86,10 +91,8 @@
             >
           </div>
         </div>
-      </div>
 
-      <div class="settings-card">
-        <h3>Configuration</h3>
+        <div class="section-divider"></div>
 
         <div class="form-group">
           <label class="form-label">Content Type</label>
@@ -136,16 +139,91 @@
             {{ isRunningHousekeeping ? 'Running...' : 'Run Housekeeping Now' }}
           </button>
         </div>
-      </div>
+      </app-collapsible-section>
     </form>
 
-    <app-database-custom-fields-editor
-      [database]="db"
-      [canAdmin]="canAdmin"
-    ></app-database-custom-fields-editor>
+    <app-collapsible-section
+      title="Custom Metadata Fields"
+      subtitle="Define custom columns and indexes for database entries"
+      [(expanded)]="isCustomFieldsExpanded"
+      [badgeText]="customFieldsBadgeText"
+      badgeVariant="neutral"
+    >
+      <app-database-custom-fields-editor
+        [database]="db"
+        [canAdmin]="canAdmin"
+        [embedded]="true"
+      ></app-database-custom-fields-editor>
+    </app-collapsible-section>
 
-    <div class="settings-card" *ngIf="canCreate">
-      <h3>Data Management</h3>
+    <app-collapsible-section
+      *ngIf="canAdmin"
+      title="Webhooks"
+      subtitle="Notify external services when entries become ready, update, or fail"
+      [(expanded)]="isWebhooksExpanded"
+      [badgeText]="webhooksBadgeText"
+      [badgeVariant]="webhooksBadgeVariant"
+    >
+      <button
+        section-actions
+        type="button"
+        class="btn btn-primary btn-sm"
+        [disabled]="!webhooksEnabled"
+        [title]="
+          webhooksEnabled
+            ? 'Add webhook'
+            : 'Disabled globally in server config (webhooks.allowed_hosts)'
+        "
+        (click)="isWebhooksExpanded = true; webhooksSection.openCreateModal()"
+      >
+        + Add Webhook
+      </button>
+
+      <app-database-webhooks-section
+        #webhooksSection
+        [database]="db"
+        [webhooksEnabled]="webhooksEnabled"
+        (summaryChange)="onWebhooksSummaryChange($event)"
+      ></app-database-webhooks-section>
+    </app-collapsible-section>
+
+    <app-collapsible-section
+      *ngIf="canAdmin"
+      title="Sync Targets (Edge → Central)"
+      subtitle="Push matching ready entries to remote MediaHub instances"
+      [(expanded)]="isSyncsExpanded"
+      [badgeText]="syncsBadgeText"
+      [badgeVariant]="syncsBadgeVariant"
+    >
+      <button
+        section-actions
+        type="button"
+        class="btn btn-primary btn-sm"
+        [disabled]="!syncEnabled"
+        [title]="
+          syncEnabled
+            ? 'Add sync target'
+            : 'Disabled globally in server config (sync.allowed_hosts)'
+        "
+        (click)="isSyncsExpanded = true; syncsSection.openCreateModal()"
+      >
+        + Add Sync Target
+      </button>
+
+      <app-database-syncs-section
+        #syncsSection
+        [database]="db"
+        [syncEnabled]="syncEnabled"
+        (summaryChange)="onSyncsSummaryChange($event)"
+      ></app-database-syncs-section>
+    </app-collapsible-section>
+
+    <app-collapsible-section
+      *ngIf="canCreate"
+      title="Data Management"
+      subtitle="Import entries from an archive into this database"
+      [(expanded)]="isDataMgmtExpanded"
+    >
       <p class="text-muted" style="margin-bottom: 1.5rem">
         Import new entries from a ZIP archive or export your existing database structure and media.
       </p>
@@ -161,20 +239,34 @@
           Import Archive
         </button>
       </div>
-    </div>
+    </app-collapsible-section>
 
-    <div class="settings-card danger-zone" *ngIf="isGlobalAdmin">
-      <h3>Danger Zone</h3>
+    <app-collapsible-section
+      *ngIf="isGlobalAdmin"
+      title="Danger Zone"
+      subtitle="Permanent destructive database operations"
+      [(expanded)]="isDangerExpanded"
+      [danger]="true"
+    >
       <div class="danger-content">
         <p>
           Deleting a database is permanent and cannot be undone. This will remove all entries and
           metadata associated with it.
         </p>
-        <button class="btn btn-danger" (click)="onDeleteDatabase()" [disabled]="isDeletingDatabase">
+        <button
+          type="button"
+          class="btn btn-danger"
+          (click)="onDeleteDatabase()"
+          [disabled]="isDeletingDatabase"
+        >
           {{ isDeletingDatabase ? 'Deleting...' : 'Delete this Database' }}
         </button>
       </div>
-    </div>
+    </app-collapsible-section>
+
+    <app-webhook-modal *ngIf="canAdmin"></app-webhook-modal>
+    <app-sync-modal *ngIf="canAdmin"></app-sync-modal>
+    <app-sync-entries-modal *ngIf="canAdmin"></app-sync-entries-modal>
   </div>
 </div>
 

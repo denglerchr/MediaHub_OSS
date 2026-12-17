@@ -40,7 +40,7 @@ Permissions are split into **Global Roles** and **Database-Level Permissions**:
 * `can_create`: Permission to upload new media entries or add previews where none exist in that specific database.
 * `can_edit`: Permission to update existing entry metadata, custom fields, or create/replace entry previews in that database.
 * `can_delete`: Permission to delete media entries, delete entry previews, or execute manual housekeeping.
-* `can_admin`: Permission to update database settings, rename, and manage custom fields.
+* `can_admin`: Permission to update database settings, rename, manage custom fields, and configure database webhooks and Edge → Central sync targets. API keys executing admin operations also require `scope_admin` *(Edge → Central sync target keys configured for remote Central databases only require `can_create` + `scope_create` on the target database)*.
 
 ---
 

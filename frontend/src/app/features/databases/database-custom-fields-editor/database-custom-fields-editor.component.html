@@ -1,5 +1,5 @@
-<div class="settings-card">
-  <h3>Custom Metadata Fields</h3>
+<div [class.settings-card]="!embedded">
+  <h3 *ngIf="!embedded">Custom Metadata Fields</h3>
   <p class="text-muted" style="margin-bottom: 1.5rem">
     Define custom fields to store extra metadata on your database entries. Columns will be
     dynamically created or removed in the underlying table.

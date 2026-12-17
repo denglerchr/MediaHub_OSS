@@ -445,6 +445,15 @@ root = "storage_root"
 	}
 	cfg.Webhooks.MaxConcurrency = 2
 
+	// Wildcard "*" in webhooks.allowed_hosts and sync.allowed_hosts -> accepted
+	cfg.Webhooks.AllowedHosts = []string{"*"}
+	cfg.Sync.AllowedHosts = []string{"*"}
+	if err := cfg.ValidateConfig(); err != nil {
+		t.Fatalf("expected ValidateConfig to accept '*' in allowed_hosts, got: %v", err)
+	}
+	cfg.Webhooks.AllowedHosts = nil
+	cfg.Sync.AllowedHosts = nil
+
 	// Invalid CIDR in sync.allowed_hosts -> rejected
 	cfg.Sync.AllowedHosts = []string{"10.0.0.0/99"}
 	if err := cfg.ValidateConfig(); err == nil {

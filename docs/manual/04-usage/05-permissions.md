@@ -29,7 +29,7 @@ For non-admin users, access rights are granted explicitly per database:
 | `can_create` | Permission to upload new media entries or add a preview where none exists in that specific database. | `POST /api/database/:id/entry`, `POST .../entry/:entryId/preview` |
 | `can_edit` | Permission to update existing entry metadata, custom fields, or create/replace entry previews in that database. | `PATCH /api/database/:id/entry/:entryId`, `PUT .../entry/:entryId/preview` |
 | `can_delete` | Permission to delete media entries, delete entry previews, or manually trigger housekeeping for that specific database. | `DELETE /api/database/:id/entry/:entryId`, `DELETE .../preview`, `POST /api/database/:id/housekeeping` |
-| `can_admin` | Administrative control over that specific database (updating database settings, renaming, and defining custom field schemas). It does *not* grant rights to create/delete databases globally or manage user permissions. | `PUT /api/database/{id}`, `POST /api/database/{id}/field` |
+| `can_admin` | Administrative control over that specific database (updating database settings, renaming, defining custom field schemas, and managing webhooks and Edge → Central sync targets). API keys executing these operations also require `scope_admin`. It does *not* grant rights to create/delete databases globally or manage user permissions. | `PUT /api/database/{id}`, `POST /api/database/{id}/field`, `GET /api/database/{id}/webhooks`, `POST /api/database/{id}/sync` |
 
 ---
 

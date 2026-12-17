@@ -1,4 +1,4 @@
-# MediaHub API & Web Interface (v3.3.0) ✨
+# MediaHub API & Web Interface (v3.4.0 upcoming) ✨
 
 This open source project provides a HTTP REST API and web frontend for working with images, audio, videos or generic files. The software has a dependency on ffmpeg for automatic transcoding of files and metadata extraction.
 
@@ -39,7 +39,9 @@ In summary, if you need a place to store your private photos, other solutions mi
   * **Advanced Entry Search:** The API supports powerful filtering on custom fields with operators like `>`, `<`, `>=`, `<=`, `!=`, `LIKE` (for wildcard text search), and spatial bounding-box (`in_box`) queries on `COORDINATE` fields.
   * **Hybrid Authentication:** Supports **Basic Authentication**, **JWT (JSON Web Tokens)** with Access/Refresh tokens, **OpenID Connect (OIDC / SSO)**, and scoped **API Keys / Service Accounts**, protected by role-based access control.
   * **Flexible User Roles:** User roles can be defined on database level, allowing fine grained access control.
-  * **Audit Logging:** Optional logging of every action taken by users can be enabled for traceability. 
+  * **Audit Logging:** Optional logging of every action taken by users can be enabled for traceability.
+  * **Event Webhooks:** Per-database outbound HTTP `POST` notifications for `entry.ready`, `entry.updated`, and `entry.failed` events with `FilterGroup` predicates, Standard Webhooks headers (`webhook-id`, `webhook-timestamp`), optional custom headers, configurable `allowed_hosts` host policies (supporting `*` to allow all), and low-overhead in-memory worker delivery.
+  * **Edge → Central Sync:** Per-database one-way replication (create-only, never deletes on Central) that streams matching ready entries (metadata, file, and preview) in FIFO order with `static_fields` attribution, `Idempotency-Key` deduplication, automatic cursor-based (`sync_cursor_id`) chunked backfill & catch-up, and automatic retries.
 
 -----
 
@@ -132,7 +134,7 @@ In addition to the web server, the binary includes several maintenance tools acc
 
 ### Database Recovery
 
-If the server crashes during a file upload or deletion, some entries may get stuck in a `"processing"` or `"deleting"` state. The recovery command scans the database to resolve stuck entries, cleans up orphaned files or records, reconciles database statistics, and supports `--dryrun` to preview changes without modifying data.
+If the server crashes during a file upload or deletion, some entries may get stuck in a `"processing"` or `"deleting"` state. The recovery command scans the database to resolve stuck entries, cleans up orphaned files or records (including orphaned outbound sync rows in `entries_sync_out` and stuck `in_progress` sync entries reset back to `pending`), reconciles database statistics, and supports `--dryrun` to preview changes without modifying data.
 
 ```bash
 # Runs the integrity check and fixes stuck entries (does not start the web server)
@@ -221,6 +223,22 @@ access_duration = "5min"
 refresh_duration = "24h"
 # Required for PostgreSQL; on SQLite auto-generated and saved here if missing
 secret = "..."
+
+[webhooks]
+# Allowed target hosts, wildcard/glob patterns (or ["*"] for all), IPs, or CIDRs (empty disables webhooks globally)
+allowed_hosts = []
+timeout = "10s"
+max_concurrency = 2
+queue_size = 128
+
+[sync]
+# Allowed target hosts, wildcard/glob patterns (or ["*"] for all), IPs, or CIDRs (empty disables outbound sync globally)
+allowed_hosts = []
+# Unique Edge ID prefix for Idempotency-Key (defaults to hashed OS machine ID on SQLite; required on PostgreSQL when sync is enabled)
+instance_id = ""
+timeout = "10s"
+max_concurrency_per_target = 2
+poll_interval = "30s"
 ```
 
 ### 2\. Flags & Environment Variables (Overrides)
@@ -275,6 +293,17 @@ You can override any setting from the `config.toml` file using environment varia
 | `--auth-oidc-client-id` | `MEDIAHUB_AUTH_OIDC_CLIENT_ID` | OIDC Client ID. | `""` |
 | `--auth-oidc-client-secret` | `MEDIAHUB_AUTH_OIDC_CLIENT_SECRET` | OIDC Client Secret. | `""` |
 | `--auth-oidc-redirect-url` | `MEDIAHUB_AUTH_OIDC_REDIRECT_URL` | OIDC redirect callback URL (must end in `/auth/callback`; defaults to `<origin>/auth/callback`). | `""` |
+| **Webhook Settings** `[webhooks]` |  |  |  |
+| `--webhooks-allowed-hosts` | `MEDIAHUB_WEBHOOKS_ALLOWED_HOSTS` | Allowed target hosts, wildcard/glob patterns (including `*` to allow all), IPs, or CIDRs for outbound webhooks (empty disables globally). | `[]` |
+| `--webhooks-timeout` | `MEDIAHUB_WEBHOOKS_TIMEOUT` | HTTP request timeout per webhook delivery attempt. | `"10s"` |
+| `--webhooks-max-concurrency` | `MEDIAHUB_WEBHOOKS_MAX_CONCURRENCY` | Maximum concurrent webhook worker goroutines. | `2` |
+| `--webhooks-queue-size` | `MEDIAHUB_WEBHOOKS_QUEUE_SIZE` | Bounded capacity of the in-memory webhook event channel. | `128` |
+| **Sync Settings** `[sync]` |  |  |  |
+| `--sync-allowed-hosts` | `MEDIAHUB_SYNC_ALLOWED_HOSTS` | Allowed target hosts, wildcard/glob patterns (including `*` to allow all), IPs, or CIDRs for Edge → Central sync (empty disables globally). | `[]` |
+| `--sync-instance-id` | `MEDIAHUB_SYNC_INSTANCE_ID` | Edge instance identifier used in outbound `Idempotency-Key` generation (defaults to hashed OS machine ID on SQLite; required on PostgreSQL when sync is enabled). | `""` |
+| `--sync-timeout` | `MEDIAHUB_SYNC_TIMEOUT` | Dial, response-header, and streaming idle timeout per sync upload. | `"10s"` |
+| `--sync-max-concurrency-per-target` | `MEDIAHUB_SYNC_MAX_CONCURRENCY_PER_TARGET` | Maximum concurrent sync uploads per target rule. | `2` |
+| `--sync-poll-interval` | `MEDIAHUB_SYNC_POLL_INTERVAL` | Fallback poll interval for sync retries and pending rows. | `"30s"` |
 
 ### 3\. One-Time Initialization (`--init_config`)
 

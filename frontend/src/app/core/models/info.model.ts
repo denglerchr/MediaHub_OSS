@@ -17,5 +17,7 @@ export interface AppInfo {
   };
   features?: {
     audit_logs: boolean;
+    webhooks?: boolean;
+    sync?: boolean;
   };
 }

@@ -35,6 +35,16 @@
   margin-top: 0;
 }
 
+.section-divider {
+  border-top: 1px solid var(--border-color);
+  margin: 1.75rem 0;
+}
+
+.btn-sm {
+  padding: 0.375rem 0.75rem;
+  font-size: 0.8125rem;
+}
+
 /* Stats Section */
 .stats-grid {
   display: grid;

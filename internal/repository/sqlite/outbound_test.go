@@ -162,10 +162,15 @@ func TestOutboundSyncQueueBackfillAndScopedDelete(t *testing.T) {
 		},
 		StaticFields: map[string]any{"site": "plant-1"},
 		Enabled:      true,
+		SyncCursorID: 0,
 	}
 	sync1, err = r.CreateDatabaseSync(ctx, sync1)
 	if err != nil {
 		t.Fatalf("CreateDatabaseSync 1 failed: %v", err)
+	}
+	max1, err := r.GetMaxEntryID(ctx, db1.ID)
+	if err != nil || max1 != e3.ID {
+		t.Fatalf("GetMaxEntryID expected %d, got %d err=%v", e3.ID, max1, err)
 	}
 	sync2, err := r.CreateDatabaseSync(ctx, repo.DatabaseSync{
 		ID:               ulid.New(),
@@ -175,6 +180,7 @@ func TestOutboundSyncQueueBackfillAndScopedDelete(t *testing.T) {
 		RemoteDatabaseID: ulid.New(),
 		APIKey:           "srv_secret5678",
 		Enabled:          true,
+		SyncCursorID:     otherE1.ID,
 	})
 	if err != nil {
 		t.Fatalf("CreateDatabaseSync 2 failed: %v", err)
@@ -183,22 +189,31 @@ func TestOutboundSyncQueueBackfillAndScopedDelete(t *testing.T) {
 		t.Fatalf("EnqueueSyncEntry db2 failed: %v", err)
 	}
 
-	// Bounded backfill with limit=1 must queue e1 first and report has_more=true.
-	bf1, err := r.BackfillSyncEntries(ctx, sync1, db1.CustomFields, repo.SyncBackfillOptions{Limit: 1})
+	// Bounded cursor scan with windowSize=1 must advance through e1, skip e2 (anomaly=false), and queue e3.
+	scan1, err := r.AdvanceSyncCursor(ctx, sync1, db1.CustomFields, 1, 10)
 	if err != nil {
-		t.Fatalf("BackfillSyncEntries 1 failed: %v", err)
+		t.Fatalf("AdvanceSyncCursor 1 failed: %v", err)
 	}
-	if bf1.QueuedCount != 1 || !bf1.HasMore {
-		t.Fatalf("unexpected bf1 result: %+v", bf1)
+	if scan1.QueuedCount != 1 || scan1.NewCursorID != e1.ID || !scan1.HasMore {
+		t.Fatalf("unexpected scan1 result: %+v", scan1)
 	}
 
-	// Second backfill queues e3 (skips e2 because anomaly=false) and sets has_more=false.
-	bf2, err := r.BackfillSyncEntries(ctx, sync1, db1.CustomFields, repo.SyncBackfillOptions{Limit: 10})
+	// Second window scans e2 (does not match filter -> QueuedCount=0, cursor=e2.ID, HasMore=true).
+	scan2, err := r.AdvanceSyncCursor(ctx, sync1, db1.CustomFields, 1, 10)
 	if err != nil {
-		t.Fatalf("BackfillSyncEntries 2 failed: %v", err)
+		t.Fatalf("AdvanceSyncCursor 2 failed: %v", err)
 	}
-	if bf2.QueuedCount != 1 || bf2.HasMore {
-		t.Fatalf("unexpected bf2 result: %+v (e2 id=%d)", bf2, e2.ID)
+	if scan2.QueuedCount != 0 || scan2.NewCursorID != e2.ID || !scan2.HasMore {
+		t.Fatalf("unexpected scan2 result: %+v", scan2)
+	}
+
+	// Third window scans e3 -> queues e3, cursor=e3.ID, HasMore=false.
+	scan3, err := r.AdvanceSyncCursor(ctx, sync1, db1.CustomFields, 5, 10)
+	if err != nil {
+		t.Fatalf("AdvanceSyncCursor 3 failed: %v", err)
+	}
+	if scan3.QueuedCount != 1 || scan3.NewCursorID != e3.ID || scan3.HasMore {
+		t.Fatalf("unexpected scan3 result: %+v (e3 id=%d)", scan3, e3.ID)
 	}
 
 	// FIFO claim gets e1 first.
@@ -233,10 +248,19 @@ func TestOutboundSyncQueueBackfillAndScopedDelete(t *testing.T) {
 		t.Fatalf("expected last_error and last_error_at populated, got %+v err=%v", fetchedSync, err)
 	}
 
-	// Backfill with retry_failed=true resets e3 to pending.
-	bfRetry, err := r.BackfillSyncEntries(ctx, sync1, db1.CustomFields, repo.SyncBackfillOptions{Limit: 10, RetryFailed: true})
-	if err != nil || bfRetry.QueuedCount != 1 {
-		t.Fatalf("expected 1 retried failed row, got %+v err=%v", bfRetry, err)
+	// ResetSyncCursor with retryFailed=true resets cursor to 0 and resets e3 to pending;
+	// subsequent AdvanceSyncCursor skips e3 because it is already in entries_sync_out (NOT EXISTS).
+	retried, err := r.ResetSyncCursor(ctx, db1.ID, sync1.ID, 0, true)
+	if err != nil || retried != 1 {
+		t.Fatalf("expected 1 retried failed row, got retried=%d err=%v", retried, err)
+	}
+	fetchedSync2, err := r.GetDatabaseSync(ctx, db1.ID, sync1.ID)
+	if err != nil || fetchedSync2.SyncCursorID != 0 {
+		t.Fatalf("expected SyncCursorID=0 after ResetSyncCursor, got %+v err=%v", fetchedSync2, err)
+	}
+	rescan, err := r.AdvanceSyncCursor(ctx, sync1, db1.CustomFields, 100, 10)
+	if err != nil || rescan.QueuedCount != 0 || rescan.NewCursorID != e3.ID || rescan.HasMore {
+		t.Fatalf("expected rescan to skip already-tracked rows cleanly, got %+v err=%v", rescan, err)
 	}
 	claimed3b, ok, err := r.ClaimNextSyncEntry(ctx, sync1.ID)
 	if err != nil || !ok || claimed3b.LocalEntryID != e3.ID {
@@ -362,15 +386,18 @@ func TestIdempotencyLifecycleAndRecovery(t *testing.T) {
 		t.Fatalf("nil-scoped ReleaseIdempotencyKey failed: %v", err)
 	}
 
-	// Deleted custom field in sync rule filter during backfill evaluates branch to FALSE instead of validation error
-	deletedFieldRule := repo.DatabaseSync{
+	// Deleted custom field in sync rule filter during AdvanceSyncCursor evaluates branch to FALSE instead of validation error
+	deletedFieldRule, err := r.CreateDatabaseSync(ctx, repo.DatabaseSync{
 		ID: ulid.New(), DatabaseID: db.ID, Name: "DeletedCF", RemoteURL: "https://c.internal",
 		RemoteDatabaseID: ulid.New(), APIKey: "srv_12345678", Enabled: true,
 		Filter: &repo.FilterGroup{Operator: "and", Conditions: []repo.Condition{{Field: "removed_field", Operator: "=", Value: true}}},
+	})
+	if err != nil {
+		t.Fatalf("CreateDatabaseSync DeletedCF failed: %v", err)
 	}
-	bfDeleted, err := r.BackfillSyncEntries(ctx, deletedFieldRule, db.CustomFields, repo.SyncBackfillOptions{Limit: 10})
-	if err != nil || bfDeleted.QueuedCount != 0 || bfDeleted.HasMore {
-		t.Fatalf("expected backfill with deleted custom field to match 0 rows cleanly, got %+v err=%v", bfDeleted, err)
+	scanDeleted, err := r.AdvanceSyncCursor(ctx, deletedFieldRule, db.CustomFields, 100, 10)
+	if err != nil || scanDeleted.QueuedCount != 0 || scanDeleted.NewCursorID != entry.ID || scanDeleted.HasMore {
+		t.Fatalf("expected cursor scan with deleted custom field to match 0 rows cleanly, got %+v err=%v", scanDeleted, err)
 	}
 
 	// DeleteDatabase cascades cleanly to database_syncs, database_webhooks, entries_sync_out, entries_idempotency
@@ -388,5 +415,119 @@ func TestIdempotencyLifecycleAndRecovery(t *testing.T) {
 	_ = r.DB.QueryRowContext(ctx, `SELECT COUNT(1) FROM entries_idempotency WHERE database_id = ?`, db.ID).Scan(&idemCount)
 	if whCount != 0 || syncCount != 0 || idemCount != 0 {
 		t.Fatalf("expected DeleteDatabase cascade to clear all rows, got wh=%d sync=%d idem=%d", whCount, syncCount, idemCount)
+	}
+}
+
+func TestSyncCursorDenseBatchingAndEdgeCases(t *testing.T) {
+	ctx := context.Background()
+	r := setupMigratedSQLiteRepo(t)
+
+	db, err := r.CreateDatabase(ctx, repo.Database{Name: "dense_db", ContentType: "file"})
+	if err != nil {
+		t.Fatalf("CreateDatabase failed: %v", err)
+	}
+
+	// Empty DB -> GetMaxEntryID == 0
+	maxEmpty, err := r.GetMaxEntryID(ctx, db.ID)
+	if err != nil || maxEmpty != 0 {
+		t.Fatalf("expected GetMaxEntryID=0 on empty db, got %d err=%v", maxEmpty, err)
+	}
+	if _, err := r.GetMaxEntryID(ctx, ulid.New()); !errors.Is(err, customerrors.ErrNotFound) {
+		t.Fatalf("expected ErrNotFound for missing db GetMaxEntryID, got %v", err)
+	}
+
+	// Create 5 ready entries (IDs 1..5)
+	var ids []int64
+	for i := 0; i < 5; i++ {
+		e, err := r.CreateEntry(ctx, db, repo.Entry{
+			FileName: "f.bin", Size: 10, MimeType: "application/octet-stream", Status: repo.EntryStatusReady,
+		})
+		if err != nil {
+			t.Fatalf("CreateEntry %d failed: %v", i, err)
+		}
+		ids = append(ids, e.ID)
+	}
+
+	rule, err := r.CreateDatabaseSync(ctx, repo.DatabaseSync{
+		ID: ulid.New(), DatabaseID: db.ID, Name: "Dense", RemoteURL: "https://c.internal",
+		RemoteDatabaseID: ulid.New(), APIKey: "srv_12345678", Enabled: true, SyncCursorID: 0,
+	})
+	if err != nil {
+		t.Fatalf("CreateDatabaseSync failed: %v", err)
+	}
+
+	// Large window (100) but batchLimit=2 -> must advance cursor only to ID 2, HasMore=true
+	scan1, err := r.AdvanceSyncCursor(ctx, rule, nil, 100, 2)
+	if err != nil || scan1.QueuedCount != 2 || scan1.NewCursorID != ids[1] || !scan1.HasMore {
+		t.Fatalf("expected scan1 cursor=%d queued=2 hasMore=true, got %+v err=%v", ids[1], scan1, err)
+	}
+
+	// Patch/Update rule must preserve sync_cursor_id
+	rule.Name = "DenseRenamed"
+	if _, err := r.UpdateDatabaseSync(ctx, rule); err != nil {
+		t.Fatalf("UpdateDatabaseSync failed: %v", err)
+	}
+	reloaded, err := r.GetDatabaseSync(ctx, db.ID, rule.ID)
+	if err != nil || reloaded.SyncCursorID != ids[1] {
+		t.Fatalf("expected UpdateDatabaseSync to preserve SyncCursorID=%d, got %d err=%v", ids[1], reloaded.SyncCursorID, err)
+	}
+
+	// Next batchLimit=2 -> cursor=4, HasMore=true
+	scan2, err := r.AdvanceSyncCursor(ctx, reloaded, nil, 100, 2)
+	if err != nil || scan2.QueuedCount != 2 || scan2.NewCursorID != ids[3] || !scan2.HasMore {
+		t.Fatalf("expected scan2 cursor=%d queued=2 hasMore=true, got %+v err=%v", ids[3], scan2, err)
+	}
+
+	// Final batchLimit=2 -> queues 1 (id 5), cursor=5, HasMore=false
+	scan3, err := r.AdvanceSyncCursor(ctx, reloaded, nil, 100, 2)
+	if err != nil || scan3.QueuedCount != 1 || scan3.NewCursorID != ids[4] || scan3.HasMore {
+		t.Fatalf("expected scan3 cursor=%d queued=1 hasMore=false, got %+v err=%v", ids[4], scan3, err)
+	}
+
+	// Negative cursor rejected by ResetSyncCursor
+	if _, err := r.ResetSyncCursor(ctx, db.ID, rule.ID, -1, false); !errors.Is(err, customerrors.ErrValidation) {
+		t.Fatalf("expected ErrValidation for negative cursor, got %v", err)
+	}
+
+	// Missing rule rejected by ResetSyncCursor
+	if _, err := r.ResetSyncCursor(ctx, db.ID, ulid.New(), 0, false); !errors.Is(err, customerrors.ErrNotFound) {
+		t.Fatalf("expected ErrNotFound for missing rule ResetSyncCursor, got %v", err)
+	}
+
+	// UpdateDatabaseSync returns authoritative SyncCursorID even if caller passed a stale struct value
+	staleRule := rule
+	staleRule.SyncCursorID = 1
+	staleRule.Name = "DenseAuthoritative"
+	updatedRule, err := r.UpdateDatabaseSync(ctx, staleRule)
+	if err != nil || updatedRule.SyncCursorID != ids[4] {
+		t.Fatalf("expected UpdateDatabaseSync to return authoritative SyncCursorID=%d, got %d err=%v", ids[4], updatedRule.SyncCursorID, err)
+	}
+
+	// In-flight Processing entry stalls cursor before that ID, then resumes once Ready.
+	eInFlight, err := r.CreateEntry(ctx, db, repo.Entry{
+		FileName: "inflight.bin", Size: 10, MimeType: "application/octet-stream", Status: repo.EntryStatusProcessing,
+	})
+	if err != nil {
+		t.Fatalf("CreateEntry inflight failed: %v", err)
+	}
+	eAfter, err := r.CreateEntry(ctx, db, repo.Entry{
+		FileName: "after.bin", Size: 10, MimeType: "application/octet-stream", Status: repo.EntryStatusReady,
+	})
+	if err != nil {
+		t.Fatalf("CreateEntry after failed: %v", err)
+	}
+	scanStalled, err := r.AdvanceSyncCursor(ctx, updatedRule, nil, 100, 10)
+	if err != nil || scanStalled.QueuedCount != 0 || scanStalled.NewCursorID != ids[4] || scanStalled.HasMore {
+		t.Fatalf("expected cursor to stall at %d before in-flight id=%d, got %+v err=%v", ids[4], eInFlight.ID, scanStalled, err)
+	}
+
+	// Transition eInFlight -> Ready; next scan picks up both eInFlight and eAfter.
+	eInFlight.Status = repo.EntryStatusReady
+	if _, err := r.UpdateEntry(ctx, db.ID, eInFlight); err != nil {
+		t.Fatalf("UpdateEntry failed: %v", err)
+	}
+	scanResumed, err := r.AdvanceSyncCursor(ctx, updatedRule, nil, 100, 10)
+	if err != nil || scanResumed.QueuedCount != 2 || scanResumed.NewCursorID != eAfter.ID || scanResumed.HasMore {
+		t.Fatalf("expected cursor to queue 2 entries up to %d, got %+v err=%v", eAfter.ID, scanResumed, err)
 	}
 }

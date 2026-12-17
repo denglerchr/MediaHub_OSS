@@ -46,6 +46,7 @@ func mapSyncResponse(s repo.DatabaseSync, stats repo.SyncQueueStats) SyncRespons
 		Filter:           s.Filter,
 		StaticFields:     staticFields,
 		Enabled:          s.Enabled,
+		SyncCursorID:     s.SyncCursorID,
 		PendingCount:     stats.PendingCount,
 		InProgressCount:  stats.InProgressCount,
 		SyncedCount:      stats.SyncedCount,

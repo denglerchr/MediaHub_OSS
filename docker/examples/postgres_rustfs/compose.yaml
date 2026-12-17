@@ -72,6 +72,9 @@ services:
       MEDIAHUB_LOGGING_LEVEL: ${MEDIAHUB_LOGGING_LEVEL}
       MEDIAHUB_LOGGING_AUDIT_TYPE: database
       MEDIAHUB_LOGGING_AUDIT_ENABLED: true
+      MEDIAHUB_WEBHOOKS_ALLOWED_HOSTS: "*"
+      MEDIAHUB_SYNC_ALLOWED_HOSTS: "*"
+      MEDIAHUB_SYNC_INSTANCE_ID: ${MEDIAHUB_SYNC_INSTANCE_ID}
     volumes:
       - mediahub_storage:/storage
     depends_on:

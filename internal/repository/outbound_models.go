@@ -116,6 +116,7 @@ type DatabaseSync struct {
 	Filter           *FilterGroup
 	StaticFields     map[string]any
 	Enabled          bool
+	SyncCursorID     int64
 	LastError        string
 	LastErrorAt      time.Time
 	LastSyncedAt     time.Time
@@ -154,18 +155,10 @@ type SyncOutQueryOptions struct {
 	Offset int
 }
 
-// SyncBackfillOptions parameterizes a bounded backfill scan in SQL.
-type SyncBackfillOptions struct {
-	Limit       int
-	TStart      time.Time
-	TEnd        time.Time
-	IDStart     int64
-	RetryFailed bool
-}
-
-// SyncBackfillResult reports how many entries were queued/retried and whether more remain.
-type SyncBackfillResult struct {
+// SyncScanResult reports how many entries were queued by one bounded AdvanceSyncCursor scan.
+type SyncScanResult struct {
 	QueuedCount int
+	NewCursorID int64
 	HasMore     bool
 }
 

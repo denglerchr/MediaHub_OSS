@@ -30,6 +30,7 @@ CREATE TABLE IF NOT EXISTS database_syncs (
     filter TEXT,
     static_fields TEXT NOT NULL DEFAULT '{}',
     enabled BOOLEAN NOT NULL DEFAULT 1,
+    sync_cursor_id INTEGER NOT NULL DEFAULT 0,
     last_error TEXT NOT NULL DEFAULT '',
     last_error_at BIGINT,
     last_synced_at BIGINT,

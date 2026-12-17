@@ -53,3 +53,18 @@ You can attach typed custom fields to a database. Every entry uploaded to the da
 Check **Is Indexed** when defining a custom field to enable fast index-accelerated filtering (e.g., `confidence_score > 0.85`).
 
 > **Note:** Custom field names cannot collide (case-insensitively) with reserved standard or media field names (`id`, `status`, `timestamp`, `filename`, `filesize`, `mime_type`, `width`, `height`, `duration`, `channels`, `created_at`, `updated_at`, `preview_filesize`).
+
+---
+
+## ⚙️ Database Settings Overview *(Updated in v3.4)*
+
+The **Database Settings** page keeps **Statistics** (`Entry Count`, `Total Disk Space`) pinned at the top and groups all configuration panels into collapsible sections so large schemas stay easy to navigate:
+
+* **General & Media Configuration** *(expanded by default)*: Database name, queue limit (`n_max_queued`), content type, auto-conversion/preview options, and housekeeping rules.
+* **Custom Metadata Fields**: Add, rename, index, or remove custom metadata columns.
+* **Webhooks** *(Admin / `can_admin`)*: Configure outbound event notifications and `FilterGroup` predicates in a dedicated modal.
+* **Sync Targets (Edge → Central)** *(Admin / `can_admin`)*: Configure upstream replication rules, inspect outbound queue state and scan cursor, and rewind or retry backfills.
+* **Data Management** *(Upload / `can_create`)*: Import ZIP archives into the database.
+* **Danger Zone** *(Global Admin)*: Permanently delete the database.
+
+For step-by-step instructions on configuring webhooks and Edge → Central sync targets, see [Webhooks & Edge Sync](./07-webhooks-and-sync.md).
