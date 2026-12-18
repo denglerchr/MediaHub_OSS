@@ -5,7 +5,7 @@ Breaking changes:
 - databases are not differentiated by content type anymore, only by configuration (custom fields, transcoding settings). Affected endpoints:
     * TBD
 
-# v3.4 (next release)
+# v3.4
 
 Features:
 
