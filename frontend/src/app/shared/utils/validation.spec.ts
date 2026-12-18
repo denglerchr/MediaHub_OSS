@@ -5,10 +5,19 @@ import {
   DATABASE_NAME_MAX_LENGTH,
   DATABASE_NAME_PATTERN,
   RESERVED_CUSTOM_FIELD_NAMES,
+  atLeastOneTrueValidator,
+  httpUrlValidator,
+  isOutboundErrorActive,
   isReservedCustomFieldName,
   isValidCustomFieldName,
+  isValidHttpUrl,
+  isValidUlid,
+  optionalNonNegativeSafeIntValidator,
   reservedCustomFieldNameValidator,
+  trimmedRequiredValidator,
+  ulidValidator,
   validateCustomFieldName,
+  validateWebhookHeaderEntry,
 } from './validation';
 
 describe('validation utilities', () => {
@@ -78,6 +87,36 @@ describe('validation utilities', () => {
       expect(validateCustomFieldName('rating', existing, { ignoreName: 'Artist' })).toContain(
         'already exists',
       );
+    });
+  });
+
+  describe('outbound validation helpers', () => {
+    it('validates HTTP URLs, ULIDs, and reserved webhook headers', () => {
+      expect(isValidHttpUrl('https://hooks.example.com/path')).toBeTrue();
+      expect(isValidHttpUrl('ftp://hooks.example.com')).toBeFalse();
+      expect(isValidUlid('01J2A9Z8X7W6V5T4S3R2Q1P0N9')).toBeTrue();
+      expect(isValidUlid('not-a-ulid')).toBeFalse();
+      expect(validateWebhookHeaderEntry('X-Auth', 'secret')).toBeNull();
+      expect(validateWebhookHeaderEntry('Webhook-Id', 'x')).toContain('reserved');
+      expect(validateWebhookHeaderEntry('X-Bad', 'a\nb')).toContain('CR or LF');
+    });
+
+    it('provides reactive validators and active-error detection', () => {
+      expect(trimmedRequiredValidator(new FormControl('   '))).toEqual({ required: true });
+      expect(trimmedRequiredValidator(new FormControl(' ok '))).toBeNull();
+      expect(httpUrlValidator(new FormControl('notaurl'))).toEqual({ httpUrl: true });
+      expect(ulidValidator(new FormControl('bad'))).toEqual({ ulid: true });
+      expect(atLeastOneTrueValidator(new FormControl({ a: false, b: false }))).toEqual({
+        noneSelected: true,
+      });
+      expect(atLeastOneTrueValidator(new FormControl({ a: false, b: true }))).toBeNull();
+      expect(optionalNonNegativeSafeIntValidator(new FormControl('9007199254740992'))).toEqual({
+        nonNegativeInt: true,
+      });
+      expect(optionalNonNegativeSafeIntValidator(new FormControl('42'))).toBeNull();
+      expect(isOutboundErrorActive('boom', 200, 100)).toBeTrue();
+      expect(isOutboundErrorActive('boom', 100, 200)).toBeFalse();
+      expect(isOutboundErrorActive('', 200, 100)).toBeFalse();
     });
   });
 });

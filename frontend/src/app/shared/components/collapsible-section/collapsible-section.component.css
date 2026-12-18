@@ -103,37 +103,6 @@
   border-radius: 9999px;
   font-size: 0.75rem;
   font-weight: 600;
-  border: 1px solid transparent;
-}
-
-.badge-variant-neutral {
-  background-color: rgba(160, 174, 192, 0.15);
-  color: var(--text-secondary);
-  border-color: rgba(160, 174, 192, 0.3);
-}
-
-.badge-variant-primary {
-  background-color: rgba(66, 153, 225, 0.15);
-  color: var(--text-accent);
-  border-color: rgba(66, 153, 225, 0.3);
-}
-
-.badge-variant-success {
-  background-color: rgba(72, 187, 120, 0.15);
-  color: var(--text-success);
-  border-color: rgba(72, 187, 120, 0.3);
-}
-
-.badge-variant-warning {
-  background-color: rgba(237, 137, 54, 0.15);
-  color: var(--text-warning);
-  border-color: rgba(237, 137, 54, 0.3);
-}
-
-.badge-variant-danger {
-  background-color: rgba(229, 62, 62, 0.15);
-  color: var(--text-danger);
-  border-color: rgba(229, 62, 62, 0.3);
 }
 
 .collapsible-actions {

@@ -1,7 +1,7 @@
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { ContentType, CustomField, SearchFilter } from '../../../core/models';
 import { FilterGroupEditorComponent } from './filter-group-editor.component';
-import { summarizeFilter, validateWebhookHeaderEntry } from './filter-group.utils';
+import { summarizeFilter } from './filter-group.utils';
 
 describe('FilterGroupEditorComponent & utils', () => {
   let fixture: ComponentFixture<FilterGroupEditorComponent>;
@@ -71,10 +71,52 @@ describe('FilterGroupEditorComponent & utils', () => {
     expect(component.getFilter()).toBeNull();
   });
 
-  it('validates webhook header names and rejects reserved or CR/LF values', () => {
-    expect(validateWebhookHeaderEntry('X-Hook-Token', 'abc123')).toBeNull();
-    expect(validateWebhookHeaderEntry('webhook-id', 'abc')).toContain('reserved');
-    expect(validateWebhookHeaderEntry('X-Test', 'a\r\nb')).toContain('CR or LF');
-    expect(validateWebhookHeaderEntry('Invalid Header', 'x')).toContain('Invalid HTTP header');
+  it('emits filterChange once on field change or removal and refreshes validators when customFields resolve late', () => {
+    const emissions: Array<SearchFilter | null> = [];
+    const sub = component.filterChange.subscribe((f) => emissions.push(f));
+
+    component.addCondition();
+    emissions.length = 0;
+
+    component.conditions.at(0).controls.field.setValue('score');
+    expect(emissions.length).toBe(1);
+
+    component.removeCondition(0);
+    expect(emissions.length).toBe(2);
+    expect(emissions[1]).toBeNull();
+    sub.unsubscribe();
+
+    // Hydrate before late_box exists in customFields, then provide customFields via setInput
+    component.reset({
+      operator: 'and',
+      conditions: [
+        {
+          field: 'late_box',
+          operator: 'in_box',
+          value: { min_lat: 10, max_lat: 20, min_lng: 30, max_lng: 40 },
+        },
+      ],
+    });
+    expect(component.rowMeta[0].deletedFieldName).toBe('late_box');
+
+    fixture.componentRef.setInput('customFields', [
+      ...customFields,
+      { id: 4, name: 'late_box', type: 'COORDINATE' },
+    ]);
+    fixture.detectChanges();
+
+    expect(component.rowMeta[0].deletedFieldName).toBeNull();
+    expect(component.rowMeta[0].fieldType).toBe('COORDINATE');
+    expect(component.isValid()).toBeTrue();
+    expect(component.getFilter()).toEqual({
+      operator: 'and',
+      conditions: [
+        {
+          field: 'late_box',
+          operator: 'in_box',
+          value: { min_lat: 10, max_lat: 20, min_lng: 30, max_lng: 40 },
+        },
+      ],
+    });
   });
 });

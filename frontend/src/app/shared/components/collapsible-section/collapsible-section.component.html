@@ -1,18 +1,15 @@
-<section
-  class="settings-card collapsible-card"
-  [class.danger-zone]="danger"
-  [class.is-expanded]="expanded"
->
+<section class="collapsible-card" [class.danger-zone]="danger()" [class.is-expanded]="expanded()">
   <div class="collapsible-header">
     <button
       type="button"
       class="collapsible-toggle"
-      [attr.aria-expanded]="expanded"
+      [attr.aria-expanded]="expanded()"
+      [attr.aria-controls]="bodyId"
       (click)="toggle()"
     >
       <svg
         class="chevron-icon"
-        [class.rotated]="expanded"
+        [class.rotated]="expanded()"
         xmlns="http://www.w3.org/2000/svg"
         width="18"
         height="18"
@@ -29,25 +26,25 @@
 
       <div class="collapsible-heading-text">
         <div class="collapsible-title-row">
-          <span class="collapsible-title">{{ title }}</span>
-          <span
-            *ngIf="badgeText"
-            class="collapsible-badge"
-            [ngClass]="'badge-variant-' + badgeVariant"
-          >
-            {{ badgeText }}
-          </span>
+          <span class="collapsible-title">{{ title() }}</span>
+          @if (badgeText()) {
+            <span [class]="'collapsible-badge badge-' + badgeVariant()">
+              {{ badgeText() }}
+            </span>
+          }
         </div>
-        <span *ngIf="subtitle" class="collapsible-subtitle">{{ subtitle }}</span>
+        @if (subtitle()) {
+          <span class="collapsible-subtitle">{{ subtitle() }}</span>
+        }
       </div>
     </button>
 
-    <div class="collapsible-actions" (click)="$event.stopPropagation()">
+    <div class="collapsible-actions">
       <ng-content select="[section-actions]"></ng-content>
     </div>
   </div>
 
-  <div class="collapsible-body" [hidden]="!expanded">
+  <div [id]="bodyId" class="collapsible-body" [hidden]="!expanded()">
     <ng-content></ng-content>
   </div>
 </section>

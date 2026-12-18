@@ -66,22 +66,14 @@ describe('DatabaseWebhooksSectionComponent', () => {
 
     fixture = TestBed.createComponent(DatabaseWebhooksSectionComponent);
     component = fixture.componentInstance;
-    component.database = db;
-    component.webhooksEnabled = true;
-    component.ngOnChanges({
-      database: {
-        currentValue: db,
-        previousValue: null,
-        firstChange: true,
-        isFirstChange: () => true,
-      },
-    });
+    fixture.componentRef.setInput('database', db);
+    fixture.componentRef.setInput('webhooksEnabled', true);
     fixture.detectChanges();
   });
 
   it('loads webhooks on database change and supports test/delete actions', () => {
     expect(webhookSpy.listWebhooks).toHaveBeenCalledWith('db1');
-    expect(component.webhooks.length).toBe(1);
+    expect(component.webhooks().length).toBe(1);
 
     webhookSpy.testWebhook.and.returnValue(
       of({ success: true, status_code: 200, latency_ms: 15, delivery_id: 'd1', error: '' }),
@@ -93,6 +85,28 @@ describe('DatabaseWebhooksSectionComponent', () => {
     webhookSpy.deleteWebhook.and.returnValue(of({ message: 'deleted' }));
     component.onDeleteWebhook(sampleWebhook);
     expect(webhookSpy.deleteWebhook).toHaveBeenCalledWith('db1', 'wh1');
-    expect(component.webhooks.length).toBe(0);
+    expect(component.webhooks().length).toBe(0);
+  });
+
+  it('renders No HTTP response and last_error_at on transport errors', () => {
+    webhookSpy.listWebhooks.and.returnValue(
+      of([
+        {
+          ...sampleWebhook,
+          last_status_code: 0,
+          last_error: 'dial tcp: connection refused',
+          last_error_at: 2000,
+          last_triggered_at: 2000,
+        },
+      ]),
+    );
+
+    component.loadWebhooks();
+    fixture.detectChanges();
+
+    const text = fixture.nativeElement.textContent as string;
+    expect(text).toContain('No HTTP response');
+    expect(text).not.toContain('HTTP 0');
+    expect(text).toContain('Active error: dial tcp: connection refused');
   });
 });

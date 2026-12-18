@@ -51,14 +51,7 @@ export interface WebhookCreatePayload {
   enabled?: boolean;
 }
 
-export interface WebhookPatchPayload {
-  name?: string;
-  url?: string;
-  events?: WebhookEventType[];
-  headers?: Record<string, string>;
-  filter?: SearchFilter | null;
-  enabled?: boolean;
-}
+export type WebhookPatchPayload = Partial<WebhookCreatePayload>;
 
 export interface WebhookTestResult {
   success: boolean;
@@ -103,13 +96,9 @@ export interface SyncCreatePayload {
   backfill?: boolean;
 }
 
-export interface SyncPatchPayload {
-  name?: string;
-  api_key?: string;
-  filter?: SearchFilter | null;
-  static_fields?: Record<string, unknown>;
-  enabled?: boolean;
-}
+export type SyncPatchPayload = Partial<
+  Pick<SyncCreatePayload, 'name' | 'api_key' | 'filter' | 'static_fields' | 'enabled'>
+>;
 
 export interface SyncTestResult {
   success: boolean;
@@ -125,6 +114,12 @@ export interface SyncTestResult {
 export interface SyncBackfillOptions {
   idstart?: number;
   retry_failed?: boolean;
+}
+
+export interface SyncEntriesQuery {
+  status?: SyncOutStatus | '';
+  limit?: number;
+  offset?: number;
 }
 
 export interface SyncBackfillResponse {

@@ -26,6 +26,8 @@ describe('SyncModalComponent', () => {
     modalEvents$ = new Subject<ModalEvent>();
     modalSpy = jasmine.createSpyObj<ModalService>('ModalService', [
       'getModalEvents',
+      'registerCloseGuard',
+      'unregisterCloseGuard',
       'close',
       'isTopmostOpen',
       'getLayerIndex',
@@ -63,13 +65,13 @@ describe('SyncModalComponent', () => {
       api_key: 'srv_secret',
       backfill: true,
     });
-    component.addStaticFieldRow('filename', 'TEXT', 'bad');
+    component.staticFieldsEditor()?.addRow('filename', 'TEXT', 'bad');
     component.onSubmit();
     expect(syncSpy.createSync).not.toHaveBeenCalled();
 
-    component.removeStaticFieldRow(0);
-    component.addStaticFieldRow('site', 'TEXT', 'plant-2');
-    component.addStaticFieldRow('priority', 'INTEGER', '3');
+    component.staticFieldsEditor()?.removeRow(0);
+    component.staticFieldsEditor()?.addRow('site', 'TEXT', 'plant-2');
+    component.staticFieldsEditor()?.addRow('priority', 'INTEGER', '3');
     component.onSubmit();
 
     expect(syncSpy.createSync).toHaveBeenCalledWith(
@@ -87,7 +89,7 @@ describe('SyncModalComponent', () => {
     expect(modalSpy.close).toHaveBeenCalledWith('syncModal', true);
   });
 
-  it('keeps remote_url and remote_database_id immutable and omits empty api_key on PATCH', () => {
+  it('keeps remote_url and remote_database_id immutable, re-enables them on close, and registers a close guard', () => {
     syncSpy.updateSync.and.returnValue(of({} as DatabaseSync));
     const existing: DatabaseSync = {
       id: 'sync1',
@@ -118,8 +120,15 @@ describe('SyncModalComponent', () => {
     });
     fixture.detectChanges();
 
-    expect(component.syncForm.get('remote_url')?.disabled).toBeTrue();
-    expect(component.syncForm.get('remote_database_id')?.disabled).toBeTrue();
+    expect(component.syncForm.controls.remote_url.disabled).toBeTrue();
+    expect(component.syncForm.controls.remote_database_id.disabled).toBeTrue();
+    expect(component.staticFieldsEditor()?.getStaticFields()).toEqual({ site: 'plant-1' });
+
+    const closeGuard = modalSpy.registerCloseGuard.calls.mostRecent().args[1];
+    expect(closeGuard()).toBeTrue();
+    component.isSubmitting.set(true);
+    expect(closeGuard()).toBeFalse();
+    component.isSubmitting.set(false);
 
     component.syncForm.patchValue({ name: 'Central Renamed', enabled: false });
     component.onSubmit();
@@ -130,5 +139,9 @@ describe('SyncModalComponent', () => {
     expect(patchArg['api_key']).toBeUndefined();
     expect(patchArg['name']).toBe('Central Renamed');
     expect(patchArg['enabled']).toBeFalse();
+
+    modalEvents$.next({ id: 'syncModal', action: 'close' });
+    expect(component.syncForm.controls.remote_url.enabled).toBeTrue();
+    expect(component.syncForm.controls.remote_database_id.enabled).toBeTrue();
   });
 });

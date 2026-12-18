@@ -128,6 +128,8 @@ describe('DatabaseSettingsComponent — FE-002 regression', () => {
       'getLayerIndex',
       'isTopmostOpen',
       'hasOpenModals',
+      'registerCloseGuard',
+      'unregisterCloseGuard',
       'release',
       'abandon',
     ]);
@@ -510,5 +512,35 @@ describe('DatabaseSettingsComponent — FE-002 regression', () => {
     expect(fixture.nativeElement.querySelector('app-database-webhooks-section')).toBeNull();
     expect(fixture.nativeElement.querySelector('app-database-syncs-section')).toBeNull();
     expect(fixture.nativeElement.textContent).not.toContain('Danger Zone');
+  });
+
+  it('does not flicker Globally Disabled badges or warnings before AppInfoService resolves', () => {
+    const pendingInfo$ = new Subject<AppInfo>();
+    appInfoSpy.loadInfo.and.returnValue(pendingInfo$.asObservable());
+    const localFixture = TestBed.createComponent(DatabaseSettingsComponent);
+    const localComponent = localFixture.componentInstance;
+
+    localFixture.detectChanges();
+
+    expect(localComponent.appInfoLoaded).toBeFalse();
+    expect(localComponent.webhooksBadgeText).toBe('');
+    expect(localComponent.syncsBadgeText).toBe('');
+    expect(localFixture.nativeElement.textContent).not.toContain('Globally Disabled');
+    expect(localFixture.nativeElement.textContent).not.toContain(
+      'globally disabled on this server',
+    );
+
+    pendingInfo$.next({
+      service_name: 'MediaHub',
+      version: '3.4.0',
+      uptime: '1m',
+      features: { audit_logs: true, webhooks: false, sync: false },
+    });
+    pendingInfo$.complete();
+    localFixture.detectChanges();
+
+    expect(localComponent.appInfoLoaded).toBeTrue();
+    expect(localComponent.webhooksBadgeText).toBe('Globally Disabled');
+    expect(localComponent.syncsBadgeText).toBe('Globally Disabled');
   });
 });

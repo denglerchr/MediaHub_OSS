@@ -1,52 +1,89 @@
-import { CommonModule } from '@angular/common';
-import { Component, DestroyRef, OnInit, Optional, inject } from '@angular/core';
+import { DecimalPipe, TitleCasePipe } from '@angular/common';
+import {
+  ChangeDetectionStrategy,
+  Component,
+  DestroyRef,
+  OnInit,
+  computed,
+  inject,
+  signal,
+} from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { ActivatedRoute, RouterLink } from '@angular/router';
-import { FormBuilder, FormGroup, ReactiveFormsModule, Validators } from '@angular/forms';
-import { Observable, of, EMPTY } from 'rxjs';
-import { switchMap, filter, finalize, catchError } from 'rxjs/operators';
-import { Database, User, DatabaseConfig, ConfirmationModalData } from '../../../core/models';
+import {
+  FormControl,
+  FormGroup,
+  NonNullableFormBuilder,
+  ReactiveFormsModule,
+  Validators,
+} from '@angular/forms';
+import { EMPTY, of } from 'rxjs';
+import { catchError, filter, finalize, switchMap } from 'rxjs/operators';
+import { ConfirmationModalData, Database, DatabaseConfig } from '../../../core/models';
 import { AppInfoService } from '../../../core/services/app-info.service';
-import { DatabaseService, DatabaseUpdatePayload } from '../../../core/services/database.service';
 import { AuthService } from '../../../core/services/auth.service';
+import { DatabaseService, DatabaseUpdatePayload } from '../../../core/services/database.service';
 import { ModalService } from '../../../core/services/modal.service';
 import { NotificationService } from '../../../core/services/notification.service';
-import { DATABASE_NAME_MAX_LENGTH, DATABASE_NAME_PATTERN } from '../../../shared/utils/validation';
+import { supportsAutoPreview } from '../../../shared/utils/entry-domain';
 import {
   HOUSEKEEPING_INTEGER_PATTERN,
   formatHousekeeping,
   parseHousekeepingString,
 } from '../../../shared/utils/housekeeping';
 import { resolveDatabasePermissions } from '../../../shared/utils/permissions';
-import { supportsAutoPreview } from '../../../shared/utils/entry-domain';
-import { FormatBytesPipe } from '../../../shared/pipes/format-bytes.pipe';
-import { PageHeaderComponent } from '../../../shared/components/page-header/page-header.component';
+import { DATABASE_NAME_MAX_LENGTH, DATABASE_NAME_PATTERN } from '../../../shared/utils/validation';
 import {
   CollapsibleBadgeVariant,
   CollapsibleSectionComponent,
 } from '../../../shared/components/collapsible-section/collapsible-section.component';
-import { DatabaseMediaConfigComponent } from '../database-media-config/database-media-config.component';
-import { HousekeepingFieldsComponent } from '../housekeeping-fields/housekeeping-fields.component';
+import { PageHeaderComponent } from '../../../shared/components/page-header/page-header.component';
+import { FormatBytesPipe } from '../../../shared/pipes/format-bytes.pipe';
 import { DatabaseCustomFieldsEditorComponent } from '../database-custom-fields-editor/database-custom-fields-editor.component';
-import {
-  DatabaseWebhooksSectionComponent,
-  WebhooksSummary,
-} from '../database-webhooks-section/database-webhooks-section.component';
+import { DatabaseMediaConfigComponent } from '../database-media-config/database-media-config.component';
 import {
   DatabaseSyncsSectionComponent,
   SyncsSummary,
 } from '../database-syncs-section/database-syncs-section.component';
-import { WebhookModalComponent } from '../webhook-modal/webhook-modal.component';
-import { SyncModalComponent } from '../sync-modal/sync-modal.component';
+import {
+  DatabaseWebhooksSectionComponent,
+  WebhooksSummary,
+} from '../database-webhooks-section/database-webhooks-section.component';
+import { HousekeepingFieldsComponent } from '../housekeeping-fields/housekeeping-fields.component';
 import { SyncEntriesModalComponent } from '../sync-entries-modal/sync-entries-modal.component';
+import { SyncModalComponent } from '../sync-modal/sync-modal.component';
+import { WebhookModalComponent } from '../webhook-modal/webhook-modal.component';
+
+const NON_NEGATIVE_INT_VALIDATORS = [
+  Validators.required,
+  Validators.min(0),
+  Validators.pattern(HOUSEKEEPING_INTEGER_PATTERN),
+];
+
+type SettingsFormGroup = FormGroup<{
+  name: FormControl<string>;
+  n_max_queued: FormControl<number>;
+  create_preview: FormControl<boolean>;
+  auto_conversion: FormControl<string>;
+  housekeeping: FormGroup<{
+    interval_value: FormControl<number>;
+    interval_unit: FormControl<string>;
+    disk_space_value: FormControl<number>;
+    disk_space_unit: FormControl<string>;
+    max_age_value: FormControl<number>;
+    max_age_unit: FormControl<string>;
+  }>;
+}>;
 
 @Component({
   selector: 'app-database-settings',
   templateUrl: './database-settings.component.html',
   styleUrls: ['./database-settings.component.css'],
   standalone: true,
+  changeDetection: ChangeDetectionStrategy.OnPush,
   imports: [
-    CommonModule,
+    DecimalPipe,
+    TitleCasePipe,
     ReactiveFormsModule,
     RouterLink,
     FormatBytesPipe,
@@ -63,20 +100,99 @@ import { SyncEntriesModalComponent } from '../sync-entries-modal/sync-entries-mo
   ],
 })
 export class DatabaseSettingsComponent implements OnInit {
-  public selectedDatabase$: Observable<Database | null>;
-  public currentUser$: Observable<User | null>;
-  public settingsForm: FormGroup;
-  public isLoading = false;
-  public isSavingSettings = false;
-  public isRunningHousekeeping = false;
-  public isDeletingDatabase = false;
+  private readonly route = inject(ActivatedRoute);
+  private readonly databaseService = inject(DatabaseService);
+  private readonly authService = inject(AuthService);
+  private readonly modalService = inject(ModalService);
+  private readonly notificationService = inject(NotificationService);
+  private readonly fb = inject(NonNullableFormBuilder);
+  private readonly appInfoService = inject(AppInfoService, { optional: true });
+  private readonly destroyRef = inject(DestroyRef);
 
-  public currentDb: Database | null = null;
+  public readonly maxDbNameLength = DATABASE_NAME_MAX_LENGTH;
+  public settingsForm: SettingsFormGroup = this.fb.group({
+    name: [
+      '',
+      [
+        Validators.required,
+        Validators.maxLength(DATABASE_NAME_MAX_LENGTH),
+        Validators.pattern(DATABASE_NAME_PATTERN),
+      ],
+    ],
+    n_max_queued: [0, NON_NEGATIVE_INT_VALIDATORS],
+    create_preview: [true],
+    auto_conversion: [''],
+    housekeeping: this.fb.group({
+      interval_value: [0, NON_NEGATIVE_INT_VALIDATORS],
+      interval_unit: ['h'],
+      disk_space_value: [0, NON_NEGATIVE_INT_VALIDATORS],
+      disk_space_unit: ['G'],
+      max_age_value: [0, NON_NEGATIVE_INT_VALIDATORS],
+      max_age_unit: ['d'],
+    }),
+  });
 
-  public canAdmin = false;
-  public canCreate = false;
-  public canDelete = false;
-  public isGlobalAdmin = false;
+  private readonly _isLoading = signal(false);
+  get isLoading(): boolean {
+    return this._isLoading();
+  }
+  set isLoading(val: boolean) {
+    this._isLoading.set(val);
+  }
+
+  private readonly _isSavingSettings = signal(false);
+  get isSavingSettings(): boolean {
+    return this._isSavingSettings();
+  }
+  set isSavingSettings(val: boolean) {
+    this._isSavingSettings.set(val);
+  }
+
+  private readonly _isRunningHousekeeping = signal(false);
+  get isRunningHousekeeping(): boolean {
+    return this._isRunningHousekeeping();
+  }
+  set isRunningHousekeeping(val: boolean) {
+    this._isRunningHousekeeping.set(val);
+  }
+
+  private readonly _isDeletingDatabase = signal(false);
+  get isDeletingDatabase(): boolean {
+    return this._isDeletingDatabase();
+  }
+  set isDeletingDatabase(val: boolean) {
+    this._isDeletingDatabase.set(val);
+  }
+
+  private readonly _currentDb = signal<Database | null>(null);
+  get currentDb(): Database | null {
+    return this._currentDb();
+  }
+  set currentDb(val: Database | null) {
+    this._currentDb.set(val);
+  }
+
+  private readonly _canAdmin = signal(false);
+  get canAdmin(): boolean {
+    return this._canAdmin();
+  }
+
+  private readonly _canCreate = signal(false);
+  get canCreate(): boolean {
+    return this._canCreate();
+  }
+
+  private readonly _canDelete = signal(false);
+  get canDelete(): boolean {
+    return this._canDelete();
+  }
+
+  private readonly _isGlobalAdmin = signal(false);
+  get isGlobalAdmin(): boolean {
+    return this._isGlobalAdmin();
+  }
+
+  private readonly _isFormDirty = signal(false);
 
   public isGeneralExpanded = true;
   public isCustomFieldsExpanded = false;
@@ -85,10 +201,93 @@ export class DatabaseSettingsComponent implements OnInit {
   public isDataMgmtExpanded = false;
   public isDangerExpanded = false;
 
-  public webhooksEnabled = false;
-  public syncEnabled = false;
-  public webhooksSummary: WebhooksSummary = { total: 0, active: 0, hasErrors: false };
-  public syncsSummary: SyncsSummary = { total: 0, active: 0, pending: 0, failed: 0 };
+  private readonly _appInfoLoaded = signal(false);
+  get appInfoLoaded(): boolean {
+    return this._appInfoLoaded();
+  }
+
+  private readonly _webhooksEnabled = signal(false);
+  get webhooksEnabled(): boolean {
+    return this._webhooksEnabled();
+  }
+
+  private readonly _syncEnabled = signal(false);
+  get syncEnabled(): boolean {
+    return this._syncEnabled();
+  }
+
+  private readonly _webhooksSummary = signal<WebhooksSummary>({
+    total: 0,
+    active: 0,
+    hasErrors: false,
+  });
+  get webhooksSummary(): WebhooksSummary {
+    return this._webhooksSummary();
+  }
+
+  private readonly _syncsSummary = signal<SyncsSummary>({
+    total: 0,
+    active: 0,
+    pending: 0,
+    failed: 0,
+  });
+  get syncsSummary(): SyncsSummary {
+    return this._syncsSummary();
+  }
+
+  readonly customFieldsBadgeTextSig = computed(() => {
+    const count = this._currentDb()?.custom_fields?.length ?? 0;
+    return count === 1 ? '1 field' : `${count} fields`;
+  });
+
+  readonly webhooksBadgeSig = computed<{ text: string; variant: CollapsibleBadgeVariant }>(() => {
+    if (!this._appInfoLoaded()) {
+      return { text: '', variant: 'neutral' };
+    }
+    if (!this._webhooksEnabled()) {
+      return { text: 'Globally Disabled', variant: 'neutral' };
+    }
+    const summary = this._webhooksSummary();
+    if (summary.total === 0) {
+      return { text: 'None', variant: 'neutral' };
+    }
+    const base = `${summary.active}/${summary.total} active`;
+    return {
+      text: summary.hasErrors ? `${base} (errors)` : base,
+      variant: summary.hasErrors ? 'danger' : summary.active > 0 ? 'success' : 'neutral',
+    };
+  });
+
+  readonly syncsBadgeSig = computed<{ text: string; variant: CollapsibleBadgeVariant }>(() => {
+    if (!this._appInfoLoaded()) {
+      return { text: '', variant: 'neutral' };
+    }
+    if (!this._syncEnabled()) {
+      return { text: 'Globally Disabled', variant: 'neutral' };
+    }
+    const summary = this._syncsSummary();
+    if (summary.total === 0) {
+      return { text: 'None', variant: 'neutral' };
+    }
+    const parts = [`${summary.active}/${summary.total} active`];
+    if (summary.pending > 0) {
+      parts.push(`${summary.pending} pending`);
+    }
+    if (summary.failed > 0) {
+      parts.push(`${summary.failed} failed`);
+    }
+    return {
+      text: parts.join(' • '),
+      variant:
+        summary.failed > 0
+          ? 'danger'
+          : summary.pending > 0
+            ? 'warning'
+            : summary.active > 0
+              ? 'success'
+              : 'neutral',
+    };
+  });
 
   // FE-002: raw server strings for housekeeping values that could not be parsed.
   // While one is pending, saving is blocked: the backend silently zeroes any string
@@ -106,98 +305,48 @@ export class DatabaseSettingsComponent implements OnInit {
   private expectedDbId: string | null = null;
   private loadedFormDbId: string | null = null;
   private saveRequestSeq = 0;
+  private housekeepingSeq = 0;
+  private deleteDbSeq = 0;
 
-  /**
-   * FE-002: warning shown when a saved housekeeping value could not be parsed. Saving
-   * is blocked while this is set: the backend silently zeroes any unparseable string
-   * (internal/httpserver/databasehandler/utils.go HousekeepingPayload.toModel), so the
-   * admin must enter a new value for the affected row(s) before saving.
-   */
-  public housekeepingParseWarning: string | null = null;
+  private readonly _housekeepingParseWarning = signal<string | null>(null);
+  get housekeepingParseWarning(): string | null {
+    return this._housekeepingParseWarning();
+  }
 
-  /**
-   * FE-002: true while a housekeeping row holds a server value the parser could not
-   * read. Saving is disabled in this state (see housekeepingParseWarning).
-   */
-  public hasUnparseableHousekeeping = false;
-
-  private readonly destroyRef = inject(DestroyRef);
-
-  constructor(
-    private route: ActivatedRoute,
-    private databaseService: DatabaseService,
-    private authService: AuthService,
-    private modalService: ModalService,
-    private notificationService: NotificationService,
-    private fb: FormBuilder,
-    @Optional() private appInfoService?: AppInfoService,
-  ) {
-    this.selectedDatabase$ = this.databaseService.selectedDatabase$;
-    this.currentUser$ = this.authService.currentUser$;
-
-    this.settingsForm = this.fb.group({
-      name: [
-        '',
-        [
-          Validators.required,
-          Validators.maxLength(DATABASE_NAME_MAX_LENGTH),
-          Validators.pattern(DATABASE_NAME_PATTERN),
-        ],
-      ], // NEW: Added name field for renaming
-      n_max_queued: [
-        0,
-        [Validators.required, Validators.min(0), Validators.pattern(HOUSEKEEPING_INTEGER_PATTERN)],
-      ],
-      create_preview: [true],
-      auto_conversion: [''],
-      housekeeping: this.fb.group({
-        interval_value: [
-          0,
-          [
-            Validators.required,
-            Validators.min(0),
-            Validators.pattern(HOUSEKEEPING_INTEGER_PATTERN),
-          ],
-        ],
-        interval_unit: ['h'],
-        disk_space_value: [
-          0,
-          [
-            Validators.required,
-            Validators.min(0),
-            Validators.pattern(HOUSEKEEPING_INTEGER_PATTERN),
-          ],
-        ],
-        disk_space_unit: ['G'],
-        max_age_value: [
-          0,
-          [
-            Validators.required,
-            Validators.min(0),
-            Validators.pattern(HOUSEKEEPING_INTEGER_PATTERN),
-          ],
-        ],
-        max_age_unit: ['d'],
-      }),
-    });
+  private readonly _hasUnparseableHousekeeping = signal(false);
+  get hasUnparseableHousekeeping(): boolean {
+    return this._hasUnparseableHousekeeping();
   }
 
   ngOnInit(): void {
-    this.appInfoService
-      ?.loadInfo()
-      .pipe(takeUntilDestroyed(this.destroyRef))
-      .subscribe((info) => {
-        this.webhooksEnabled = Boolean(info?.features?.webhooks);
-        this.syncEnabled = Boolean(info?.features?.sync);
-      });
+    this.settingsForm.events.pipe(takeUntilDestroyed(this.destroyRef)).subscribe(() => {
+      this._isFormDirty.set(this.settingsForm.dirty);
+    });
+
+    if (this.appInfoService) {
+      this._appInfoLoaded.set(false);
+      this.appInfoService
+        .loadInfo()
+        .pipe(
+          catchError(() => of(null)),
+          takeUntilDestroyed(this.destroyRef),
+        )
+        .subscribe((info) => {
+          this._webhooksEnabled.set(Boolean(info?.features?.webhooks));
+          this._syncEnabled.set(Boolean(info?.features?.sync));
+          this._appInfoLoaded.set(true);
+        });
+    } else {
+      this._appInfoLoaded.set(true);
+    }
 
     // FE-002: as soon as the admin edits a housekeeping row, its raw pass-through
     // value is replaced by the value the admin entered.
-    const housekeepingGroup = this.settingsForm.get('housekeeping');
+    const housekeepingGroup = this.settingsForm.controls.housekeeping;
     (['interval', 'disk_space', 'max_age'] as const).forEach((name) => {
-      [`${name}_value`, `${name}_unit`].forEach((controlName) => {
+      ([`${name}_value`, `${name}_unit`] as const).forEach((controlName) => {
         housekeepingGroup
-          ?.get(controlName)
+          .get(controlName)
           ?.valueChanges.pipe(takeUntilDestroyed(this.destroyRef))
           .subscribe(() => {
             // FE-002: only a real user edit replaces the unreadable server value —
@@ -216,31 +365,31 @@ export class DatabaseSettingsComponent implements OnInit {
     this.route.paramMap
       .pipe(
         switchMap((params) => {
-          const id = params.get('id'); // UPDATED: Extract 'id' instead of 'name'
+          const id = params.get('id');
           this.saveRequestSeq++;
-          this.isSavingSettings = false;
+          this.housekeepingSeq++;
+          this.deleteDbSeq++;
+          this._isSavingSettings.set(false);
+          this._isRunningHousekeeping.set(false);
+          this._isDeletingDatabase.set(false);
           this.isGeneralExpanded = true;
           this.isCustomFieldsExpanded = false;
           this.isWebhooksExpanded = false;
           this.isSyncsExpanded = false;
           this.isDataMgmtExpanded = false;
           this.isDangerExpanded = false;
-          this.webhooksSummary = { total: 0, active: 0, hasErrors: false };
-          this.syncsSummary = { total: 0, active: 0, pending: 0, failed: 0 };
-          this.settingsForm.reset();
-          this.housekeepingRaw = {};
-          this.updateHousekeepingParseState();
-          this.currentDb = null;
-          this.loadedFormDbId = null;
+          this._webhooksSummary.set({ total: 0, active: 0, hasErrors: false });
+          this._syncsSummary.set({ total: 0, active: 0, pending: 0, failed: 0 });
+          this.clearLoadedDatabase();
           this.expectedDbId = id;
           this.pendingLoadDbId = id;
-          this.isLoading = !!id;
+          this._isLoading.set(!!id);
           return id
             ? this.databaseService.selectDatabase(id).pipe(
                 catchError(() => {
                   if (this.pendingLoadDbId === id) {
                     this.pendingLoadDbId = null;
-                    this.isLoading = false;
+                    this._isLoading.set(false);
                   }
                   return EMPTY;
                 }),
@@ -253,57 +402,60 @@ export class DatabaseSettingsComponent implements OnInit {
         next: () => {
           if (this.pendingLoadDbId !== null) {
             this.pendingLoadDbId = null;
-            this.isLoading = false;
+            this._isLoading.set(false);
           }
         },
         error: () => {
           this.pendingLoadDbId = null;
-          this.isLoading = false;
+          this._isLoading.set(false);
         },
       });
 
-    this.selectedDatabase$.pipe(takeUntilDestroyed(this.destroyRef)).subscribe((db) => {
-      if (db && this.expectedDbId && db.id !== this.expectedDbId) {
-        if (this.pendingLoadDbId === null) {
-          this.currentDb = null;
-          this.loadedFormDbId = null;
-          this.housekeepingRaw = {};
-          this.updateHousekeepingParseState();
-          this.settingsForm.reset();
-          this.isLoading = false;
-          this.updatePermissions();
+    this.databaseService.selectedDatabase$
+      .pipe(takeUntilDestroyed(this.destroyRef))
+      .subscribe((db) => {
+        if (db && this.expectedDbId && db.id !== this.expectedDbId) {
+          if (this.pendingLoadDbId === null) {
+            this.clearLoadedDatabase();
+            this._isLoading.set(false);
+            this.updatePermissions();
+          }
+          return;
         }
-        return;
-      }
 
-      if (db) {
-        if (this.pendingLoadDbId === db.id) {
-          this.pendingLoadDbId = null;
-          this.isLoading = false;
-        }
-        this.currentDb = db;
+        if (db) {
+          if (this.pendingLoadDbId === db.id) {
+            this.pendingLoadDbId = null;
+            this._isLoading.set(false);
+          }
+          this._currentDb.set(db);
 
-        // Preserve unsaved settingsForm edits when custom field CRUD / housekeeping
-        // re-emits selectedDatabase$ for the already-loaded database.
-        if (this.loadedFormDbId !== db.id || this.settingsForm.pristine) {
-          this.applyDatabaseToForm(db);
+          // Preserve unsaved settingsForm edits when custom field CRUD / housekeeping
+          // re-emits selectedDatabase$ for the already-loaded database.
+          if (this.loadedFormDbId !== db.id || this.settingsForm.pristine) {
+            this.applyDatabaseToForm(db);
+          }
+        } else {
+          this.clearLoadedDatabase();
+          if (this.pendingLoadDbId === null) {
+            this._isLoading.set(false);
+          }
         }
-      } else {
-        this.currentDb = null;
-        this.loadedFormDbId = null;
-        this.housekeepingRaw = {};
-        this.updateHousekeepingParseState();
-        this.settingsForm.reset();
-        if (this.pendingLoadDbId === null) {
-          this.isLoading = false;
-        }
-      }
+        this.updatePermissions();
+      });
+
+    this.authService.currentUser$.pipe(takeUntilDestroyed(this.destroyRef)).subscribe(() => {
       this.updatePermissions();
     });
+  }
 
-    this.currentUser$.pipe(takeUntilDestroyed(this.destroyRef)).subscribe(() => {
-      this.updatePermissions();
-    });
+  private clearLoadedDatabase(): void {
+    this._currentDb.set(null);
+    this.loadedFormDbId = null;
+    this.housekeepingRaw = {};
+    this.updateHousekeepingParseState();
+    this.settingsForm.reset(undefined, { emitEvent: false });
+    this._isFormDirty.set(false);
   }
 
   private applyDatabaseToForm(db: Database): void {
@@ -351,91 +503,50 @@ export class DatabaseSettingsComponent implements OnInit {
       }
       this.updateHousekeepingParseState();
       this.settingsForm.markAsPristine();
+      this._isFormDirty.set(false);
     } finally {
       this.isApplyingServerValue = false;
     }
   }
 
   get housekeepingGroup(): FormGroup {
-    return this.settingsForm.get('housekeeping') as FormGroup;
+    return this.settingsForm.controls.housekeeping;
   }
 
   get generalBadgeText(): string {
-    return this.settingsForm.dirty ? 'Unsaved changes' : '';
+    return this._isFormDirty() || this.settingsForm.dirty ? 'Unsaved changes' : '';
   }
 
   get generalBadgeVariant(): CollapsibleBadgeVariant {
-    return this.settingsForm.dirty ? 'warning' : 'neutral';
+    return this._isFormDirty() || this.settingsForm.dirty ? 'warning' : 'neutral';
   }
 
   get customFieldsBadgeText(): string {
-    const count = this.currentDb?.custom_fields?.length ?? 0;
-    return count === 1 ? '1 field' : `${count} fields`;
+    return this.customFieldsBadgeTextSig();
   }
 
   get webhooksBadgeText(): string {
-    if (!this.webhooksEnabled) {
-      return 'Globally Disabled';
-    }
-    if (this.webhooksSummary.total === 0) {
-      return 'None';
-    }
-    const base = `${this.webhooksSummary.active}/${this.webhooksSummary.total} active`;
-    return this.webhooksSummary.hasErrors ? `${base} (errors)` : base;
+    return this.webhooksBadgeSig().text;
   }
 
   get webhooksBadgeVariant(): CollapsibleBadgeVariant {
-    if (!this.webhooksEnabled) {
-      return 'neutral';
-    }
-    if (this.webhooksSummary.hasErrors) {
-      return 'danger';
-    }
-    if (this.webhooksSummary.active > 0) {
-      return 'success';
-    }
-    return 'neutral';
+    return this.webhooksBadgeSig().variant;
   }
 
   get syncsBadgeText(): string {
-    if (!this.syncEnabled) {
-      return 'Globally Disabled';
-    }
-    if (this.syncsSummary.total === 0) {
-      return 'None';
-    }
-    const parts = [`${this.syncsSummary.active}/${this.syncsSummary.total} active`];
-    if (this.syncsSummary.pending > 0) {
-      parts.push(`${this.syncsSummary.pending} pending`);
-    }
-    if (this.syncsSummary.failed > 0) {
-      parts.push(`${this.syncsSummary.failed} failed`);
-    }
-    return parts.join(' • ');
+    return this.syncsBadgeSig().text;
   }
 
   get syncsBadgeVariant(): CollapsibleBadgeVariant {
-    if (!this.syncEnabled) {
-      return 'neutral';
-    }
-    if (this.syncsSummary.failed > 0) {
-      return 'danger';
-    }
-    if (this.syncsSummary.pending > 0) {
-      return 'warning';
-    }
-    if (this.syncsSummary.active > 0) {
-      return 'success';
-    }
-    return 'neutral';
+    return this.syncsBadgeSig().variant;
   }
 
   onWebhooksSummaryChange(summary: WebhooksSummary): void {
-    this.webhooksSummary = summary;
+    this._webhooksSummary.set(summary);
   }
 
   onSyncsSummaryChange(summary: SyncsSummary): void {
-    this.syncsSummary = summary;
+    this._syncsSummary.set(summary);
   }
 
   private updateHousekeepingParseState(): void {
@@ -449,11 +560,12 @@ export class DatabaseSettingsComponent implements OnInit {
     if (this.housekeepingRaw.max_age !== undefined) {
       parts.push(`max entry age "${this.housekeepingRaw.max_age}"`);
     }
-    this.hasUnparseableHousekeeping = parts.length > 0;
-    this.housekeepingParseWarning =
+    this._hasUnparseableHousekeeping.set(parts.length > 0);
+    this._housekeepingParseWarning.set(
       parts.length > 0
         ? `Could not read the saved housekeeping setting(s): ${parts.join(', ')}. Enter a new value for the affected row(s) before saving — saving is blocked because the backend would silently reset them to 0.`
-        : null;
+        : null,
+    );
   }
 
   private updatePermissions(): void {
@@ -462,12 +574,12 @@ export class DatabaseSettingsComponent implements OnInit {
       this.currentDb?.id,
     );
 
-    this.canAdmin = resolved.canAdmin;
-    this.canCreate = resolved.canCreate;
-    this.canDelete = resolved.canDelete;
-    this.isGlobalAdmin = Boolean(this.currentDb) && resolved.isGlobalAdmin;
+    this._canAdmin.set(resolved.canAdmin);
+    this._canCreate.set(resolved.canCreate);
+    this._canDelete.set(resolved.canDelete);
+    this._isGlobalAdmin.set(Boolean(this.currentDb) && resolved.isGlobalAdmin);
 
-    if (this.canAdmin) {
+    if (resolved.canAdmin) {
       // FE-002: never emit valueChanges here — enable()/disable() re-emit on every
       // child control and the edit-detection subscriptions would read that as user
       // edits, wiping the unparseable-value safety net right after loading.
@@ -478,7 +590,8 @@ export class DatabaseSettingsComponent implements OnInit {
   }
 
   onSaveSettings(): void {
-    if (this.isSavingSettings || this.settingsForm.invalid || !this.currentDb || !this.canAdmin) {
+    const db = this.currentDb;
+    if (this.isSavingSettings || this.settingsForm.invalid || !db || !this.canAdmin) {
       return;
     }
     // FE-002: block the save while a housekeeping row holds a server value the parser
@@ -492,12 +605,12 @@ export class DatabaseSettingsComponent implements OnInit {
       );
       return;
     }
-    this.isSavingSettings = true;
+    this._isSavingSettings.set(true);
 
-    const formValue = this.settingsForm.value;
+    const formValue = this.settingsForm.getRawValue();
     const config: DatabaseConfig = {};
 
-    if (supportsAutoPreview(this.currentDb.content_type)) {
+    if (supportsAutoPreview(db.content_type)) {
       config.create_preview = formValue.create_preview;
       config.auto_conversion = formValue.auto_conversion;
     }
@@ -512,37 +625,35 @@ export class DatabaseSettingsComponent implements OnInit {
     const maxAge = formatHousekeeping(hkForm.max_age_value, hkForm.max_age_unit, 'duration');
 
     if (interval === null || diskSpace === null || maxAge === null) {
-      this.isSavingSettings = false;
+      this._isSavingSettings.set(false);
       this.notificationService.showError(
         'Housekeeping values must be at least one second (or one byte for disk space).',
       );
       return;
     }
 
-    const reconstructedHousekeeping = {
-      interval: interval,
-      disk_space: diskSpace,
-      max_age: maxAge,
-    };
-
     const payload: DatabaseUpdatePayload = {
-      name: formValue.name, // NEW: Include name in payload
+      name: formValue.name,
       n_max_queued: formValue.n_max_queued,
-      config: config,
-      housekeeping: reconstructedHousekeeping,
+      config,
+      housekeeping: {
+        interval,
+        disk_space: diskSpace,
+        max_age: maxAge,
+      },
     };
 
-    const targetDbId = this.currentDb.id;
+    const targetDbId = db.id;
     const seq = ++this.saveRequestSeq;
 
     this.databaseService
-      .updateDatabase(targetDbId, payload) // UPDATED: Use ULID
+      .updateDatabase(targetDbId, payload)
       // FE-043: the request must not outlive the component.
       .pipe(
         takeUntilDestroyed(this.destroyRef),
         finalize(() => {
           if (seq === this.saveRequestSeq) {
-            this.isSavingSettings = false;
+            this._isSavingSettings.set(false);
           }
         }),
       )
@@ -552,11 +663,12 @@ export class DatabaseSettingsComponent implements OnInit {
             return;
           }
           if (updatedDb) {
-            this.currentDb = updatedDb;
+            this._currentDb.set(updatedDb);
             this.applyDatabaseToForm(updatedDb);
             this.updatePermissions();
           } else {
             this.settingsForm.markAsPristine();
+            this._isFormDirty.set(false);
           }
         },
         error: () => {},
@@ -564,14 +676,20 @@ export class DatabaseSettingsComponent implements OnInit {
   }
 
   onTriggerHousekeeping(): void {
-    if (this.isRunningHousekeeping || !this.currentDb || !this.canDelete) return;
-    this.isRunningHousekeeping = true;
+    const db = this.currentDb;
+    if (this.isRunningHousekeeping || !db || !this.canDelete) return;
+    const seq = ++this.housekeepingSeq;
+    this._isRunningHousekeeping.set(true);
     this.databaseService
-      .triggerHousekeeping(this.currentDb.id) // UPDATED: Use ULID
+      .triggerHousekeeping(db.id)
       // FE-043: the request must not outlive the component.
       .pipe(
         takeUntilDestroyed(this.destroyRef),
-        finalize(() => (this.isRunningHousekeeping = false)),
+        finalize(() => {
+          if (seq === this.housekeepingSeq) {
+            this._isRunningHousekeeping.set(false);
+          }
+        }),
       )
       .subscribe({
         error: () => {},
@@ -579,30 +697,37 @@ export class DatabaseSettingsComponent implements OnInit {
   }
 
   onDeleteDatabase(): void {
-    if (this.isDeletingDatabase || !this.currentDb || !this.isGlobalAdmin) return;
+    const db = this.currentDb;
+    if (this.isDeletingDatabase || !db || !this.isGlobalAdmin) return;
 
-    const dbId = this.currentDb.id;
-    const dbName = this.currentDb.name;
+    const dbId = db.id;
+    const dbName = db.name;
 
     const modalData: ConfirmationModalData = {
       title: 'Confirm Database Deletion',
       message: `This action will permanently delete the '${dbName}' database and all entries within it. This action cannot be undone.`,
     };
 
+    let seq = 0;
     this.modalService
       .confirm(modalData)
-      .pipe(filter(Boolean), takeUntilDestroyed(this.destroyRef))
-      .subscribe(() => {
-        this.isDeletingDatabase = true;
-        this.databaseService
-          .deleteDatabase(dbId)
-          .pipe(
-            takeUntilDestroyed(this.destroyRef),
-            finalize(() => (this.isDeletingDatabase = false)),
-          )
-          .subscribe({
-            error: () => {},
-          });
+      .pipe(
+        filter((confirmed): confirmed is true => Boolean(confirmed) && this.currentDb?.id === dbId),
+        switchMap(() => {
+          seq = ++this.deleteDbSeq;
+          this._isDeletingDatabase.set(true);
+          return this.databaseService.deleteDatabase(dbId).pipe(
+            finalize(() => {
+              if (seq === this.deleteDbSeq) {
+                this._isDeletingDatabase.set(false);
+              }
+            }),
+          );
+        }),
+        takeUntilDestroyed(this.destroyRef),
+      )
+      .subscribe({
+        error: () => {},
       });
   }
 }

@@ -1,4 +1,4 @@
-import { Injectable } from '@angular/core';
+import { Injectable, inject } from '@angular/core';
 import { HttpClient } from '@angular/common/http';
 import { Observable } from 'rxjs';
 import { tap } from 'rxjs/operators';
@@ -9,22 +9,15 @@ import {
   WebhookTestResult,
 } from '../models';
 import { NotificationService } from './notification.service';
-import { catchApiError } from '../../shared/utils/http-error';
-
-export interface WebhookRequestOptions {
-  silent?: boolean;
-}
+import { ApiRequestOptions, catchApiError } from '../../shared/utils/http-error';
 
 @Injectable({
   providedIn: 'root',
 })
 export class WebhookService {
+  private readonly http = inject(HttpClient);
+  private readonly notificationService = inject(NotificationService);
   private readonly apiUrl = '/api';
-
-  constructor(
-    private http: HttpClient,
-    private notificationService: NotificationService,
-  ) {}
 
   listWebhooks(dbId: string): Observable<DatabaseWebhook[]> {
     return this.http
@@ -41,7 +34,7 @@ export class WebhookService {
   createWebhook(
     dbId: string,
     payload: WebhookCreatePayload,
-    options?: WebhookRequestOptions,
+    options?: ApiRequestOptions,
   ): Observable<DatabaseWebhook> {
     return this.http.post<DatabaseWebhook>(`${this.apiUrl}/database/${dbId}/webhook`, payload).pipe(
       tap((wh) => {
@@ -58,7 +51,7 @@ export class WebhookService {
     dbId: string,
     webhookId: string,
     payload: WebhookPatchPayload,
-    options?: WebhookRequestOptions,
+    options?: ApiRequestOptions,
   ): Observable<DatabaseWebhook> {
     return this.http
       .patch<DatabaseWebhook>(`${this.apiUrl}/database/${dbId}/webhook/${webhookId}`, payload)

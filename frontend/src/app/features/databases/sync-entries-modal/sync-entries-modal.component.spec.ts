@@ -1,5 +1,5 @@
 import { ComponentFixture, TestBed } from '@angular/core/testing';
-import { Subject, of } from 'rxjs';
+import { Subject, of, throwError } from 'rxjs';
 import { ContentType, Database, DatabaseSync } from '../../../core/models';
 import { ModalEvent, ModalService } from '../../../core/services/modal.service';
 import { SyncService } from '../../../core/services/sync.service';
@@ -48,6 +48,9 @@ describe('SyncEntriesModalComponent', () => {
     modalEvents$ = new Subject<ModalEvent>();
     modalSpy = jasmine.createSpyObj<ModalService>('ModalService', [
       'getModalEvents',
+      'registerCloseGuard',
+      'unregisterCloseGuard',
+      'emitResult',
       'close',
       'isTopmostOpen',
       'getLayerIndex',
@@ -103,8 +106,14 @@ describe('SyncEntriesModalComponent', () => {
     });
     fixture.detectChanges();
 
-    expect(syncSpy.listSyncEntries).toHaveBeenCalled();
-    expect(component.entries.length).toBe(1);
+    expect(syncSpy.listSyncEntries).toHaveBeenCalledWith(
+      'db1',
+      'sync1',
+      { status: '', limit: component.pageSize + 1, offset: 0 },
+      { silent: true },
+    );
+    expect(component.entries().length).toBe(1);
+    expect(component.hasNextPage()).toBeFalse();
 
     component.backfillForm.patchValue({ idstart: 10, retry_failed: true });
     component.onRunBackfill();
@@ -116,13 +125,48 @@ describe('SyncEntriesModalComponent', () => {
       { idstart: 10, retry_failed: true },
       { silent: true },
     );
-    expect(component.backfillResult?.sync_cursor_id).toBe(9);
-    expect(component.syncRule?.sync_cursor_id).toBe(9);
+    expect(component.backfillResult()?.sync_cursor_id).toBe(9);
+    expect(component.syncRule()?.sync_cursor_id).toBe(9);
     expect(fixture.nativeElement.textContent).toContain('Cursor: #9');
-    expect(component.hasChanges).toBeTrue();
+    expect(component.hasChanges()).toBeTrue();
+    expect(modalSpy.emitResult).toHaveBeenCalledWith('syncEntriesModal', true);
 
     component.onClose();
     expect(modalSpy.close).toHaveBeenCalledWith('syncEntriesModal', true);
+  });
+
+  it('detects exact pageSize multiples via limit pageSize + 1 and handles entryTimestamp', () => {
+    const fiftyOneRows = Array.from({ length: component.pageSize + 1 }, (_, i) => ({
+      local_entry_id: i + 1,
+      remote_entry_id: null,
+      remote_created_at: null,
+      status: 'pending',
+      attempts: 0,
+      next_retry_at: null,
+      last_error: '',
+    }));
+    syncSpy.listSyncEntries.and.returnValue(of(fiftyOneRows));
+
+    modalEvents$.next({
+      id: 'syncEntriesModal',
+      action: 'open',
+      data: { database: db, syncRule, syncEnabled: true },
+    });
+    fixture.detectChanges();
+
+    expect(component.entries().length).toBe(component.pageSize);
+    expect(component.hasNextPage()).toBeTrue();
+    expect(
+      component.entryTimestamp({
+        local_entry_id: 1,
+        remote_entry_id: 10,
+        remote_created_at: null,
+        status: 'synced',
+        attempts: 1,
+        next_retry_at: 999,
+        last_error: '',
+      }),
+    ).toBeNull();
   });
 
   it('omits idstart when cleared (null) instead of passing NaN', () => {
@@ -161,5 +205,26 @@ describe('SyncEntriesModalComponent', () => {
     expect(fixture.nativeElement.textContent).toContain(
       'Min Entry ID must be a non-negative integer.',
     );
+  });
+
+  it('clears stale entries and hides pagination when loadEntries fails', () => {
+    modalEvents$.next({
+      id: 'syncEntriesModal',
+      action: 'open',
+      data: { database: db, syncRule, syncEnabled: true },
+    });
+    fixture.detectChanges();
+
+    expect(component.entries().length).toBe(1);
+
+    syncSpy.listSyncEntries.and.returnValue(throwError(() => new Error('network down')));
+    component.onStatusFilterChange('failed');
+    fixture.detectChanges();
+
+    expect(component.entriesError()).toBe('network down');
+    expect(component.entries()).toEqual([]);
+    expect(component.hasNextPage()).toBeFalse();
+    expect(fixture.nativeElement.querySelector('.entries-table')).toBeNull();
+    expect(fixture.nativeElement.querySelector('.pagination-row')).toBeNull();
   });
 });

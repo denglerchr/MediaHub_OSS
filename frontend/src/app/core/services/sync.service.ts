@@ -1,4 +1,4 @@
-import { Injectable } from '@angular/core';
+import { Injectable, inject } from '@angular/core';
 import { HttpClient, HttpParams } from '@angular/common/http';
 import { Observable } from 'rxjs';
 import { tap } from 'rxjs/operators';
@@ -7,28 +7,21 @@ import {
   SyncBackfillOptions,
   SyncBackfillResponse,
   SyncCreatePayload,
+  SyncEntriesQuery,
   SyncOutEntry,
-  SyncOutStatus,
   SyncPatchPayload,
   SyncTestResult,
 } from '../models';
 import { NotificationService } from './notification.service';
-import { catchApiError } from '../../shared/utils/http-error';
-
-export interface SyncRequestOptions {
-  silent?: boolean;
-}
+import { ApiRequestOptions, catchApiError } from '../../shared/utils/http-error';
 
 @Injectable({
   providedIn: 'root',
 })
 export class SyncService {
+  private readonly http = inject(HttpClient);
+  private readonly notificationService = inject(NotificationService);
   private readonly apiUrl = '/api';
-
-  constructor(
-    private http: HttpClient,
-    private notificationService: NotificationService,
-  ) {}
 
   listSyncs(dbId: string): Observable<DatabaseSync[]> {
     return this.http
@@ -45,7 +38,7 @@ export class SyncService {
   createSync(
     dbId: string,
     payload: SyncCreatePayload,
-    options?: SyncRequestOptions,
+    options?: ApiRequestOptions,
   ): Observable<DatabaseSync> {
     return this.http.post<DatabaseSync>(`${this.apiUrl}/database/${dbId}/sync`, payload).pipe(
       tap((syncRule) => {
@@ -68,7 +61,7 @@ export class SyncService {
     dbId: string,
     syncId: string,
     payload: SyncPatchPayload,
-    options?: SyncRequestOptions,
+    options?: ApiRequestOptions,
   ): Observable<DatabaseSync> {
     return this.http
       .patch<DatabaseSync>(`${this.apiUrl}/database/${dbId}/sync/${syncId}`, payload)
@@ -104,7 +97,7 @@ export class SyncService {
     dbId: string,
     syncId: string,
     options?: SyncBackfillOptions,
-    reqOptions?: SyncRequestOptions,
+    reqOptions?: ApiRequestOptions,
   ): Observable<SyncBackfillResponse> {
     let params = new HttpParams();
     if (options?.idstart !== undefined && options.idstart !== null) {
@@ -129,8 +122,8 @@ export class SyncService {
   listSyncEntries(
     dbId: string,
     syncId: string,
-    query?: { status?: SyncOutStatus | ''; limit?: number; offset?: number },
-    reqOptions?: SyncRequestOptions,
+    query?: SyncEntriesQuery,
+    reqOptions?: ApiRequestOptions,
   ): Observable<SyncOutEntry[]> {
     let params = new HttpParams();
     if (query?.status) {

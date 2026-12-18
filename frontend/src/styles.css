@@ -202,6 +202,10 @@ a:hover {
   white-space: nowrap;
 }
 
+.mono {
+  font-family: monospace;
+}
+
 /* Screen Reader Only - Accessible hiding */
 .sr-only {
   position: absolute;
@@ -233,6 +237,16 @@ a:hover {
     border-color 0.2s,
     color 0.2s;
   user-select: none;
+}
+
+.btn-sm {
+  padding: 0.4rem 0.85rem;
+  font-size: 0.82rem;
+}
+
+.btn-xs {
+  padding: 0.25rem 0.6rem;
+  font-size: 0.78rem;
 }
 
 .btn-primary {
@@ -355,6 +369,11 @@ a:hover {
 .form-control:focus-visible {
   outline: 2px solid var(--input-focus-border);
   outline-offset: 2px;
+}
+
+.form-control-sm {
+  padding: 0.35rem 0.55rem;
+  font-size: 0.84rem;
 }
 
 .form-error {
@@ -821,6 +840,10 @@ body.light-theme .back-btn:hover {
   font-size: 0.95rem;
 }
 
+.alert-left {
+  text-align: left;
+}
+
 .alert-danger {
   color: var(--text-danger);
   background-color: rgba(229, 62, 62, 0.12);
@@ -878,6 +901,30 @@ body.light-theme .alert-success {
   border: 1px solid rgba(74, 85, 104, 0.5);
 }
 
+.badge-neutral {
+  background-color: rgba(160, 174, 192, 0.15);
+  color: var(--text-secondary);
+  border: 1px solid rgba(160, 174, 192, 0.3);
+}
+
+.badge-success {
+  background-color: rgba(72, 187, 120, 0.15);
+  color: var(--text-success);
+  border: 1px solid rgba(72, 187, 120, 0.3);
+}
+
+.badge-warning {
+  background-color: rgba(237, 137, 54, 0.15);
+  color: var(--text-warning);
+  border: 1px solid rgba(237, 137, 54, 0.3);
+}
+
+.badge-danger {
+  background-color: rgba(229, 62, 62, 0.15);
+  color: var(--text-danger);
+  border: 1px solid rgba(229, 62, 62, 0.3);
+}
+
 .btn-icon {
   background: transparent;
   border: none;
@@ -885,6 +932,9 @@ body.light-theme .alert-success {
   border-radius: 0.375rem;
   cursor: pointer;
   display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  line-height: 1;
   padding: 0.35rem;
   transition: all 0.2s ease;
 }
@@ -892,6 +942,16 @@ body.light-theme .alert-success {
 .btn-icon:hover {
   background-color: var(--item-bg-hover);
   color: var(--text-primary);
+}
+
+.btn-icon:focus-visible {
+  outline: 2px solid var(--input-focus-border);
+  outline-offset: 2px;
+}
+
+.btn-icon-success:hover {
+  background-color: rgba(72, 187, 120, 0.15);
+  color: var(--text-success);
 }
 
 .btn-icon-danger:hover {

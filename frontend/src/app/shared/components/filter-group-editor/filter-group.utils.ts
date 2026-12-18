@@ -1,8 +1,13 @@
-import { ContentType, CustomField, SearchCondition, SearchFilter } from '../../../core/models';
+import {
+  ContentType,
+  CustomField,
+  CustomFieldType,
+  SearchCondition,
+  SearchFilter,
+} from '../../../core/models';
 import { getMediaFieldsForContentType } from '../../utils/entry-domain';
 
-export type FilterFieldType =
-  'TEXT' | 'INTEGER' | 'REAL' | 'BOOLEAN' | 'COORDINATE' | 'STATUS' | 'TIMESTAMP';
+export type FilterFieldType = CustomFieldType | 'STATUS' | 'TIMESTAMP';
 
 export interface FilterFieldOption {
   name: string;
@@ -10,15 +15,6 @@ export interface FilterFieldOption {
   type: FilterFieldType;
   group: 'Custom Fields' | 'Media Fields' | 'Standard Fields';
 }
-
-export const RESERVED_WEBHOOK_HEADERS: ReadonlySet<string> = new Set([
-  'webhook-id',
-  'webhook-timestamp',
-  'webhook-signature',
-  'content-type',
-  'content-length',
-  'host',
-]);
 
 const STANDARD_FILTER_FIELDS: ReadonlyArray<FilterFieldOption> = [
   { name: 'status', label: 'status', type: 'STATUS', group: 'Standard Fields' },
@@ -76,9 +72,12 @@ export function getOperatorsForFilterFieldType(type: FilterFieldType | string | 
   }
 }
 
-export function summarizeFilter(filter: SearchFilter | null | undefined): string {
+export function summarizeFilter(
+  filter: SearchFilter | null | undefined,
+  emptyLabel = 'All entries',
+): string {
   if (!filter || !filter.conditions || filter.conditions.length === 0) {
-    return 'All ready entries';
+    return emptyLabel;
   }
   const joiner = (filter.operator || 'and').toUpperCase();
   const parts = filter.conditions.slice(0, 3).map((cond: SearchCondition) => {
@@ -89,42 +88,4 @@ export function summarizeFilter(filter: SearchFilter | null | undefined): string
   });
   const suffix = filter.conditions.length > 3 ? ` (+${filter.conditions.length - 3} more)` : '';
   return `${parts.join(` ${joiner} `)}${suffix}`;
-}
-
-export function isValidHttpUrl(raw: string): boolean {
-  const trimmed = raw.trim();
-  if (!trimmed) {
-    return false;
-  }
-  try {
-    const parsed = new URL(trimmed);
-    return (parsed.protocol === 'http:' || parsed.protocol === 'https:') && parsed.hostname !== '';
-  } catch {
-    return false;
-  }
-}
-
-const ULID_PATTERN = /^[0-9A-HJKMNP-TV-Z]{26}$/i;
-
-export function isValidUlid(raw: string): boolean {
-  return ULID_PATTERN.test(raw.trim());
-}
-
-const HTTP_TOKEN_PATTERN = /^[!#$%&'*+\-.^_`|~0-9A-Za-z]+$/;
-
-export function validateWebhookHeaderEntry(key: string, value: string): string | null {
-  const trimmedKey = key.trim();
-  if (!trimmedKey) {
-    return 'Header name is required.';
-  }
-  if (RESERVED_WEBHOOK_HEADERS.has(trimmedKey.toLowerCase())) {
-    return `Header '${trimmedKey}' is reserved and cannot be overridden.`;
-  }
-  if (!HTTP_TOKEN_PATTERN.test(trimmedKey)) {
-    return `Invalid HTTP header name '${trimmedKey}'.`;
-  }
-  if (/[\r\n]/.test(value)) {
-    return `Header '${trimmedKey}' must not contain CR or LF characters.`;
-  }
-  return null;
 }

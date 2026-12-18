@@ -1,4 +1,3 @@
-import { CommonModule } from '@angular/common';
 import {
   ChangeDetectionStrategy,
   ChangeDetectorRef,
@@ -17,8 +16,9 @@ import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import {
   AbstractControl,
   FormArray,
-  FormBuilder,
+  FormControl,
   FormGroup,
+  NonNullableFormBuilder,
   ReactiveFormsModule,
   ValidationErrors,
   Validators,
@@ -27,23 +27,33 @@ import { Subject } from 'rxjs';
 import { takeUntil } from 'rxjs/operators';
 import { ContentType, CustomField, SearchCondition, SearchFilter } from '../../../core/models';
 import { EntryStatus } from '../../../core/models/enums';
-import { coordinateBoxValidator } from '../../utils/coordinates';
+import { coordinateBoxValidator, sanitizeCoordinateBox } from '../../utils/coordinates';
+import { CUSTOM_FIELD_INTEGER_PATTERN } from '../../utils/custom-fields';
 import { parseDatetimeLocalToMs, toDatetimeLocal } from '../../utils/datetime';
 import {
   buildFilterFieldCatalog,
   FilterFieldOption,
+  FilterFieldType,
   getOperatorsForFilterFieldType,
 } from './filter-group.utils';
 
 interface ConditionRowMeta {
-  fieldType: string | null;
+  fieldType: FilterFieldType | 'UNKNOWN' | null;
   operators: string[];
   deletedFieldName: string | null;
   deletedRawValue?: unknown;
   destroy$: Subject<void>;
 }
 
-const INTEGER_PATTERN = /^-?\d+$/;
+type ConditionFormGroup = FormGroup<{
+  field: FormControl<string>;
+  operator: FormControl<string>;
+  value: FormControl<unknown>;
+}>;
+
+type BboxCoordKey = 'min_lat' | 'max_lat' | 'min_lng' | 'max_lng';
+
+const DEFAULT_OPERATORS: readonly string[] = ['=', '!='];
 
 function finiteNumberValidator(control: AbstractControl): ValidationErrors | null {
   const raw = control.value;
@@ -65,7 +75,7 @@ function validDatetimeLocalValidator(control: AbstractControl): ValidationErrors
 @Component({
   selector: 'app-filter-group-editor',
   standalone: true,
-  imports: [CommonModule, ReactiveFormsModule],
+  imports: [ReactiveFormsModule],
   templateUrl: './filter-group-editor.component.html',
   styleUrls: ['./filter-group-editor.component.css'],
   changeDetection: ChangeDetectionStrategy.OnPush,
@@ -80,8 +90,33 @@ export class FilterGroupEditorComponent implements OnInit, OnChanges, OnDestroy 
 
   @Output() filterChange = new EventEmitter<SearchFilter | null>();
 
+  private readonly fb = inject(NonNullableFormBuilder);
+  private readonly cdr = inject(ChangeDetectorRef);
+  private readonly destroyRef = inject(DestroyRef);
+
   public readonly opSelectId = `filterGroupOp-${FilterGroupEditorComponent.nextEditorId++}`;
-  public form: FormGroup;
+  protected readonly defaultOperators = DEFAULT_OPERATORS;
+  protected readonly statusOptions = Object.values(EntryStatus);
+  protected readonly bboxInputs: ReadonlyArray<{
+    key: BboxCoordKey;
+    min: number;
+    max: number;
+    placeholder: string;
+    ariaLabel: string;
+  }> = [
+    { key: 'min_lat', min: -90, max: 90, placeholder: 'Min Lat', ariaLabel: 'Minimum latitude' },
+    { key: 'max_lat', min: -90, max: 90, placeholder: 'Max Lat', ariaLabel: 'Maximum latitude' },
+    { key: 'min_lng', min: -180, max: 180, placeholder: 'Min Lng', ariaLabel: 'Minimum longitude' },
+    { key: 'max_lng', min: -180, max: 180, placeholder: 'Max Lng', ariaLabel: 'Maximum longitude' },
+  ];
+
+  public form: FormGroup<{
+    operator: FormControl<'and' | 'or'>;
+    conditions: FormArray<ConditionFormGroup>;
+  }> = this.fb.group({
+    operator: this.fb.control<'and' | 'or'>('and', Validators.required),
+    conditions: this.fb.array<ConditionFormGroup>([]),
+  });
   public fieldCatalog: FilterFieldOption[] = [];
   public customFieldOptions: FilterFieldOption[] = [];
   public mediaFieldOptions: FilterFieldOption[] = [];
@@ -89,21 +124,12 @@ export class FilterGroupEditorComponent implements OnInit, OnChanges, OnDestroy 
   public rowMeta: ConditionRowMeta[] = [];
 
   private isHydrating = false;
-  private readonly destroyRef = inject(DestroyRef);
-
-  constructor(
-    private fb: FormBuilder,
-    private cdr: ChangeDetectorRef,
-  ) {
-    this.form = this.fb.group({
-      operator: ['and', Validators.required],
-      conditions: this.fb.array([]),
-    });
-  }
+  private initialized = false;
 
   ngOnInit(): void {
     this.rebuildCatalog();
     this.hydrateFilter(this.initialFilter ?? null);
+    this.initialized = true;
 
     this.form.valueChanges.pipe(takeUntilDestroyed(this.destroyRef)).subscribe(() => {
       if (!this.isHydrating) {
@@ -114,19 +140,22 @@ export class FilterGroupEditorComponent implements OnInit, OnChanges, OnDestroy 
   }
 
   ngOnChanges(changes: SimpleChanges): void {
+    const initialFilterChanged =
+      Boolean(changes['initialFilter']) && !changes['initialFilter'].firstChange;
+
     if (changes['contentType'] || changes['customFields']) {
       this.rebuildCatalog();
-      if (!changes['contentType']?.firstChange && !changes['customFields']?.firstChange) {
+      if (this.initialized && !initialFilterChanged) {
         this.refreshRowCatalogMetadata();
       }
     }
-    if (changes['initialFilter'] && !changes['initialFilter'].firstChange) {
+    if (initialFilterChanged) {
       this.hydrateFilter(this.initialFilter ?? null);
     }
   }
 
-  get conditions(): FormArray {
-    return this.form.get('conditions') as FormArray;
+  get conditions(): FormArray<ConditionFormGroup> {
+    return this.form.controls.conditions;
   }
 
   public reset(filter: SearchFilter | null = null): void {
@@ -155,7 +184,7 @@ export class FilterGroupEditorComponent implements OnInit, OnChanges, OnDestroy 
       meta.destroy$.complete();
       this.rowMeta.splice(index, 1);
     }
-    this.conditions.removeAt(index);
+    this.conditions.removeAt(index, { emitEvent: false });
     if (!this.isHydrating) {
       this.filterChange.emit(this.getFilter());
     }
@@ -164,7 +193,7 @@ export class FilterGroupEditorComponent implements OnInit, OnChanges, OnDestroy 
 
   public clearConditions(): void {
     this.clearRows();
-    this.form.get('operator')?.setValue('and', { emitEvent: false });
+    this.form.controls.operator.setValue('and', { emitEvent: false });
     if (!this.isHydrating) {
       this.filterChange.emit(null);
     }
@@ -172,10 +201,7 @@ export class FilterGroupEditorComponent implements OnInit, OnChanges, OnDestroy 
   }
 
   public getFilter(): SearchFilter | null {
-    const raw = this.form.getRawValue() as {
-      operator: string;
-      conditions: Array<{ field: string; operator: string; value: unknown }>;
-    };
+    const raw = this.form.getRawValue();
 
     if (!raw.conditions || raw.conditions.length === 0) {
       return null;
@@ -208,11 +234,8 @@ export class FilterGroupEditorComponent implements OnInit, OnChanges, OnDestroy 
     };
   }
 
-  public getBboxCoord(
-    index: number,
-    key: 'min_lat' | 'max_lat' | 'min_lng' | 'max_lng',
-  ): string | number {
-    const val = this.conditions.at(index)?.get('value')?.value;
+  public getBboxCoord(index: number, key: BboxCoordKey): string | number {
+    const val = this.conditions.at(index)?.controls.value.value;
     if (val && typeof val === 'object') {
       const coord = (val as Record<string, unknown>)[key];
       if (coord !== undefined && coord !== null) {
@@ -222,13 +245,9 @@ export class FilterGroupEditorComponent implements OnInit, OnChanges, OnDestroy 
     return '';
   }
 
-  public setBboxCoord(
-    index: number,
-    key: 'min_lat' | 'max_lat' | 'min_lng' | 'max_lng',
-    event: Event,
-  ): void {
+  public setBboxCoord(index: number, key: BboxCoordKey, event: Event): void {
     const input = event.target as HTMLInputElement;
-    const ctrl = this.conditions.at(index)?.get('value');
+    const ctrl = this.conditions.at(index)?.controls.value;
     const current = (ctrl?.value && typeof ctrl.value === 'object' ? ctrl.value : {}) as Record<
       string,
       unknown
@@ -239,10 +258,6 @@ export class FilterGroupEditorComponent implements OnInit, OnChanges, OnDestroy 
       [key]: trimmed === '' ? null : trimmed,
     });
     ctrl?.markAsTouched();
-  }
-
-  trackByIndex(index: number): number {
-    return index;
   }
 
   private rebuildCatalog(): void {
@@ -257,7 +272,7 @@ export class FilterGroupEditorComponent implements OnInit, OnChanges, OnDestroy 
     try {
       this.clearRows();
       const op = filter?.operator?.toLowerCase() === 'or' ? 'or' : 'and';
-      this.form.get('operator')?.setValue(op, { emitEvent: false });
+      this.form.controls.operator.setValue(op, { emitEvent: false });
 
       if (filter?.conditions?.length) {
         filter.conditions.forEach((cond) => this.appendConditionRow(cond));
@@ -307,19 +322,21 @@ export class FilterGroupEditorComponent implements OnInit, OnChanges, OnDestroy 
         : this.formatInitialValue(initialFieldType, seed.value)
       : '';
 
-    const group = this.fb.group({
-      field: [seed?.field ?? '', Validators.required],
-      operator: [initialOp, Validators.required],
-      value: this.fb.control<unknown>(initialVal, this.validatorsForType(initialFieldType)),
+    const group: ConditionFormGroup = this.fb.group({
+      field: this.fb.control(seed?.field ?? '', Validators.required),
+      operator: this.fb.control(initialOp, Validators.required),
+      value: new FormControl<unknown>(initialVal, {
+        nonNullable: false,
+        validators: this.validatorsForType(initialFieldType),
+      }),
     });
     if (preservesRawDeleted) {
-      group.get('value')?.disable({ emitEvent: false });
+      group.controls.value.disable({ emitEvent: false });
     }
 
-    group
-      .get('field')
-      ?.valueChanges.pipe(takeUntil(meta.destroy$))
-      .subscribe((selectedName: string | null) => {
+    group.controls.field.valueChanges
+      .pipe(takeUntil(meta.destroy$))
+      .subscribe((selectedName: string) => {
         const idx = this.conditions.controls.indexOf(group);
         if (idx === -1) return;
         const row = this.rowMeta[idx];
@@ -331,21 +348,24 @@ export class FilterGroupEditorComponent implements OnInit, OnChanges, OnDestroy 
         row.fieldType = opt ? opt.type : null;
         row.operators = getOperatorsForFilterFieldType(row.fieldType);
 
-        group.get('operator')?.setValue(row.operators[0] || '=', { emitEvent: false });
+        group.controls.operator.setValue(row.operators[0] || '=', { emitEvent: false });
 
-        const valCtrl = group.get('value');
-        valCtrl?.enable({ emitEvent: false });
-        valCtrl?.setValidators(this.validatorsForType(row.fieldType));
+        const valCtrl = group.controls.value;
+        valCtrl.enable({ emitEvent: false });
+        valCtrl.setValidators(this.validatorsForType(row.fieldType));
         if (row.fieldType === 'COORDINATE') {
-          valCtrl?.setValue({ min_lat: '', max_lat: '', min_lng: '', max_lng: '' });
+          valCtrl.setValue(
+            { min_lat: '', max_lat: '', min_lng: '', max_lng: '' },
+            { emitEvent: false },
+          );
         } else if (row.fieldType === 'BOOLEAN') {
-          valCtrl?.setValue('true');
+          valCtrl.setValue('true', { emitEvent: false });
         } else if (row.fieldType === 'STATUS') {
-          valCtrl?.setValue(EntryStatus.Ready);
+          valCtrl.setValue(EntryStatus.Ready, { emitEvent: false });
         } else {
-          valCtrl?.setValue('');
+          valCtrl.setValue('', { emitEvent: false });
         }
-        valCtrl?.updateValueAndValidity();
+        valCtrl.updateValueAndValidity({ emitEvent: false, onlySelf: true });
       });
 
     this.conditions.push(group, { emitEvent: false });
@@ -357,7 +377,7 @@ export class FilterGroupEditorComponent implements OnInit, OnChanges, OnDestroy 
       case 'COORDINATE':
         return [coordinateBoxValidator];
       case 'INTEGER':
-        return [Validators.required, Validators.pattern(INTEGER_PATTERN)];
+        return [Validators.required, Validators.pattern(CUSTOM_FIELD_INTEGER_PATTERN)];
       case 'REAL':
         return [finiteNumberValidator];
       case 'TIMESTAMP':
@@ -390,32 +410,12 @@ export class FilterGroupEditorComponent implements OnInit, OnChanges, OnDestroy 
   }
 
   private coerceConditionValue(
-    fieldType: string | null | undefined,
+    fieldType: FilterFieldType | 'UNKNOWN' | null | undefined,
     operator: string,
     raw: unknown,
   ): unknown {
     if (fieldType === 'COORDINATE' && operator === 'in_box') {
-      if (!raw || typeof raw !== 'object') {
-        return undefined;
-      }
-      const box = raw as Record<string, unknown>;
-      const rawCoords = [box['min_lat'], box['max_lat'], box['min_lng'], box['max_lng']];
-      if (rawCoords.some((v) => v === null || v === undefined || String(v).trim() === '')) {
-        return undefined;
-      }
-      const min_lat = Number(box['min_lat']);
-      const max_lat = Number(box['max_lat']);
-      const min_lng = Number(box['min_lng']);
-      const max_lng = Number(box['max_lng']);
-      if (
-        !Number.isFinite(min_lat) ||
-        !Number.isFinite(max_lat) ||
-        !Number.isFinite(min_lng) ||
-        !Number.isFinite(max_lng)
-      ) {
-        return undefined;
-      }
-      return { min_lat, max_lat, min_lng, max_lng };
+      return sanitizeCoordinateBox(raw) ?? undefined;
     }
 
     if (fieldType === 'BOOLEAN') {
@@ -451,15 +451,31 @@ export class FilterGroupEditorComponent implements OnInit, OnChanges, OnDestroy 
     this.conditions.controls.forEach((ctrl, idx) => {
       const meta = this.rowMeta[idx];
       if (!meta) return;
-      const fieldName = String(ctrl.get('field')?.value ?? '');
+      const fieldName = ctrl.controls.field.value;
       if (!fieldName) return;
       const opt = this.fieldCatalog.find((f) => f.name === fieldName);
       if (opt) {
+        const wasDeleted = meta.deletedFieldName !== null;
+        const preservedRaw = meta.deletedRawValue;
+        const prevType = meta.fieldType;
         meta.deletedFieldName = null;
         meta.deletedRawValue = undefined;
         meta.fieldType = opt.type;
         meta.operators = getOperatorsForFilterFieldType(opt.type);
-        ctrl.get('value')?.enable({ emitEvent: false });
+
+        if (!meta.operators.includes(ctrl.controls.operator.value)) {
+          ctrl.controls.operator.setValue(meta.operators[0] || '=', { emitEvent: false });
+        }
+
+        const valCtrl = ctrl.controls.value;
+        valCtrl.enable({ emitEvent: false });
+        valCtrl.setValidators(this.validatorsForType(opt.type));
+        if (wasDeleted || prevType !== opt.type) {
+          valCtrl.setValue(this.formatInitialValue(opt.type, preservedRaw ?? valCtrl.value), {
+            emitEvent: false,
+          });
+        }
+        valCtrl.updateValueAndValidity({ emitEvent: false, onlySelf: true });
       } else {
         meta.deletedFieldName = fieldName;
       }

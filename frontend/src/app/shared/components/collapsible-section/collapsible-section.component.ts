@@ -1,28 +1,27 @@
-import { CommonModule } from '@angular/common';
-import { ChangeDetectionStrategy, Component, EventEmitter, Input, Output } from '@angular/core';
+import { ChangeDetectionStrategy, Component, input, model } from '@angular/core';
 
 export type CollapsibleBadgeVariant = 'neutral' | 'primary' | 'success' | 'warning' | 'danger';
 
 @Component({
   selector: 'app-collapsible-section',
   standalone: true,
-  imports: [CommonModule],
   templateUrl: './collapsible-section.component.html',
   styleUrls: ['./collapsible-section.component.css'],
   changeDetection: ChangeDetectionStrategy.OnPush,
 })
 export class CollapsibleSectionComponent {
-  @Input() title = '';
-  @Input() subtitle = '';
-  @Input() expanded = false;
-  @Input() badgeText = '';
-  @Input() badgeVariant: CollapsibleBadgeVariant = 'neutral';
-  @Input() danger = false;
+  private static nextSectionId = 0;
 
-  @Output() expandedChange = new EventEmitter<boolean>();
+  readonly title = input('');
+  readonly subtitle = input('');
+  readonly expanded = model(false);
+  readonly badgeText = input('');
+  readonly badgeVariant = input<CollapsibleBadgeVariant>('neutral');
+  readonly danger = input(false);
+
+  readonly bodyId = `collapsible-body-${CollapsibleSectionComponent.nextSectionId++}`;
 
   toggle(): void {
-    this.expanded = !this.expanded;
-    this.expandedChange.emit(this.expanded);
+    this.expanded.update((open) => !open);
   }
 }

@@ -1,159 +1,178 @@
-<app-modal [modalId]="modalId" [modalTitle]="isEditMode ? 'Edit Webhook' : 'Add Webhook'" size="lg">
-  <form *ngIf="database" [formGroup]="webhookForm" (ngSubmit)="onSubmit()" class="modal-form">
-    <div *ngIf="serverError" class="alert alert-danger" role="alert">
-      {{ serverError }}
-    </div>
+<app-modal [modalId]="modalId" [modalTitle]="modalTitle()" size="lg">
+  @if (database(); as db) {
+    <form [formGroup]="webhookForm" (ngSubmit)="onSubmit()" class="modal-form">
+      @if (serverError(); as err) {
+        <div class="alert alert-danger" role="alert">{{ err }}</div>
+      }
 
-    <div class="form-row-two">
-      <div class="form-group">
-        <label for="whName" class="form-label">Name <span class="required-asterisk">*</span></label>
-        <input
-          id="whName"
-          type="text"
-          formControlName="name"
-          class="form-control"
-          placeholder="e.g. Anomaly Inference"
-          maxlength="64"
-        />
-        <div
-          *ngIf="webhookForm.get('name')?.invalid && webhookForm.get('name')?.touched"
-          class="form-error"
-        >
-          <span *ngIf="webhookForm.get('name')?.hasError('required')">Name is required.</span>
-          <span *ngIf="webhookForm.get('name')?.hasError('maxlength')"
-            >Name cannot exceed 64 characters.</span
+      <div class="form-row-two">
+        @let nameCtrl = webhookForm.controls.name;
+        <div class="form-group">
+          <label for="whName" class="form-label"
+            >Name <span class="required-asterisk">*</span></label
           >
+          <input
+            id="whName"
+            type="text"
+            formControlName="name"
+            class="form-control"
+            placeholder="e.g. Anomaly Inference"
+            [attr.maxlength]="maxNameLength"
+            [attr.aria-invalid]="nameCtrl.invalid && nameCtrl.touched"
+            [attr.aria-describedby]="nameCtrl.invalid && nameCtrl.touched ? 'whNameError' : null"
+          />
+          @if (nameCtrl.invalid && nameCtrl.touched) {
+            <div id="whNameError" class="form-error">
+              @if (nameCtrl.hasError('required')) {
+                <span>Name is required.</span>
+              }
+              @if (nameCtrl.hasError('maxlength')) {
+                <span>Name cannot exceed {{ maxNameLength }} characters.</span>
+              }
+            </div>
+          }
         </div>
+
+        <div class="form-group">
+          <label for="whEnabled" class="form-label">Status</label>
+          <app-toggle-switch
+            formControlName="enabled"
+            inputId="whEnabled"
+            trueLabel="Enabled"
+            falseLabel="Disabled"
+          ></app-toggle-switch>
+        </div>
+      </div>
+
+      @let urlCtrl = webhookForm.controls.url;
+      <div class="form-group">
+        <label for="whUrl" class="form-label">
+          Receiver URL <span class="required-asterisk">*</span>
+        </label>
+        <input
+          id="whUrl"
+          type="url"
+          formControlName="url"
+          class="form-control"
+          placeholder="https://worker.internal/hooks/mediahub"
+          [attr.aria-invalid]="urlCtrl.invalid && urlCtrl.touched"
+          [attr.aria-describedby]="
+            urlCtrl.invalid && urlCtrl.touched ? 'whUrlHint whUrlError' : 'whUrlHint'
+          "
+        />
+        <small id="whUrlHint" class="text-muted">
+          Must be an http:// or https:// URL matching <code>webhooks.allowed_hosts</code>.
+        </small>
+        @if (urlCtrl.invalid && urlCtrl.touched) {
+          <div id="whUrlError" class="form-error">
+            @if (urlCtrl.hasError('required')) {
+              <span>URL is required.</span>
+            }
+            @if (urlCtrl.hasError('httpUrl')) {
+              <span>Enter a valid http:// or https:// URL.</span>
+            }
+          </div>
+        }
+      </div>
+
+      <fieldset class="form-group events-fieldset" formGroupName="events">
+        <legend class="form-label">
+          Subscribed Events <span class="required-asterisk">*</span>
+        </legend>
+        <div class="events-grid">
+          @for (opt of eventOptions; track opt.value) {
+            <label class="event-checkbox-card">
+              <input
+                type="checkbox"
+                class="form-checkbox"
+                [formControlName]="eventControlKey(opt.value)"
+              />
+              <div class="event-text">
+                <span class="event-name mono">{{ opt.label }}</span>
+                <span class="event-desc">{{ opt.description }}</span>
+              </div>
+            </label>
+          }
+        </div>
+        @if (eventsGroup.invalid && (eventsGroup.touched || eventsGroup.dirty)) {
+          <div class="form-error">Select at least one event type.</div>
+        }
+      </fieldset>
+
+      <div class="form-group">
+        <div class="section-sub-header">
+          <div>
+            <span class="form-label">Custom Headers</span>
+            <small class="text-muted">
+              Optional static HTTP headers sent alongside Standard Webhooks headers.
+            </small>
+          </div>
+          <button type="button" class="btn btn-secondary btn-sm" (click)="addHeaderRow()">
+            + Add Header
+          </button>
+        </div>
+
+        @if (headersArray.length > 0) {
+          <div formArrayName="headers" class="headers-list">
+            @for (row of headersArray.controls; track row; let i = $index) {
+              <div [formGroupName]="i" class="header-row-wrap">
+                <div class="header-row">
+                  <input
+                    type="text"
+                    formControlName="key"
+                    placeholder="Header Name (e.g. X-Hook-Token)"
+                    class="form-control form-control-sm"
+                    aria-label="Header name"
+                  />
+                  <input
+                    type="text"
+                    formControlName="value"
+                    placeholder="Header Value"
+                    class="form-control form-control-sm"
+                    aria-label="Header value"
+                  />
+                  <button
+                    type="button"
+                    class="btn-icon btn-icon-danger"
+                    (click)="removeHeaderRow(i)"
+                    title="Remove header"
+                    [attr.aria-label]="'Remove header ' + (row.controls.key.value || i + 1)"
+                  >
+                    <span aria-hidden="true">&times;</span>
+                  </button>
+                </div>
+                @if ((row.touched || row.dirty) && headerRowError(i); as hErr) {
+                  <div class="form-error">{{ hErr }}</div>
+                }
+              </div>
+            }
+          </div>
+        }
       </div>
 
       <div class="form-group">
-        <label for="whEnabled" class="form-label">Status</label>
-        <app-toggle-switch
-          formControlName="enabled"
-          inputId="whEnabled"
-          trueLabel="Enabled"
-          falseLabel="Disabled"
-        ></app-toggle-switch>
+        <span class="form-label">Event Filter (Optional)</span>
+        <app-filter-group-editor
+          [contentType]="db.content_type"
+          [customFields]="db.custom_fields"
+          [initialFilter]="initialFilter()"
+          emptyHint="No filter set — webhook fires for all entries matching the selected events."
+        ></app-filter-group-editor>
       </div>
-    </div>
 
-    <div class="form-group">
-      <label for="whUrl" class="form-label"
-        >Receiver URL <span class="required-asterisk">*</span></label
-      >
-      <input
-        id="whUrl"
-        type="url"
-        formControlName="url"
-        class="form-control"
-        placeholder="https://worker.internal/hooks/mediahub"
-      />
-      <small class="text-muted">
-        Must be an http:// or https:// URL matching <code>webhooks.allowed_hosts</code>.
-      </small>
-      <div
-        *ngIf="webhookForm.get('url')?.invalid && webhookForm.get('url')?.touched"
-        class="form-error"
-      >
-        <span *ngIf="webhookForm.get('url')?.hasError('required')">URL is required.</span>
-        <span *ngIf="webhookForm.get('url')?.hasError('invalidUrl')"
-          >Enter a valid http:// or https:// URL.</span
+      <div class="modal-actions">
+        <button
+          type="button"
+          class="btn btn-secondary"
+          (click)="onCancel()"
+          [disabled]="isSubmitting()"
         >
-      </div>
-    </div>
-
-    <div class="form-group" formGroupName="events">
-      <span class="form-label">Subscribed Events <span class="required-asterisk">*</span></span>
-      <div class="events-grid">
-        <label *ngFor="let opt of eventOptions" class="event-checkbox-card">
-          <input type="checkbox" [formControlName]="eventControlKey(opt.value)" />
-          <div class="event-text">
-            <span class="event-name">{{ opt.label }}</span>
-            <span class="event-desc">{{ opt.description }}</span>
-          </div>
-        </label>
-      </div>
-      <div *ngIf="selectedEvents.length === 0 && webhookForm.touched" class="form-error">
-        Select at least one event type.
-      </div>
-    </div>
-
-    <div class="form-group">
-      <div class="section-sub-header">
-        <div>
-          <span class="form-label" style="margin-bottom: 0.15rem">Custom Headers</span>
-          <small class="text-muted">
-            Optional static HTTP headers sent alongside Standard Webhooks headers.
-          </small>
-        </div>
-        <button type="button" class="btn btn-secondary btn-sm" (click)="addHeaderRow()">
-          + Add Header
+          Cancel
+        </button>
+        <button type="submit" class="btn btn-primary" [disabled]="isSubmitting()">
+          {{ isSubmitting() ? 'Saving...' : isEditMode() ? 'Save Webhook' : 'Create Webhook' }}
         </button>
       </div>
-
-      <div formArrayName="headers" class="headers-list" *ngIf="headersArray.length > 0">
-        <div
-          *ngFor="let row of headersArray.controls; let i = index; trackBy: trackByIndex"
-          [formGroupName]="i"
-          class="header-row-wrap"
-        >
-          <div class="header-row">
-            <input
-              type="text"
-              formControlName="key"
-              placeholder="Header Name (e.g. X-Hook-Token)"
-              class="form-control form-control-sm"
-              aria-label="Header name"
-            />
-            <input
-              type="text"
-              formControlName="value"
-              placeholder="Header Value"
-              class="form-control form-control-sm"
-              aria-label="Header value"
-            />
-            <button
-              type="button"
-              class="btn-icon btn-icon-danger"
-              (click)="removeHeaderRow(i)"
-              title="Remove header"
-              aria-label="Remove header"
-            >
-              &times;
-            </button>
-          </div>
-          <div
-            *ngIf="(row.touched || row.dirty) && getHeaderRowError(i) as hErr"
-            class="form-error"
-          >
-            {{ hErr }}
-          </div>
-        </div>
-      </div>
-    </div>
-
-    <div class="form-group">
-      <span class="form-label">Event Filter (Optional)</span>
-      <app-filter-group-editor
-        [contentType]="database.content_type"
-        [customFields]="database.custom_fields"
-        [initialFilter]="initialFilter"
-        emptyHint="No filter set — webhook fires for all entries matching the selected events."
-      ></app-filter-group-editor>
-    </div>
-
-    <div class="modal-footer-actions">
-      <button
-        type="button"
-        class="btn btn-secondary"
-        (click)="onCancel()"
-        [disabled]="isSubmitting"
-      >
-        Cancel
-      </button>
-      <button type="submit" class="btn btn-primary" [disabled]="isSubmitting">
-        {{ isSubmitting ? 'Saving...' : isEditMode ? 'Save Webhook' : 'Create Webhook' }}
-      </button>
-    </div>
-  </form>
+    </form>
+  }
 </app-modal>

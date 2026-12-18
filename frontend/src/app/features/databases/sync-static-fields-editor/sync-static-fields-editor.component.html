@@ -1,0 +1,115 @@
+<div class="section-sub-header">
+  <div>
+    <span class="form-label">Static Attribution Fields (Optional)</span>
+    <small class="text-muted">
+      Merged into uploaded metadata.custom_fields (per-entry fields take precedence on key
+      collision).
+    </small>
+  </div>
+  <button type="button" class="btn btn-secondary btn-sm" (click)="addRow()">+ Add Field</button>
+</div>
+
+@if (rowsArray.length > 0) {
+  <div class="static-fields-list">
+    @for (row of rowsArray.controls; track row; let i = $index) {
+      <div [formGroup]="row" class="static-row-wrap">
+        <div class="static-row">
+          <input
+            type="text"
+            formControlName="key"
+            placeholder="Field key (e.g. site)"
+            class="form-control form-control-sm"
+            maxlength="64"
+            aria-label="Static field key"
+          />
+          <select
+            formControlName="type"
+            (change)="onTypeChange(i)"
+            class="form-control form-control-sm"
+            aria-label="Static field type"
+          >
+            @for (t of staticFieldTypes; track t) {
+              <option [value]="t">{{ t }}</option>
+            }
+          </select>
+
+          @switch (row.controls.type.value) {
+            @case ('BOOLEAN') {
+              <select
+                formControlName="value"
+                class="form-control form-control-sm"
+                aria-label="Static boolean value"
+              >
+                <option value="true">true</option>
+                <option value="false">false</option>
+              </select>
+            }
+            @case ('COORDINATE') {
+              <div class="coord-pair">
+                <input
+                  type="number"
+                  step="any"
+                  formControlName="lat"
+                  placeholder="Latitude"
+                  class="form-control form-control-sm"
+                  aria-label="Latitude"
+                />
+                <input
+                  type="number"
+                  step="any"
+                  formControlName="lng"
+                  placeholder="Longitude"
+                  class="form-control form-control-sm"
+                  aria-label="Longitude"
+                />
+              </div>
+            }
+            @case ('INTEGER') {
+              <input
+                type="number"
+                step="1"
+                formControlName="value"
+                placeholder="Integer value"
+                class="form-control form-control-sm"
+                aria-label="Static integer value"
+              />
+            }
+            @case ('REAL') {
+              <input
+                type="number"
+                step="any"
+                formControlName="value"
+                placeholder="Numeric value"
+                class="form-control form-control-sm"
+                aria-label="Static real value"
+              />
+            }
+            @default {
+              <input
+                type="text"
+                formControlName="value"
+                placeholder="String value"
+                class="form-control form-control-sm"
+                aria-label="Static text value"
+              />
+            }
+          }
+
+          <button
+            type="button"
+            class="btn-icon btn-icon-danger"
+            (click)="removeRow(i)"
+            title="Remove static field"
+            [attr.aria-label]="'Remove static field ' + (row.controls.key.value || i + 1)"
+          >
+            <span aria-hidden="true">&times;</span>
+          </button>
+        </div>
+
+        @if ((row.touched || row.dirty) && rowError(i); as sfErr) {
+          <div class="form-error">{{ sfErr }}</div>
+        }
+      </div>
+    }
+  </div>
+}

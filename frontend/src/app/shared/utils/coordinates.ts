@@ -1,5 +1,5 @@
 import { AbstractControl, ValidationErrors, ValidatorFn } from '@angular/forms';
-import { Coordinate } from '../../core/models/entry.model';
+import { Coordinate, CoordinateBoundingBox } from '../../core/models/entry.model';
 
 export const MIN_LAT = -90;
 export const MAX_LAT = 90;
@@ -128,48 +128,51 @@ export const completeCoordinateValidator: ValidatorFn = (
  */
 export const coordinateBoxValidator: ValidatorFn = (
   control: AbstractControl,
-): ValidationErrors | null => {
-  const val = control.value;
+): ValidationErrors | null =>
+  sanitizeCoordinateBox(control.value) ? null : { invalidBoundingBox: true };
+
+/**
+ * Parses and validates a WGS84 bounding box (`{ min_lat, max_lat, min_lng, max_lng }`),
+ * returning the sanitized numeric box or `null` when invalid or incomplete.
+ */
+export function sanitizeCoordinateBox(val: unknown): CoordinateBoundingBox | null {
   if (!val || typeof val !== 'object') {
-    return { invalidBoundingBox: true };
+    return null;
   }
   const box = val as Record<string, unknown>;
   const keys = ['min_lat', 'max_lat', 'min_lng', 'max_lng'] as const;
-  const nums: Record<(typeof keys)[number], number> = {
-    min_lat: Number.NaN,
-    max_lat: Number.NaN,
-    min_lng: Number.NaN,
-    max_lng: Number.NaN,
+  const parsed: CoordinateBoundingBox = {
+    min_lat: 0,
+    max_lat: 0,
+    min_lng: 0,
+    max_lng: 0,
   };
 
   for (const key of keys) {
     const raw = box[key];
     if (isEmptyCoordPart(raw)) {
-      return { invalidBoundingBox: true };
+      return null;
     }
     const num = parseCoordPart(raw);
     if (!Number.isFinite(num)) {
-      return { invalidBoundingBox: true };
+      return null;
     }
-    nums[key] = num;
+    parsed[key] = num;
   }
 
   if (
-    nums.min_lat < MIN_LAT ||
-    nums.min_lat > MAX_LAT ||
-    nums.max_lat < MIN_LAT ||
-    nums.max_lat > MAX_LAT ||
-    nums.min_lng < MIN_LNG ||
-    nums.min_lng > MAX_LNG ||
-    nums.max_lng < MIN_LNG ||
-    nums.max_lng > MAX_LNG
+    parsed.min_lat < MIN_LAT ||
+    parsed.min_lat > MAX_LAT ||
+    parsed.max_lat < MIN_LAT ||
+    parsed.max_lat > MAX_LAT ||
+    parsed.min_lng < MIN_LNG ||
+    parsed.min_lng > MAX_LNG ||
+    parsed.max_lng < MIN_LNG ||
+    parsed.max_lng > MAX_LNG ||
+    parsed.min_lat > parsed.max_lat
   ) {
-    return { invalidBoundingBox: true };
+    return null;
   }
 
-  if (nums.min_lat > nums.max_lat) {
-    return { invalidBoundingBox: true };
-  }
-
-  return null;
-};
+  return parsed;
+}

@@ -2,7 +2,7 @@
   display: block;
 }
 
-.settings-card {
+.standalone-card {
   background: var(--content-bg);
   padding: 1.5rem 2rem;
   border-radius: 0.5rem;
@@ -10,15 +10,19 @@
   margin-bottom: 2rem;
 }
 
-.settings-card h3 {
+.standalone-heading {
   border-bottom: 1px solid var(--border-color);
   padding-bottom: 0.75rem;
   margin-bottom: 1.5rem;
 }
 
-.text-muted {
-  color: var(--text-muted);
-  font-size: 0.875rem;
+.custom-fields-intro {
+  margin-bottom: 1.5rem;
+}
+
+.empty-fields-note {
+  font-style: italic;
+  margin-bottom: 1.5rem;
 }
 
 /* Custom Metadata Fields Section */
@@ -36,25 +40,13 @@
   padding: 0.75rem 1rem;
   font-weight: 600;
   border-bottom: 1px solid var(--border-color);
-  background-color: rgba(255, 255, 255, 0.03);
+  background-color: var(--item-bg);
   color: var(--text-primary);
 }
 
 .custom-fields-scroll-area {
   max-height: 240px;
   overflow-y: auto;
-}
-
-/* Standard scrollbar styling */
-.custom-fields-scroll-area::-webkit-scrollbar {
-  width: 6px;
-}
-.custom-fields-scroll-area::-webkit-scrollbar-track {
-  background: transparent;
-}
-.custom-fields-scroll-area::-webkit-scrollbar-thumb {
-  background: var(--border-color);
-  border-radius: 3px;
 }
 
 .custom-field-item-row {
@@ -73,7 +65,6 @@
 
 .field-col-id {
   color: var(--text-muted);
-  font-family: monospace;
   font-size: 0.9rem;
 }
 
@@ -83,13 +74,12 @@
 
 .field-col-actions {
   display: flex;
-  gap: 0.75rem;
+  gap: 0.5rem;
   justify-content: flex-end;
 }
 
 .type-badge {
   font-size: 0.75rem;
-  font-family: monospace;
   padding: 0.2rem 0.5rem;
   background-color: var(--border-color);
   border-radius: 0.25rem;
@@ -101,30 +91,22 @@
   font-weight: 500;
   padding: 0.2rem 0.5rem;
   border-radius: 0.25rem;
-  background-color: rgba(239, 68, 68, 0.1);
+  background-color: rgba(229, 62, 62, 0.12);
   color: var(--text-danger);
 }
 
 .indexed-badge.indexed-true {
-  background-color: rgba(16, 185, 129, 0.1);
-  color: #10b981;
+  background-color: rgba(72, 187, 120, 0.15);
+  color: var(--text-success);
 }
 
 .field-action-btn {
-  background: none;
-  border: none;
-  cursor: pointer;
-  font-size: 1.1rem;
-  opacity: 0.75;
-  transition:
-    opacity 0.2s,
-    transform 0.1s;
-  padding: 0.25rem;
+  font-size: 1.05rem;
+  opacity: 0.8;
 }
 
-.field-action-btn:hover {
+.field-action-btn:hover:not(:disabled) {
   opacity: 1;
-  transform: scale(1.15);
 }
 
 .field-action-btn:disabled {
@@ -132,9 +114,41 @@
   cursor: not-allowed;
 }
 
+.add-field-form {
+  margin-top: 1.5rem;
+  padding-top: 1.5rem;
+  border-top: 1px dashed var(--border-color);
+}
+
 .add-field-row {
   display: grid;
   grid-template-columns: 2fr 1fr 100px auto;
   gap: 1rem;
   align-items: center;
+}
+
+.add-field-group {
+  margin: 0;
+}
+
+.indexed-toggle-group {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  white-space: nowrap;
+  color: var(--text-secondary);
+}
+
+.checkbox-container {
+  display: flex;
+  align-items: center;
+  cursor: pointer;
+}
+
+.checkbox-with-label {
+  gap: 0.5rem;
+}
+
+.add-field-btn {
+  padding: 0.5rem 1.5rem;
 }

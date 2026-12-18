@@ -1,5 +1,6 @@
 import { TestBed } from '@angular/core/testing';
-import { HttpClientTestingModule, HttpTestingController } from '@angular/common/http/testing';
+import { provideHttpClient } from '@angular/common/http';
+import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
 import { WebhookService } from './webhook.service';
 import { NotificationService } from './notification.service';
 import { DatabaseWebhook } from '../models';
@@ -33,8 +34,12 @@ describe('WebhookService', () => {
     ]);
 
     TestBed.configureTestingModule({
-      imports: [HttpClientTestingModule],
-      providers: [WebhookService, { provide: NotificationService, useValue: notificationSpy }],
+      providers: [
+        provideHttpClient(),
+        provideHttpClientTesting(),
+        WebhookService,
+        { provide: NotificationService, useValue: notificationSpy },
+      ],
     });
 
     service = TestBed.inject(WebhookService);
@@ -69,6 +74,13 @@ describe('WebhookService', () => {
     expect(patchReq.request.method).toBe('PATCH');
     expect(patchReq.request.body).toEqual({ enabled: false, filter: null });
     patchReq.flush({ ...sampleWebhook, enabled: false });
+
+    service.getWebhook('db1', 'wh1').subscribe((wh) => {
+      expect(wh.id).toBe('wh1');
+    });
+    const getReq = httpMock.expectOne('/api/database/db1/webhook/wh1');
+    expect(getReq.request.method).toBe('GET');
+    getReq.flush(sampleWebhook);
 
     service.testWebhook('db1', 'wh1').subscribe((res) => {
       expect(res.success).toBeTrue();

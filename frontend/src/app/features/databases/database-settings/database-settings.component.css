@@ -3,12 +3,6 @@
   height: 100%;
 }
 
-.settings-container {
-  display: flex;
-  flex-direction: column;
-  height: 100%;
-}
-
 .settings-card {
   /* Use CSS variables */
   background: var(--content-bg);
@@ -31,18 +25,9 @@
   font-weight: 600;
 }
 
-.settings-card h3 + .sub-heading {
-  margin-top: 0;
-}
-
 .section-divider {
   border-top: 1px solid var(--border-color);
   margin: 1.75rem 0;
-}
-
-.btn-sm {
-  padding: 0.375rem 0.75rem;
-  font-size: 0.8125rem;
 }
 
 /* Stats Section */
@@ -77,9 +62,23 @@
   opacity: 0.7;
   cursor: not-allowed;
 }
-.text-muted {
-  color: var(--text-muted);
-  font-size: 0.875rem;
+
+.form-group-spaced {
+  margin-top: 1.5rem;
+}
+
+.inline-error-msg {
+  font-size: 0.85rem;
+  margin-top: 0.25rem;
+}
+
+.data-mgmt-intro {
+  margin-bottom: 1.5rem;
+}
+
+.data-mgmt-actions {
+  display: flex;
+  gap: 0.75rem;
 }
 
 /* Form Actions Bar */
@@ -90,17 +89,6 @@
   border-top: 1px solid var(--border-color);
   display: flex;
   gap: 1rem;
-}
-
-/* Danger Zone */
-.danger-zone {
-  /* Use CSS variables */
-  border-color: var(--button-danger-bg);
-}
-
-.danger-zone h3 {
-  /* Use CSS variables */
-  color: var(--text-danger);
 }
 
 .danger-content {

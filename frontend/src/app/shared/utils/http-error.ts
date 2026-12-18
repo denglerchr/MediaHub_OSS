@@ -1,8 +1,8 @@
 // frontend/src/app/utils/http-error.ts
 
 import { HttpErrorResponse } from '@angular/common/http';
-import { Observable, OperatorFunction, from, of, throwError } from 'rxjs';
-import { catchError, map, switchMap } from 'rxjs/operators';
+import { EMPTY, Observable, OperatorFunction, from, of, throwError } from 'rxjs';
+import { catchError, map, switchMap, tap } from 'rxjs/operators';
 import { NotificationService } from '../../core/services/notification.service';
 
 export interface HttpErrorHandlerOptions {
@@ -12,6 +12,8 @@ export interface HttpErrorHandlerOptions {
   globalOn401?: boolean;
   fallback?: string;
 }
+
+export type ApiRequestOptions = Pick<HttpErrorHandlerOptions, 'silent'>;
 
 const DEFAULT_FALLBACK = 'An unknown error occurred.';
 
@@ -154,6 +156,23 @@ export function catchApiError<T>(
         }
         return throwError(() => error);
       }),
+    ),
+  );
+}
+
+/**
+ * RxJS operator for inline form/modal errors: extracts the human-readable error message,
+ * passes it to `onMessage`, and completes the stream (`EMPTY`) so subscribe handlers only
+ * need `next` logic.
+ */
+export function catchInlineHttpError<T>(
+  fallback: string,
+  onMessage: (message: string) => void,
+): OperatorFunction<T, T> {
+  return catchError((error: unknown) =>
+    extractHttpErrorMessage(error, { fallback }).pipe(
+      tap(onMessage),
+      switchMap(() => EMPTY),
     ),
   );
 }

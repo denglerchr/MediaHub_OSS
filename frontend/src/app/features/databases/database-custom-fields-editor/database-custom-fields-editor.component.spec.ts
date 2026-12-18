@@ -155,7 +155,7 @@ describe('DatabaseCustomFieldsEditorComponent', () => {
 
     expect(component.newFieldName).toBe('');
     expect(component.newFieldType).toBe('TEXT');
-    expect(component.newFieldIsIndexed).toBeFalse();
+    expect(component.newFieldIsIndexed).toBeTrue();
   });
 
   it('exits edit mode when canAdmin becomes false', () => {

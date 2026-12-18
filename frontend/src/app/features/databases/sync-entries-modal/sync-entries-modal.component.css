@@ -71,16 +71,6 @@
   min-width: 145px;
 }
 
-.form-control-sm {
-  padding: 0.4rem 0.6rem;
-  font-size: 0.85rem;
-}
-
-.btn-sm {
-  padding: 0.35rem 0.75rem;
-  font-size: 0.8rem;
-}
-
 .table-scroll {
   overflow-x: auto;
   max-height: 300px;
@@ -111,10 +101,6 @@
   background-color: var(--content-bg);
 }
 
-.mono {
-  font-family: monospace;
-}
-
 .small {
   font-size: 0.8rem;
 }
@@ -126,33 +112,9 @@
   font-size: 0.8rem;
 }
 
-.status-pill {
-  display: inline-block;
-  padding: 0.15rem 0.5rem;
-  border-radius: 9999px;
+.status-badge {
   font-size: 0.72rem;
-  font-weight: 600;
-  text-transform: uppercase;
-}
-
-.status-synced {
-  background-color: rgba(72, 187, 120, 0.15);
-  color: var(--text-success);
-}
-
-.status-pending {
-  background-color: rgba(66, 153, 225, 0.15);
-  color: var(--text-accent);
-}
-
-.status-in_progress {
-  background-color: rgba(237, 137, 54, 0.15);
-  color: var(--text-warning);
-}
-
-.status-failed {
-  background-color: rgba(229, 62, 62, 0.15);
-  color: var(--text-danger);
+  padding: 0.15rem 0.5rem;
 }
 
 .empty-state {
@@ -168,11 +130,4 @@
   align-items: center;
   gap: 0.75rem;
   margin-top: 0.75rem;
-}
-
-.modal-footer-actions {
-  display: flex;
-  justify-content: flex-end;
-  padding-top: 0.75rem;
-  border-top: 1px solid var(--border-color);
 }

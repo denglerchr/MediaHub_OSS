@@ -26,6 +26,8 @@ describe('WebhookModalComponent', () => {
     modalEvents$ = new Subject<ModalEvent>();
     modalSpy = jasmine.createSpyObj<ModalService>('ModalService', [
       'getModalEvents',
+      'registerCloseGuard',
+      'unregisterCloseGuard',
       'close',
       'isTopmostOpen',
       'getLayerIndex',
@@ -93,6 +95,11 @@ describe('WebhookModalComponent', () => {
     component.removeHeaderRow(0);
     webhookSpy.createWebhook.and.returnValue(throwError(() => new Error('Host blocked')));
     component.onSubmit();
-    expect(component.serverError).toContain('Host blocked');
+    expect(component.serverError()).toContain('Host blocked');
+
+    const closeGuard = modalSpy.registerCloseGuard.calls.mostRecent().args[1];
+    expect(closeGuard()).toBeTrue();
+    component.isSubmitting.set(true);
+    expect(closeGuard()).toBeFalse();
   });
 });

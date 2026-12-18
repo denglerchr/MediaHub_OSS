@@ -1,6 +1,6 @@
 // frontend/src/app/utils/validation.ts
 
-import { AbstractControl, ValidationErrors } from '@angular/forms';
+import { AbstractControl, ValidationErrors, ValidatorFn } from '@angular/forms';
 
 export const CUSTOM_FIELD_NAME_PATTERN = /^[a-zA-Z_][a-zA-Z0-9_]*$/;
 export const CUSTOM_FIELD_NAME_MAX_LENGTH = 64;
@@ -96,4 +96,114 @@ export function validateCustomFieldName(
   }
 
   return null;
+}
+
+export const RESERVED_WEBHOOK_HEADERS: ReadonlySet<string> = new Set([
+  'webhook-id',
+  'webhook-timestamp',
+  'webhook-signature',
+  'content-type',
+  'content-length',
+  'host',
+]);
+
+const ULID_PATTERN = /^[0-9A-HJKMNP-TV-Z]{26}$/i;
+const HTTP_TOKEN_PATTERN = /^[!#$%&'*+\-.^_`|~0-9A-Za-z]+$/;
+
+export function isValidHttpUrl(raw: string): boolean {
+  const trimmed = raw.trim();
+  if (!trimmed) {
+    return false;
+  }
+  try {
+    const parsed = new URL(trimmed);
+    return (parsed.protocol === 'http:' || parsed.protocol === 'https:') && parsed.hostname !== '';
+  } catch {
+    return false;
+  }
+}
+
+export function isValidUlid(raw: string): boolean {
+  return ULID_PATTERN.test(raw.trim());
+}
+
+export function validateWebhookHeaderEntry(key: string, value: string): string | null {
+  const trimmedKey = key.trim();
+  if (!trimmedKey) {
+    return 'Header name is required.';
+  }
+  if (RESERVED_WEBHOOK_HEADERS.has(trimmedKey.toLowerCase())) {
+    return `Header '${trimmedKey}' is reserved and cannot be overridden.`;
+  }
+  if (!HTTP_TOKEN_PATTERN.test(trimmedKey)) {
+    return `Invalid HTTP header name '${trimmedKey}'.`;
+  }
+  if (/[\r\n]/.test(value)) {
+    return `Header '${trimmedKey}' must not contain CR or LF characters.`;
+  }
+  return null;
+}
+
+export const trimmedRequiredValidator: ValidatorFn = (
+  control: AbstractControl,
+): ValidationErrors | null => {
+  const raw = typeof control.value === 'string' ? control.value.trim() : '';
+  return raw ? null : { required: true };
+};
+
+export const httpUrlValidator: ValidatorFn = (
+  control: AbstractControl,
+): ValidationErrors | null => {
+  const raw = typeof control.value === 'string' ? control.value.trim() : '';
+  if (!raw) {
+    return null;
+  }
+  return isValidHttpUrl(raw) ? null : { httpUrl: true };
+};
+
+export const ulidValidator: ValidatorFn = (control: AbstractControl): ValidationErrors | null => {
+  const raw = typeof control.value === 'string' ? control.value.trim() : '';
+  if (!raw) {
+    return null;
+  }
+  return isValidUlid(raw) ? null : { ulid: true };
+};
+
+export const atLeastOneTrueValidator: ValidatorFn = (
+  control: AbstractControl,
+): ValidationErrors | null => {
+  const value = control.value as Record<string, unknown> | null;
+  if (!value || typeof value !== 'object') {
+    return { noneSelected: true };
+  }
+  return Object.values(value).some(Boolean) ? null : { noneSelected: true };
+};
+
+export const optionalNonNegativeSafeIntValidator: ValidatorFn = (
+  control: AbstractControl,
+): ValidationErrors | null => {
+  const raw =
+    typeof control.value === 'string' ? control.value.trim() : String(control.value ?? '').trim();
+  if (!raw) {
+    return null;
+  }
+  if (!/^\d+$/.test(raw)) {
+    return { nonNegativeInt: true };
+  }
+  const num = Number(raw);
+  return Number.isSafeInteger(num) ? null : { nonNegativeInt: true };
+};
+
+export function isOutboundErrorActive(
+  lastError: string,
+  lastErrorAt: number | null | undefined,
+  lastSuccessAt: number | null | undefined,
+): boolean {
+  if (!lastError) {
+    return false;
+  }
+  if (!lastSuccessAt || !lastErrorAt) {
+    return true;
+  }
+  return lastErrorAt >= lastSuccessAt;
 }

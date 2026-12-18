@@ -1,21 +1,17 @@
-import { CommonModule } from '@angular/common';
+import { DatePipe } from '@angular/common';
 import {
   ChangeDetectionStrategy,
-  ChangeDetectorRef,
   Component,
   DestroyRef,
   OnInit,
+  computed,
   inject,
+  signal,
 } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
-import {
-  FormBuilder,
-  FormGroup,
-  FormsModule,
-  ReactiveFormsModule,
-  Validators,
-} from '@angular/forms';
-import { finalize } from 'rxjs/operators';
+import { FormControl, NonNullableFormBuilder, ReactiveFormsModule } from '@angular/forms';
+import { Subject } from 'rxjs';
+import { finalize, takeUntil } from 'rxjs/operators';
 import {
   Database,
   DatabaseSync,
@@ -28,12 +24,20 @@ import {
 import { ModalService } from '../../../core/services/modal.service';
 import { SyncService } from '../../../core/services/sync.service';
 import { ModalComponent } from '../../../shared/components/modal/modal.component';
-import { extractHttpErrorMessage } from '../../../shared/utils/http-error';
+import { catchInlineHttpError } from '../../../shared/utils/http-error';
+import { optionalNonNegativeSafeIntValidator } from '../../../shared/utils/validation';
+
+const STATUS_BADGE_CLASSES: Record<string, string> = {
+  synced: 'badge-success',
+  pending: 'badge-primary',
+  in_progress: 'badge-warning',
+  failed: 'badge-danger',
+};
 
 @Component({
   selector: 'app-sync-entries-modal',
   standalone: true,
-  imports: [CommonModule, FormsModule, ReactiveFormsModule, ModalComponent],
+  imports: [DatePipe, ReactiveFormsModule, ModalComponent],
   templateUrl: './sync-entries-modal.component.html',
   styleUrls: ['./sync-entries-modal.component.css'],
   changeDetection: ChangeDetectionStrategy.OnPush,
@@ -43,41 +47,53 @@ export class SyncEntriesModalComponent implements OnInit {
   public readonly modalId = SyncEntriesModalComponent.MODAL_ID;
   public readonly pageSize = 50;
 
-  public database: Database | null = null;
-  public syncRule: DatabaseSync | null = null;
-  public syncEnabled = false;
+  private readonly fb = inject(NonNullableFormBuilder);
+  private readonly modalService = inject(ModalService);
+  private readonly syncService = inject(SyncService);
+  private readonly destroyRef = inject(DestroyRef);
+  private readonly cancelLoads$ = new Subject<void>();
 
-  public entries: SyncOutEntry[] = [];
-  public statusFilter: SyncOutStatus | '' = '';
-  public offset = 0;
-  public hasNextPage = false;
+  readonly database = signal<Database | null>(null);
+  readonly syncRule = signal<DatabaseSync | null>(null);
+  readonly syncEnabled = signal(false);
+  readonly modalTitle = computed(() => {
+    const rule = this.syncRule();
+    return rule ? `Sync Queue & Backfill: ${rule.name}` : 'Sync Queue & Backfill';
+  });
 
-  public isLoadingEntries = false;
-  public entriesError: string | null = null;
+  readonly entries = signal<SyncOutEntry[]>([]);
+  readonly statusFilter = signal<SyncOutStatus | ''>('');
+  readonly offset = signal(0);
+  readonly hasNextPage = signal(false);
 
-  public backfillForm: FormGroup;
-  public isBackfilling = false;
-  public backfillError: string | null = null;
-  public backfillResult: SyncBackfillResponse | null = null;
-  public hasChanges = false;
+  readonly isLoadingEntries = signal(false);
+  readonly entriesError = signal<string | null>(null);
+
+  public backfillForm = this.fb.group({
+    idstart: new FormControl<string | number | null>('', {
+      validators: [optionalNonNegativeSafeIntValidator],
+    }),
+    retry_failed: [false],
+  });
+  readonly isBackfilling = signal(false);
+  readonly backfillError = signal<string | null>(null);
+  readonly backfillResult = signal<SyncBackfillResponse | null>(null);
+  readonly hasChanges = signal(false);
 
   private loadSeq = 0;
   private backfillSeq = 0;
-  private readonly destroyRef = inject(DestroyRef);
-
-  constructor(
-    private fb: FormBuilder,
-    private modalService: ModalService,
-    private syncService: SyncService,
-    private cdr: ChangeDetectorRef,
-  ) {
-    this.backfillForm = this.fb.group({
-      idstart: ['', [Validators.pattern(/^\d*$/)]],
-      retry_failed: [false],
-    });
-  }
 
   ngOnInit(): void {
+    this.modalService.registerCloseGuard(
+      SyncEntriesModalComponent.MODAL_ID,
+      () => !this.isBackfilling(),
+    );
+    this.destroyRef.onDestroy(() => {
+      this.modalService.unregisterCloseGuard(SyncEntriesModalComponent.MODAL_ID);
+      this.cancelLoads$.next();
+      this.cancelLoads$.complete();
+    });
+
     this.modalService
       .getModalEvents(SyncEntriesModalComponent.MODAL_ID)
       .pipe(takeUntilDestroyed(this.destroyRef))
@@ -87,189 +103,161 @@ export class SyncEntriesModalComponent implements OnInit {
         } else if (event.action === 'close') {
           this.resetState();
         }
-        this.cdr.markForCheck();
       });
   }
 
   private openFromData(data: SyncEntriesModalData): void {
-    this.loadSeq++;
-    this.backfillSeq++;
-    this.database = data.database;
-    this.syncRule = data.syncRule;
-    this.syncEnabled = data.syncEnabled;
-    this.statusFilter = '';
-    this.offset = 0;
-    this.entries = [];
-    this.hasNextPage = false;
-    this.entriesError = null;
-    this.backfillError = null;
-    this.backfillResult = null;
-    this.isBackfilling = false;
-    this.hasChanges = false;
-    this.backfillForm.reset({
-      idstart: '',
-      retry_failed: false,
-    });
+    this.resetState();
+    this.database.set(data.database);
+    this.syncRule.set(data.syncRule);
+    this.syncEnabled.set(data.syncEnabled);
     this.loadEntries();
   }
 
   private resetState(): void {
     this.loadSeq++;
     this.backfillSeq++;
-    this.database = null;
-    this.syncRule = null;
-    this.entries = [];
-    this.entriesError = null;
-    this.backfillError = null;
-    this.backfillResult = null;
-    this.isLoadingEntries = false;
-    this.isBackfilling = false;
+    this.cancelLoads$.next();
+    this.database.set(null);
+    this.syncRule.set(null);
+    this.syncEnabled.set(false);
+    this.entries.set([]);
+    this.statusFilter.set('');
+    this.offset.set(0);
+    this.hasNextPage.set(false);
+    this.isLoadingEntries.set(false);
+    this.entriesError.set(null);
+    this.backfillError.set(null);
+    this.backfillResult.set(null);
+    this.isBackfilling.set(false);
+    this.hasChanges.set(false);
+    this.backfillForm.reset({
+      idstart: '',
+      retry_failed: false,
+    });
   }
 
   loadEntries(): void {
-    if (!this.database || !this.syncRule) return;
+    const db = this.database();
+    const rule = this.syncRule();
+    if (!db || !rule) return;
+
+    this.cancelLoads$.next();
     const seq = ++this.loadSeq;
-    this.isLoadingEntries = true;
-    this.entriesError = null;
-    this.cdr.markForCheck();
+    this.isLoadingEntries.set(true);
+    this.entriesError.set(null);
 
     this.syncService
       .listSyncEntries(
-        this.database.id,
-        this.syncRule.id,
+        db.id,
+        rule.id,
         {
-          status: this.statusFilter,
-          limit: this.pageSize,
-          offset: this.offset,
+          status: this.statusFilter(),
+          limit: this.pageSize + 1,
+          offset: this.offset(),
         },
         { silent: true },
       )
       .pipe(
-        takeUntilDestroyed(this.destroyRef),
-        finalize(() => {
+        takeUntil(this.cancelLoads$),
+        catchInlineHttpError('Failed to load sync entries.', (msg) => {
           if (seq === this.loadSeq) {
-            this.isLoadingEntries = false;
-            this.cdr.markForCheck();
+            this.entries.set([]);
+            this.hasNextPage.set(false);
+            this.entriesError.set(msg);
           }
         }),
+        finalize(() => {
+          if (seq === this.loadSeq) {
+            this.isLoadingEntries.set(false);
+          }
+        }),
+        takeUntilDestroyed(this.destroyRef),
       )
-      .subscribe({
-        next: (rows) => {
-          if (seq !== this.loadSeq) return;
-          this.entries = rows || [];
-          this.hasNextPage = this.entries.length === this.pageSize;
-          this.cdr.markForCheck();
-        },
-        error: (err) => {
-          if (seq !== this.loadSeq) return;
-          extractHttpErrorMessage(err, { fallback: 'Failed to load sync entries.' })
-            .pipe(takeUntilDestroyed(this.destroyRef))
-            .subscribe((msg) => {
-              if (seq !== this.loadSeq) return;
-              this.entriesError = msg;
-              this.cdr.markForCheck();
-            });
-        },
+      .subscribe((rows) => {
+        if (seq !== this.loadSeq) return;
+        const list = rows || [];
+        this.hasNextPage.set(list.length > this.pageSize);
+        this.entries.set(list.slice(0, this.pageSize));
       });
   }
 
-  onStatusFilterChange(): void {
-    this.offset = 0;
+  onStatusFilterChange(nextStatus: SyncOutStatus | ''): void {
+    this.statusFilter.set(nextStatus);
+    this.offset.set(0);
     this.loadEntries();
   }
 
   prevPage(): void {
-    if (this.offset <= 0) return;
-    this.offset = Math.max(0, this.offset - this.pageSize);
+    if (this.offset() <= 0) return;
+    this.offset.update((v) => Math.max(0, v - this.pageSize));
     this.loadEntries();
   }
 
   nextPage(): void {
-    if (!this.hasNextPage) return;
-    this.offset += this.pageSize;
+    if (!this.hasNextPage()) return;
+    this.offset.update((v) => v + this.pageSize);
     this.loadEntries();
   }
 
+  entryTimestamp(item: SyncOutEntry): number | null {
+    return item.status === 'synced' ? item.remote_created_at : item.next_retry_at;
+  }
+
+  statusBadgeClass(status: string): string {
+    return STATUS_BADGE_CLASSES[status] ?? 'badge-neutral';
+  }
+
   onRunBackfill(): void {
-    this.backfillError = null;
-    this.backfillResult = null;
+    this.backfillError.set(null);
+    this.backfillResult.set(null);
     this.backfillForm.markAllAsTouched();
 
-    if (
-      !this.database ||
-      !this.syncRule ||
-      !this.syncEnabled ||
-      this.isBackfilling ||
-      this.backfillForm.invalid
-    ) {
-      this.cdr.markForCheck();
+    const db = this.database();
+    const rule = this.syncRule();
+    if (!db || !rule || !this.syncEnabled() || this.isBackfilling() || this.backfillForm.invalid) {
       return;
     }
 
-    const raw = this.backfillForm.value as {
-      idstart: number | string | null;
-      retry_failed: boolean;
-    };
-
+    const raw = this.backfillForm.getRawValue();
     const opts: SyncBackfillOptions = {
       retry_failed: Boolean(raw.retry_failed),
     };
 
     if (raw.idstart !== null && raw.idstart !== undefined && String(raw.idstart).trim() !== '') {
-      const parsedStart = Number(String(raw.idstart).trim());
-      if (!Number.isInteger(parsedStart) || parsedStart < 0) {
-        this.backfillError = 'Min Entry ID must be a non-negative integer.';
-        this.cdr.markForCheck();
-        return;
-      }
-      opts.idstart = parsedStart;
+      opts.idstart = Number(String(raw.idstart).trim());
     }
 
     const seq = ++this.backfillSeq;
-    this.isBackfilling = true;
-    this.cdr.markForCheck();
+    this.isBackfilling.set(true);
 
     this.syncService
-      .backfillSync(this.database.id, this.syncRule.id, opts, { silent: true })
+      .backfillSync(db.id, rule.id, opts, { silent: true })
       .pipe(
-        takeUntilDestroyed(this.destroyRef),
-        finalize(() => {
+        catchInlineHttpError('Backfill failed.', (msg) => {
           if (seq === this.backfillSeq) {
-            this.isBackfilling = false;
-            this.cdr.markForCheck();
+            this.backfillError.set(msg);
           }
         }),
-      )
-      .subscribe({
-        next: (res) => {
-          if (seq !== this.backfillSeq) return;
-          this.backfillResult = res;
-          if (this.syncRule) {
-            this.syncRule = { ...this.syncRule, sync_cursor_id: res.sync_cursor_id };
+        finalize(() => {
+          if (seq === this.backfillSeq) {
+            this.isBackfilling.set(false);
           }
-          this.hasChanges = true;
-          this.offset = 0;
-          this.loadEntries();
-          this.cdr.markForCheck();
-        },
-        error: (err) => {
-          if (seq !== this.backfillSeq) return;
-          extractHttpErrorMessage(err, { fallback: 'Backfill failed.' })
-            .pipe(takeUntilDestroyed(this.destroyRef))
-            .subscribe((msg) => {
-              if (seq !== this.backfillSeq) return;
-              this.backfillError = msg;
-              this.cdr.markForCheck();
-            });
-        },
+        }),
+        takeUntilDestroyed(this.destroyRef),
+      )
+      .subscribe((res) => {
+        if (seq !== this.backfillSeq) return;
+        this.backfillResult.set(res);
+        this.syncRule.update((cur) => (cur ? { ...cur, sync_cursor_id: res.sync_cursor_id } : cur));
+        this.hasChanges.set(true);
+        this.modalService.emitResult(SyncEntriesModalComponent.MODAL_ID, true);
+        this.offset.set(0);
+        this.loadEntries();
       });
   }
 
   onClose(): void {
-    this.modalService.close(SyncEntriesModalComponent.MODAL_ID, this.hasChanges);
-  }
-
-  trackByEntryId(_index: number, item: SyncOutEntry): number {
-    return item.local_entry_id;
+    this.modalService.close(SyncEntriesModalComponent.MODAL_ID, this.hasChanges());
   }
 }

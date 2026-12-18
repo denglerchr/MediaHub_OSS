@@ -71,22 +71,14 @@ describe('DatabaseSyncsSectionComponent', () => {
 
     fixture = TestBed.createComponent(DatabaseSyncsSectionComponent);
     component = fixture.componentInstance;
-    component.database = db;
-    component.syncEnabled = true;
-    component.ngOnChanges({
-      database: {
-        currentValue: db,
-        previousValue: null,
-        firstChange: true,
-        isFirstChange: () => true,
-      },
-    });
+    fixture.componentRef.setInput('database', db);
+    fixture.componentRef.setInput('syncEnabled', true);
     fixture.detectChanges();
   });
 
   it('loads sync targets, displays test diagnostics, and deletes safely', () => {
     expect(syncSpy.listSyncs).toHaveBeenCalledWith('db1');
-    expect(component.syncRules.length).toBe(1);
+    expect(component.syncRules().length).toBe(1);
 
     syncSpy.testSync.and.returnValue(
       of({
@@ -105,8 +97,8 @@ describe('DatabaseSyncsSectionComponent', () => {
     );
     component.onTestConnection(sampleSync);
     fixture.detectChanges();
-    expect(component.testResults['sync1'].remote_database_name).toBe('CentralDB');
-    expect(component.testResults['sync1'].remote_version).toBe('2.5.0');
+    expect(component.testResults()['sync1'].remote_database_name).toBe('CentralDB');
+    expect(component.testResults()['sync1'].remote_version).toBe('2.5.0');
     expect(fixture.nativeElement.textContent).toContain('Version: 2.5.0');
     expect(fixture.nativeElement.textContent).toContain(
       'Target MediaHub major version (2.5.0) differs',
@@ -116,6 +108,17 @@ describe('DatabaseSyncsSectionComponent', () => {
     syncSpy.deleteSync.and.returnValue(of({ message: 'deleted' }));
     component.onDeleteSync(sampleSync);
     expect(syncSpy.deleteSync).toHaveBeenCalledWith('db1', 'sync1');
-    expect(component.syncRules.length).toBe(0);
+    expect(component.syncRules().length).toBe(0);
+  });
+
+  it('reloads sync rules only when the queue modal emits true', () => {
+    syncSpy.listSyncs.calls.reset();
+    modalSpy.open.and.returnValue(of(null));
+    component.openQueueModal(sampleSync);
+    expect(syncSpy.listSyncs).not.toHaveBeenCalled();
+
+    modalSpy.open.and.returnValue(of(true));
+    component.openQueueModal(sampleSync);
+    expect(syncSpy.listSyncs).toHaveBeenCalledTimes(1);
   });
 });

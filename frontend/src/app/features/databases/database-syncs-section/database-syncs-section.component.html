@@ -1,165 +1,189 @@
 <div class="outbound-section">
-  <div *ngIf="!syncEnabled" class="alert alert-warning left-alert">
-    Outbound Edge &rarr; Central synchronization is globally disabled on this server (<code
-      >sync.allowed_hosts</code
-    >
-    is empty). Existing rules and queue history can still be inspected or deleted.
-  </div>
-
-  <div *ngIf="isLoading && syncRules.length === 0" class="section-state">
-    Loading sync targets...
-  </div>
-
-  <div *ngIf="loadError && !isLoading && syncRules.length === 0" class="alert alert-danger">
-    <span>{{ loadError }}</span>
-    <button
-      type="button"
-      class="btn btn-outline btn-xs"
-      style="margin-left: 0.75rem"
-      (click)="loadSyncs()"
-    >
-      Retry
-    </button>
-  </div>
-
-  <div *ngIf="!isLoading && !loadError && syncRules.length === 0" class="section-empty">
-    <p class="text-muted">No Edge &rarr; Central sync targets configured for this database yet.</p>
-    <button
-      *ngIf="syncEnabled"
-      type="button"
-      class="btn btn-primary btn-sm"
-      (click)="openCreateModal()"
-    >
-      + Add First Sync Target
-    </button>
-  </div>
-
-  <div class="rules-list" *ngIf="syncRules.length > 0">
-    <div *ngFor="let rule of syncRules; trackBy: trackById" class="rule-card">
-      <div class="rule-header">
-        <div class="rule-title-group">
-          <span class="rule-name">{{ rule.name }}</span>
-          <span
-            class="badge"
-            [class.badge-success]="rule.enabled"
-            [class.badge-secondary]="!rule.enabled"
-          >
-            {{ rule.enabled ? 'Enabled' : 'Paused' }}
-          </span>
-          <span class="api-hint mono" *ngIf="rule.api_key_hint">
-            Key: {{ rule.api_key_hint }}
-          </span>
-        </div>
-
-        <div class="rule-actions">
-          <button
-            type="button"
-            class="btn btn-outline btn-xs"
-            (click)="onTestConnection(rule)"
-            [disabled]="!syncEnabled || testingId !== null"
-          >
-            {{ testingId === rule.id ? 'Testing...' : 'Test' }}
-          </button>
-          <button type="button" class="btn btn-outline btn-xs" (click)="openQueueModal(rule)">
-            Queue / Backfill
-          </button>
-          <button
-            type="button"
-            class="btn btn-outline btn-xs"
-            (click)="onToggleEnabled(rule)"
-            [disabled]="!syncEnabled || mutatingId !== null"
-          >
-            {{ rule.enabled ? 'Pause' : 'Enable' }}
-          </button>
-          <button
-            type="button"
-            class="btn btn-secondary btn-xs"
-            (click)="openEditModal(rule)"
-            [disabled]="!syncEnabled || mutatingId === rule.id || testingId === rule.id"
-          >
-            Edit
-          </button>
-          <button
-            type="button"
-            class="btn btn-danger btn-xs"
-            (click)="onDeleteSync(rule)"
-            [disabled]="mutatingId !== null"
-          >
-            Delete
-          </button>
-        </div>
-      </div>
-
-      <div class="rule-target mono">
-        {{ rule.remote_url }} &rarr; DB {{ rule.remote_database_id }}
-      </div>
-
-      <div class="rule-pills">
-        <span class="pill">Filter: {{ formatFilter(rule) }}</span>
-        <span class="pill" *ngIf="staticFieldKeys(rule).length > 0">
-          Static fields: {{ staticFieldKeys(rule).join(', ') }}
-        </span>
-      </div>
-
-      <div class="queue-counters">
-        <span class="counter-pill counter-pending">Pending: {{ rule.pending_count }}</span>
-        <span class="counter-pill counter-progress">In Progress: {{ rule.in_progress_count }}</span>
-        <span class="counter-pill counter-synced">Synced: {{ rule.synced_count }}</span>
-        <span
-          class="counter-pill"
-          [class.counter-failed]="rule.failed_count > 0"
-          [class.counter-neutral]="rule.failed_count === 0"
-        >
-          Failed: {{ rule.failed_count }}
-        </span>
-      </div>
-
-      <!-- Inline Connection Test Diagnostics -->
-      <div
-        *ngIf="testResults[rule.id] as res"
-        class="test-result-box"
-        [class.test-ok]="res.success"
-        [class.test-fail]="!res.success"
+  @if (appInfoLoaded() && !syncEnabled()) {
+    <div class="alert alert-warning alert-left outbound-alert">
+      Outbound Edge &rarr; Central synchronization is globally disabled on this server (<code
+        >sync.allowed_hosts</code
       >
-        <div class="test-result-header">
-          <strong>
-            {{ res.success ? 'Connection Verified' : 'Connection Check Failed' }}
-            ({{ res.latency_ms }} ms)
-          </strong>
-          <button type="button" class="btn-link" (click)="dismissTestResult(rule.id)">
-            Dismiss
-          </button>
-        </div>
-        <div class="test-meta" *ngIf="res.remote_database_name">
-          Target DB: <strong>{{ res.remote_database_name }}</strong>
-          <ng-container *ngIf="res.remote_version">
-            &bull; Version: <strong class="mono">{{ res.remote_version }}</strong>
-          </ng-container>
-          &bull; Can Create: <strong>{{ res.can_create ? 'Yes' : 'No' }}</strong> &bull; Content
-          Type Match:
-          <strong>{{ res.content_type_match ? 'Yes' : 'No' }}</strong>
-        </div>
-        <div *ngIf="res.error" class="text-danger small">{{ res.error }}</div>
-        <ul *ngIf="res.warnings && res.warnings.length > 0" class="warnings-list">
-          <li *ngFor="let w of res.warnings">{{ w }}</li>
-        </ul>
-      </div>
-
-      <div class="rule-status-line" *ngIf="rule.last_synced_at !== null || rule.last_error">
-        <span *ngIf="rule.last_synced_at !== null" class="text-muted">
-          Last synced: {{ rule.last_synced_at | date: 'short' }}
-        </span>
-        <span
-          *ngIf="rule.last_error"
-          [class.text-danger]="isErrorActive(rule)"
-          [class.text-muted]="!isErrorActive(rule)"
-        >
-          {{ isErrorActive(rule) ? 'Active error: ' : 'Previous error: ' }}{{ rule.last_error }}
-          <ng-container *ngIf="rule.last_error_at !== null">
-            ({{ rule.last_error_at | date: 'short' }})
-          </ng-container>
-        </span>
-      </div>
+      is empty). Existing rules and queue history can still be inspected or deleted.
     </div>
-  </div>
+  }
+
+  @if (isLoading() && syncRules().length === 0) {
+    <div class="section-state">Loading sync targets...</div>
+  }
+
+  @if (loadError() && !isLoading() && syncRules().length === 0) {
+    <div class="alert alert-danger">
+      <span>{{ loadError() }}</span>
+      <button type="button" class="btn btn-outline btn-xs alert-retry-btn" (click)="loadSyncs()">
+        Retry
+      </button>
+    </div>
+  }
+
+  @if (!isLoading() && !loadError() && syncRules().length === 0) {
+    <div class="section-empty">
+      <p class="text-muted">
+        No Edge &rarr; Central sync targets configured for this database yet.
+      </p>
+      @if (syncEnabled()) {
+        <button type="button" class="btn btn-primary btn-sm" (click)="openCreateModal()">
+          + Add First Sync Target
+        </button>
+      }
+    </div>
+  }
+
+  @if (rows().length > 0) {
+    <div class="rules-list">
+      @for (row of rows(); track row.rule.id) {
+        <div class="rule-card">
+          <div class="rule-header">
+            <div class="rule-title-group">
+              <span class="rule-name">{{ row.rule.name }}</span>
+              <span
+                class="badge"
+                [class.badge-success]="row.rule.enabled"
+                [class.badge-secondary]="!row.rule.enabled"
+              >
+                {{ row.rule.enabled ? 'Enabled' : 'Paused' }}
+              </span>
+              @if (row.rule.api_key_hint) {
+                <span class="api-hint mono">Key: {{ row.rule.api_key_hint }}</span>
+              }
+            </div>
+
+            <div class="rule-actions">
+              <button
+                type="button"
+                class="btn btn-outline btn-xs"
+                (click)="onTestConnection(row.rule)"
+                [disabled]="!syncEnabled() || testingId() !== null || mutatingId() === row.rule.id"
+              >
+                {{ testingId() === row.rule.id ? 'Testing...' : 'Test' }}
+              </button>
+              <button
+                type="button"
+                class="btn btn-outline btn-xs"
+                (click)="openQueueModal(row.rule)"
+              >
+                Queue / Backfill
+              </button>
+              <button
+                type="button"
+                class="btn btn-outline btn-xs"
+                (click)="onToggleEnabled(row.rule)"
+                [disabled]="!syncEnabled() || mutatingId() !== null || testingId() === row.rule.id"
+              >
+                {{ row.rule.enabled ? 'Pause' : 'Enable' }}
+              </button>
+              <button
+                type="button"
+                class="btn btn-secondary btn-xs"
+                (click)="openEditModal(row.rule)"
+                [disabled]="
+                  !syncEnabled() || mutatingId() === row.rule.id || testingId() === row.rule.id
+                "
+              >
+                Edit
+              </button>
+              <button
+                type="button"
+                class="btn btn-danger btn-xs"
+                (click)="onDeleteSync(row.rule)"
+                [disabled]="mutatingId() !== null || testingId() === row.rule.id"
+              >
+                Delete
+              </button>
+            </div>
+          </div>
+
+          <div class="rule-target mono">
+            {{ row.rule.remote_url }} &rarr; DB {{ row.rule.remote_database_id }}
+          </div>
+
+          <div class="rule-pills">
+            <span class="pill">Filter: {{ row.filterText }}</span>
+            @if (row.staticKeysLabel) {
+              <span class="pill">Static fields: {{ row.staticKeysLabel }}</span>
+            }
+          </div>
+
+          <div class="queue-counters">
+            <span class="counter-pill counter-pending">Pending: {{ row.rule.pending_count }}</span>
+            <span class="counter-pill counter-progress">
+              In Progress: {{ row.rule.in_progress_count }}
+            </span>
+            <span class="counter-pill counter-synced">Synced: {{ row.rule.synced_count }}</span>
+            <span
+              class="counter-pill"
+              [class.counter-failed]="row.rule.failed_count > 0"
+              [class.counter-neutral]="row.rule.failed_count === 0"
+            >
+              Failed: {{ row.rule.failed_count }}
+            </span>
+          </div>
+
+          <!-- Inline Connection Test Diagnostics -->
+          @if (row.testResult; as res) {
+            <div
+              class="test-result-box"
+              [class.test-ok]="res.success"
+              [class.test-fail]="!res.success"
+            >
+              <div class="test-result-header">
+                <strong>
+                  {{ res.success ? 'Connection Verified' : 'Connection Check Failed' }}
+                  ({{ res.latency_ms }} ms)
+                </strong>
+                <button type="button" class="btn-link" (click)="dismissTestResult(row.rule.id)">
+                  Dismiss
+                </button>
+              </div>
+              @if (res.remote_database_name) {
+                <div class="test-meta">
+                  Target DB: <strong>{{ res.remote_database_name }}</strong>
+                  @if (res.remote_version) {
+                    &bull; Version: <strong class="mono">{{ res.remote_version }}</strong>
+                  }
+                  &bull; Can Create: <strong>{{ res.can_create ? 'Yes' : 'No' }}</strong> &bull;
+                  Content Type Match:
+                  <strong>{{ res.content_type_match ? 'Yes' : 'No' }}</strong>
+                </div>
+              }
+              @if (res.error) {
+                <div class="text-danger small">{{ res.error }}</div>
+              }
+              @if (res.warnings && res.warnings.length > 0) {
+                <ul class="warnings-list">
+                  @for (w of res.warnings; track w) {
+                    <li>{{ w }}</li>
+                  }
+                </ul>
+              }
+            </div>
+          }
+
+          @if (row.rule.last_synced_at !== null || row.rule.last_error) {
+            <div class="rule-status-line">
+              @if (row.rule.last_synced_at !== null) {
+                <span class="text-muted">
+                  Last synced: {{ row.rule.last_synced_at | date: 'short' }}
+                </span>
+              }
+              @if (row.rule.last_error) {
+                <span [class.text-danger]="row.errorActive" [class.text-muted]="!row.errorActive">
+                  {{ row.errorActive ? 'Active error: ' : 'Previous error: '
+                  }}{{ row.rule.last_error }}
+                  @if (row.rule.last_error_at !== null) {
+                    ({{ row.rule.last_error_at | date: 'short' }})
+                  }
+                </span>
+              }
+            </div>
+          }
+        </div>
+      }
+    </div>
+  }
 </div>

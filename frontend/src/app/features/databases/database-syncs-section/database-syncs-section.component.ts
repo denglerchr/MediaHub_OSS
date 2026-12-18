@@ -1,18 +1,27 @@
-import { CommonModule } from '@angular/common';
+import { DatePipe } from '@angular/common';
 import {
   ChangeDetectionStrategy,
-  ChangeDetectorRef,
   Component,
   DestroyRef,
-  EventEmitter,
-  Input,
-  OnChanges,
-  Output,
-  SimpleChanges,
+  computed,
+  effect,
   inject,
+  input,
+  output,
+  signal,
 } from '@angular/core';
-import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
-import { filter, finalize } from 'rxjs/operators';
+import { takeUntilDestroyed, toObservable } from '@angular/core/rxjs-interop';
+import { EMPTY, Subject } from 'rxjs';
+import {
+  catchError,
+  distinctUntilChanged,
+  filter,
+  finalize,
+  map,
+  startWith,
+  switchMap,
+  tap,
+} from 'rxjs/operators';
 import {
   ConfirmationModalData,
   Database,
@@ -23,6 +32,7 @@ import { ModalService } from '../../../core/services/modal.service';
 import { NotificationService } from '../../../core/services/notification.service';
 import { SyncService } from '../../../core/services/sync.service';
 import { summarizeFilter } from '../../../shared/components/filter-group-editor/filter-group.utils';
+import { isOutboundErrorActive } from '../../../shared/utils/validation';
 import { SyncEntriesModalComponent } from '../sync-entries-modal/sync-entries-modal.component';
 import { SyncModalComponent } from '../sync-modal/sync-modal.component';
 
@@ -33,178 +43,213 @@ export interface SyncsSummary {
   failed: number;
 }
 
+export interface SyncRowView {
+  rule: DatabaseSync;
+  filterText: string;
+  staticKeysLabel: string;
+  errorActive: boolean;
+  testResult: SyncTestResult | null;
+}
+
 @Component({
   selector: 'app-database-syncs-section',
   standalone: true,
-  imports: [CommonModule],
+  imports: [DatePipe],
   templateUrl: './database-syncs-section.component.html',
-  styleUrls: ['./database-syncs-section.component.css'],
+  styleUrls: ['../shared/outbound-section.css', './database-syncs-section.component.css'],
   changeDetection: ChangeDetectionStrategy.OnPush,
 })
-export class DatabaseSyncsSectionComponent implements OnChanges {
-  @Input() database: Database | null = null;
-  @Input() syncEnabled = false;
+export class DatabaseSyncsSectionComponent {
+  readonly database = input<Database | null>(null);
+  readonly syncEnabled = input(false);
+  readonly appInfoLoaded = input(true);
+  readonly summaryChange = output<SyncsSummary>();
 
-  @Output() summaryChange = new EventEmitter<SyncsSummary>();
-
-  public syncRules: DatabaseSync[] = [];
-  public isLoading = false;
-  public loadError: string | null = null;
-  public mutatingId: string | null = null;
-  public testingId: string | null = null;
-  public testResults: Record<string, SyncTestResult> = {};
-
-  private loadedDbId: string | null = null;
-  private loadSeq = 0;
+  private readonly syncService = inject(SyncService);
+  private readonly modalService = inject(ModalService);
+  private readonly notificationService = inject(NotificationService);
   private readonly destroyRef = inject(DestroyRef);
 
-  constructor(
-    private syncService: SyncService,
-    private modalService: ModalService,
-    private notificationService: NotificationService,
-    private cdr: ChangeDetectorRef,
-  ) {}
+  readonly syncRules = signal<DatabaseSync[]>([]);
+  readonly isLoading = signal(false);
+  readonly loadError = signal<string | null>(null);
+  readonly mutatingId = signal<string | null>(null);
+  readonly testingId = signal<string | null>(null);
+  readonly testResults = signal<Record<string, SyncTestResult>>({});
 
-  ngOnChanges(changes: SimpleChanges): void {
-    if (changes['database']) {
-      const nextId = this.database?.id ?? null;
-      if (nextId !== this.loadedDbId) {
-        this.loadedDbId = nextId;
-        this.loadSeq++;
-        this.syncRules = [];
-        this.loadError = null;
-        this.mutatingId = null;
-        this.testingId = null;
-        this.testResults = {};
-        if (nextId) {
-          this.loadSyncs();
-        } else {
-          this.isLoading = false;
-          this.emitSummary();
-        }
-      }
-    }
+  readonly rows = computed<SyncRowView[]>(() => {
+    const results = this.testResults();
+    return this.syncRules().map((rule) => ({
+      rule,
+      filterText: summarizeFilter(rule.filter, 'All ready entries'),
+      staticKeysLabel: Object.keys(rule.static_fields || {}).join(', '),
+      errorActive: isOutboundErrorActive(rule.last_error, rule.last_error_at, rule.last_synced_at),
+      testResult: results[rule.id] ?? null,
+    }));
+  });
+
+  readonly summary = computed<SyncsSummary>(() => {
+    const rules = this.syncRules();
+    return {
+      total: rules.length,
+      active: rules.filter((s) => s.enabled).length,
+      pending: rules.reduce(
+        (sum, s) => sum + (s.pending_count || 0) + (s.in_progress_count || 0),
+        0,
+      ),
+      failed: rules.reduce((sum, s) => sum + (s.failed_count || 0), 0),
+    };
+  });
+
+  private readonly refresh$ = new Subject<void>();
+  private mutationSeq = 0;
+  private testSeq = 0;
+
+  constructor() {
+    effect(() => {
+      this.summaryChange.emit(this.summary());
+    });
+
+    toObservable(this.database)
+      .pipe(
+        map((db) => db?.id ?? null),
+        distinctUntilChanged(),
+        tap(() => {
+          this.mutationSeq++;
+          this.testSeq++;
+          this.loadError.set(null);
+          this.mutatingId.set(null);
+          this.testingId.set(null);
+          this.testResults.set({});
+          this.syncRules.set([]);
+        }),
+        switchMap((dbId) => {
+          if (!dbId) {
+            this.isLoading.set(false);
+            return EMPTY;
+          }
+          return this.refresh$.pipe(
+            startWith(undefined),
+            switchMap(() => {
+              this.isLoading.set(true);
+              this.loadError.set(null);
+              return this.syncService.listSyncs(dbId).pipe(
+                tap((rules) => this.syncRules.set(rules || [])),
+                catchError(() => {
+                  this.loadError.set('Failed to load sync targets.');
+                  return EMPTY;
+                }),
+                finalize(() => this.isLoading.set(false)),
+              );
+            }),
+          );
+        }),
+        takeUntilDestroyed(this.destroyRef),
+      )
+      .subscribe();
   }
 
   public loadSyncs(): void {
-    if (!this.database) return;
-    const dbId = this.database.id;
-    const seq = ++this.loadSeq;
-    this.isLoading = true;
-    this.loadError = null;
-    this.cdr.markForCheck();
-
-    this.syncService
-      .listSyncs(dbId)
-      .pipe(
-        takeUntilDestroyed(this.destroyRef),
-        finalize(() => {
-          if (seq === this.loadSeq) {
-            this.isLoading = false;
-            this.cdr.markForCheck();
-          }
-        }),
-      )
-      .subscribe({
-        next: (rules) => {
-          if (seq !== this.loadSeq || this.database?.id !== dbId) return;
-          this.syncRules = rules || [];
-          this.emitSummary();
-          this.cdr.markForCheck();
-        },
-        error: () => {
-          if (seq !== this.loadSeq || this.database?.id !== dbId) return;
-          this.loadError = 'Failed to load sync targets.';
-          this.cdr.markForCheck();
-        },
-      });
+    if (!this.database()) return;
+    this.refresh$.next();
   }
 
   public openCreateModal(): void {
-    if (!this.database || !this.syncEnabled) return;
+    const db = this.database();
+    if (!db || !this.syncEnabled()) return;
     this.modalService
-      .open(SyncModalComponent.MODAL_ID, { database: this.database })
-      .pipe(filter(Boolean), takeUntilDestroyed(this.destroyRef))
+      .open(SyncModalComponent.MODAL_ID, { database: db })
+      .pipe(
+        filter((result) => Boolean(result) && this.database()?.id === db.id),
+        takeUntilDestroyed(this.destroyRef),
+      )
       .subscribe(() => {
         this.loadSyncs();
       });
   }
 
   public openEditModal(rule: DatabaseSync): void {
-    if (!this.database || !this.syncEnabled) return;
+    const db = this.database();
+    if (!db || !this.syncEnabled()) return;
     this.modalService
-      .open(SyncModalComponent.MODAL_ID, { database: this.database, syncRule: rule })
-      .pipe(filter(Boolean), takeUntilDestroyed(this.destroyRef))
+      .open(SyncModalComponent.MODAL_ID, { database: db, syncRule: rule })
+      .pipe(
+        filter((result) => Boolean(result) && this.database()?.id === db.id),
+        takeUntilDestroyed(this.destroyRef),
+      )
       .subscribe(() => {
-        delete this.testResults[rule.id];
+        this.dismissTestResult(rule.id);
         this.loadSyncs();
       });
   }
 
   public openQueueModal(rule: DatabaseSync): void {
-    if (!this.database) return;
+    const db = this.database();
+    if (!db) return;
     this.modalService
       .open(SyncEntriesModalComponent.MODAL_ID, {
-        database: this.database,
+        database: db,
         syncRule: rule,
-        syncEnabled: this.syncEnabled,
+        syncEnabled: this.syncEnabled(),
       })
-      .pipe(takeUntilDestroyed(this.destroyRef))
-      .subscribe((result) => {
-        if (result !== false) {
-          this.loadSyncs();
-        }
+      .pipe(
+        filter((result) => result === true && this.database()?.id === db.id),
+        takeUntilDestroyed(this.destroyRef),
+      )
+      .subscribe(() => {
+        this.loadSyncs();
       });
   }
 
   public onToggleEnabled(rule: DatabaseSync): void {
-    if (!this.database || !this.syncEnabled || this.mutatingId) return;
-    const dbId = this.database.id;
-    this.mutatingId = rule.id;
-    this.cdr.markForCheck();
+    const db = this.database();
+    if (!db || !this.syncEnabled() || this.mutatingId()) return;
+    const dbId = db.id;
+    const seq = ++this.mutationSeq;
+    this.mutatingId.set(rule.id);
 
     this.syncService
       .updateSync(dbId, rule.id, { enabled: !rule.enabled })
       .pipe(
         takeUntilDestroyed(this.destroyRef),
         finalize(() => {
-          if (this.database?.id === dbId && this.mutatingId === rule.id) {
-            this.mutatingId = null;
-            this.cdr.markForCheck();
+          if (seq === this.mutationSeq && this.mutatingId() === rule.id) {
+            this.mutatingId.set(null);
           }
         }),
       )
       .subscribe({
         next: (updated) => {
-          if (this.database?.id !== dbId) return;
-          this.syncRules = this.syncRules.map((item) => (item.id === updated.id ? updated : item));
-          this.emitSummary();
+          if (seq !== this.mutationSeq || this.database()?.id !== dbId) return;
+          this.syncRules.update((items) =>
+            items.map((item) => (item.id === updated.id ? updated : item)),
+          );
         },
         error: () => {},
       });
   }
 
   public onTestConnection(rule: DatabaseSync): void {
-    if (!this.database || !this.syncEnabled || this.testingId) return;
-    const dbId = this.database.id;
-    this.testingId = rule.id;
-    this.cdr.markForCheck();
+    const db = this.database();
+    if (!db || !this.syncEnabled() || this.testingId()) return;
+    const dbId = db.id;
+    const seq = ++this.testSeq;
+    this.testingId.set(rule.id);
 
     this.syncService
       .testSync(dbId, rule.id)
       .pipe(
         takeUntilDestroyed(this.destroyRef),
         finalize(() => {
-          if (this.database?.id === dbId && this.testingId === rule.id) {
-            this.testingId = null;
-            this.cdr.markForCheck();
+          if (seq === this.testSeq && this.testingId() === rule.id) {
+            this.testingId.set(null);
           }
         }),
       )
       .subscribe({
         next: (res) => {
-          if (this.database?.id !== dbId) return;
-          this.testResults = { ...this.testResults, [rule.id]: res };
+          if (seq !== this.testSeq || this.database()?.id !== dbId) return;
+          this.testResults.update((prev) => ({ ...prev, [rule.id]: res }));
           if (res.success) {
             this.notificationService.showSuccess(
               `Sync target '${rule.name}' connected to '${res.remote_database_name}' (${res.latency_ms} ms).`,
@@ -220,14 +265,19 @@ export class DatabaseSyncsSectionComponent implements OnChanges {
   }
 
   public dismissTestResult(syncId: string): void {
-    const copy = { ...this.testResults };
-    delete copy[syncId];
-    this.testResults = copy;
+    if (!(syncId in this.testResults())) return;
+    this.testResults.update((prev) => {
+      const copy = { ...prev };
+      delete copy[syncId];
+      return copy;
+    });
   }
 
   public onDeleteSync(rule: DatabaseSync): void {
-    if (!this.database || this.mutatingId) return;
-    const dbId = this.database.id;
+    const db = this.database();
+    if (!db || this.mutatingId()) return;
+    const dbId = db.id;
+    const seq = ++this.mutationSeq;
 
     const modalData: ConfirmationModalData = {
       title: 'Delete Sync Target',
@@ -237,61 +287,30 @@ export class DatabaseSyncsSectionComponent implements OnChanges {
 
     this.modalService
       .confirm(modalData)
-      .pipe(filter(Boolean), takeUntilDestroyed(this.destroyRef))
-      .subscribe(() => {
-        this.mutatingId = rule.id;
-        this.cdr.markForCheck();
-
-        this.syncService
-          .deleteSync(dbId, rule.id)
-          .pipe(
-            takeUntilDestroyed(this.destroyRef),
+      .pipe(
+        filter(
+          (confirmed) =>
+            Boolean(confirmed) && seq === this.mutationSeq && this.database()?.id === dbId,
+        ),
+        switchMap(() => {
+          this.mutatingId.set(rule.id);
+          return this.syncService.deleteSync(dbId, rule.id).pipe(
             finalize(() => {
-              if (this.database?.id === dbId && this.mutatingId === rule.id) {
-                this.mutatingId = null;
-                this.cdr.markForCheck();
+              if (seq === this.mutationSeq && this.mutatingId() === rule.id) {
+                this.mutatingId.set(null);
               }
             }),
-          )
-          .subscribe({
-            next: () => {
-              if (this.database?.id !== dbId) return;
-              this.dismissTestResult(rule.id);
-              this.syncRules = this.syncRules.filter((item) => item.id !== rule.id);
-              this.emitSummary();
-            },
-            error: () => {},
-          });
+          );
+        }),
+        takeUntilDestroyed(this.destroyRef),
+      )
+      .subscribe({
+        next: () => {
+          if (seq !== this.mutationSeq || this.database()?.id !== dbId) return;
+          this.dismissTestResult(rule.id);
+          this.syncRules.update((items) => items.filter((item) => item.id !== rule.id));
+        },
+        error: () => {},
       });
-  }
-
-  public formatFilter(rule: DatabaseSync): string {
-    return summarizeFilter(rule.filter);
-  }
-
-  public staticFieldKeys(rule: DatabaseSync): string[] {
-    return Object.keys(rule.static_fields || {});
-  }
-
-  public isErrorActive(rule: DatabaseSync): boolean {
-    if (!rule.last_error) return false;
-    if (rule.last_error_at === null) return true;
-    if (rule.last_synced_at === null) return true;
-    return rule.last_error_at >= rule.last_synced_at;
-  }
-
-  private emitSummary(): void {
-    const total = this.syncRules.length;
-    const active = this.syncRules.filter((s) => s.enabled).length;
-    const pending = this.syncRules.reduce(
-      (sum, s) => sum + (s.pending_count || 0) + (s.in_progress_count || 0),
-      0,
-    );
-    const failed = this.syncRules.reduce((sum, s) => sum + (s.failed_count || 0), 0);
-    this.summaryChange.emit({ total, active, pending, failed });
-  }
-
-  trackById(_index: number, item: DatabaseSync): string {
-    return item.id;
   }
 }

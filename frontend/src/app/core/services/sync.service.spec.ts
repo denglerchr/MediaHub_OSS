@@ -1,5 +1,6 @@
 import { TestBed } from '@angular/core/testing';
-import { HttpClientTestingModule, HttpTestingController } from '@angular/common/http/testing';
+import { provideHttpClient } from '@angular/common/http';
+import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
 import { SyncService } from './sync.service';
 import { NotificationService } from './notification.service';
 import { DatabaseSync } from '../models';
@@ -38,8 +39,12 @@ describe('SyncService', () => {
     ]);
 
     TestBed.configureTestingModule({
-      imports: [HttpClientTestingModule],
-      providers: [SyncService, { provide: NotificationService, useValue: notificationSpy }],
+      providers: [
+        provideHttpClient(),
+        provideHttpClientTesting(),
+        SyncService,
+        { provide: NotificationService, useValue: notificationSpy },
+      ],
     });
 
     service = TestBed.inject(SyncService);
@@ -98,5 +103,94 @@ describe('SyncService', () => {
     );
     expect(entriesReq.request.method).toBe('GET');
     entriesReq.flush([]);
+  });
+
+  it('supports getSync, createSync toast variants, updateSync, testSync, deleteSync, and silent errors', () => {
+    service.getSync('db1', 'sync1').subscribe((rule) => {
+      expect(rule.id).toBe('sync1');
+    });
+    const getReq = httpMock.expectOne('/api/database/db1/sync/sync1');
+    expect(getReq.request.method).toBe('GET');
+    getReq.flush(sampleSync);
+
+    service
+      .createSync('db1', {
+        name: 'Disabled Backfill',
+        remote_url: 'https://central.internal',
+        remote_database_id: '01CENTRAL00000000000000001',
+        api_key: 'srv_secret',
+        enabled: false,
+        backfill: true,
+      })
+      .subscribe();
+    httpMock.expectOne('/api/database/db1/sync').flush({
+      ...sampleSync,
+      name: 'Disabled Backfill',
+      enabled: false,
+    });
+    expect(notificationSpy.showSuccess).toHaveBeenCalledWith(
+      "Sync target 'Disabled Backfill' created (backfill scheduled once enabled).",
+    );
+
+    service
+      .createSync('db1', {
+        name: 'Forward Only',
+        remote_url: 'https://central.internal',
+        remote_database_id: '01CENTRAL00000000000000001',
+        api_key: 'srv_secret',
+        backfill: false,
+      })
+      .subscribe();
+    httpMock
+      .expectOne('/api/database/db1/sync')
+      .flush({ ...sampleSync, name: 'Forward Only', enabled: true });
+    expect(notificationSpy.showSuccess).toHaveBeenCalledWith("Sync target 'Forward Only' created.");
+
+    service.updateSync('db1', 'sync1', { enabled: false, filter: null }).subscribe();
+    const patchReq = httpMock.expectOne('/api/database/db1/sync/sync1');
+    expect(patchReq.request.method).toBe('PATCH');
+    expect(patchReq.request.body).toEqual({ enabled: false, filter: null });
+    patchReq.flush({ ...sampleSync, enabled: false });
+    expect(notificationSpy.showSuccess).toHaveBeenCalledWith(
+      "Sync target 'Central Archive' updated.",
+    );
+
+    service.testSync('db1', 'sync1').subscribe((res) => {
+      expect(res.success).toBeTrue();
+    });
+    const testReq = httpMock.expectOne('/api/database/db1/sync/sync1/test');
+    expect(testReq.request.method).toBe('POST');
+    testReq.flush({
+      success: true,
+      latency_ms: 14,
+      remote_database_name: 'Central',
+      can_create: true,
+      content_type_match: true,
+      warnings: [],
+      error: '',
+    });
+
+    service.deleteSync('db1', 'sync1').subscribe();
+    const delReq = httpMock.expectOne('/api/database/db1/sync/sync1');
+    expect(delReq.request.method).toBe('DELETE');
+    delReq.flush({ message: 'deleted' });
+    expect(notificationSpy.showSuccess).toHaveBeenCalledWith('Sync target deleted.');
+
+    service
+      .createSync(
+        'db1',
+        {
+          name: 'Bad',
+          remote_url: 'http://bad',
+          remote_database_id: '01CENTRAL00000000000000001',
+          api_key: 'srv_secret',
+        },
+        { silent: true },
+      )
+      .subscribe({ error: () => {} });
+    httpMock
+      .expectOne('/api/database/db1/sync')
+      .flush({ error: 'blocked' }, { status: 400, statusText: 'Bad Request' });
+    expect(notificationSpy.showError).not.toHaveBeenCalled();
   });
 });

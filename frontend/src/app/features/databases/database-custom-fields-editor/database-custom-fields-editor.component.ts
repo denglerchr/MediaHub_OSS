@@ -1,8 +1,16 @@
-import { CommonModule } from '@angular/common';
-import { Component, DestroyRef, Input, OnChanges, SimpleChanges, inject } from '@angular/core';
+import {
+  ChangeDetectionStrategy,
+  Component,
+  DestroyRef,
+  Input,
+  OnChanges,
+  SimpleChanges,
+  inject,
+  signal,
+} from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { FormsModule } from '@angular/forms';
-import { filter, finalize } from 'rxjs/operators';
+import { filter, finalize, switchMap } from 'rxjs/operators';
 import {
   ConfirmationModalData,
   CustomField,
@@ -17,45 +25,85 @@ import { validateCustomFieldName } from '../../../shared/utils/validation';
 @Component({
   selector: 'app-database-custom-fields-editor',
   standalone: true,
-  imports: [CommonModule, FormsModule],
+  imports: [FormsModule],
   templateUrl: './database-custom-fields-editor.component.html',
   styleUrls: ['./database-custom-fields-editor.component.css'],
+  changeDetection: ChangeDetectionStrategy.OnPush,
 })
 export class DatabaseCustomFieldsEditorComponent implements OnChanges {
-  @Input() database!: Database;
-  @Input() canAdmin = false;
-  @Input() embedded = false;
+  private readonly databaseService = inject(DatabaseService);
+  private readonly modalService = inject(ModalService);
+  private readonly notificationService = inject(NotificationService);
+  private readonly destroyRef = inject(DestroyRef);
+
+  private readonly _database = signal<Database | undefined>(undefined);
+  private readonly _canAdmin = signal(false);
+  private readonly _embedded = signal(false);
+
+  @Input()
+  get database(): Database | undefined {
+    return this._database();
+  }
+  set database(val: Database | undefined) {
+    this._database.set(val);
+  }
+
+  @Input()
+  get canAdmin(): boolean {
+    return this._canAdmin();
+  }
+  set canAdmin(val: boolean) {
+    this._canAdmin.set(val);
+  }
+
+  @Input()
+  get embedded(): boolean {
+    return this._embedded();
+  }
+  set embedded(val: boolean) {
+    this._embedded.set(val);
+  }
 
   public newFieldName = '';
   public newFieldType: CustomFieldType = 'TEXT';
   public newFieldIsIndexed = true;
 
-  public editingFieldId: number | null = null;
+  private readonly _editingFieldId = signal<number | null>(null);
+  get editingFieldId(): number | null {
+    return this._editingFieldId();
+  }
+  set editingFieldId(val: number | null) {
+    this._editingFieldId.set(val);
+  }
+
   public editingFieldName = '';
   public editingFieldIsIndexed = false;
 
-  public isMutatingField = false;
+  private readonly _isMutatingField = signal(false);
+  get isMutatingField(): boolean {
+    return this._isMutatingField();
+  }
+  set isMutatingField(val: boolean) {
+    this._isMutatingField.set(val);
+  }
 
-  private readonly destroyRef = inject(DestroyRef);
-
-  constructor(
-    private databaseService: DatabaseService,
-    private modalService: ModalService,
-    private notificationService: NotificationService,
-  ) {}
+  private mutationSeq = 0;
 
   ngOnChanges(changes: SimpleChanges): void {
     if (
       changes['database'] &&
+      !changes['database'].firstChange &&
       changes['database'].previousValue?.id !== changes['database'].currentValue?.id
     ) {
-      this.editingFieldId = null;
+      this.mutationSeq++;
+      this._isMutatingField.set(false);
+      this._editingFieldId.set(null);
       this.newFieldName = '';
       this.newFieldType = 'TEXT';
-      this.newFieldIsIndexed = false;
+      this.newFieldIsIndexed = true;
     }
     if (!this.canAdmin) {
-      this.editingFieldId = null;
+      this._editingFieldId.set(null);
     }
   }
 
@@ -78,7 +126,8 @@ export class DatabaseCustomFieldsEditorComponent implements OnChanges {
       return;
     }
 
-    this.isMutatingField = true;
+    const seq = ++this.mutationSeq;
+    this._isMutatingField.set(true);
     const targetDbId = this.database.id;
     const newField: CustomField = {
       name: trimmedName,
@@ -90,7 +139,11 @@ export class DatabaseCustomFieldsEditorComponent implements OnChanges {
       .addCustomField(targetDbId, newField)
       .pipe(
         takeUntilDestroyed(this.destroyRef),
-        finalize(() => (this.isMutatingField = false)),
+        finalize(() => {
+          if (seq === this.mutationSeq) {
+            this._isMutatingField.set(false);
+          }
+        }),
       )
       .subscribe({
         next: () => {
@@ -107,13 +160,13 @@ export class DatabaseCustomFieldsEditorComponent implements OnChanges {
 
   onStartEditField(field: CustomField): void {
     if (field.id === undefined) return;
-    this.editingFieldId = field.id;
+    this._editingFieldId.set(field.id);
     this.editingFieldName = field.name;
     this.editingFieldIsIndexed = field.is_indexed || false;
   }
 
   onCancelEditField(): void {
-    this.editingFieldId = null;
+    this._editingFieldId.set(null);
   }
 
   onSaveField(fieldId: number): void {
@@ -128,14 +181,17 @@ export class DatabaseCustomFieldsEditorComponent implements OnChanges {
       return;
     }
 
-    this.isMutatingField = true;
+    const seq = ++this.mutationSeq;
+    this._isMutatingField.set(true);
     const targetDbId = this.database.id;
     this.databaseService
       .updateCustomField(targetDbId, fieldId, trimmedName, this.editingFieldIsIndexed)
       .pipe(
         takeUntilDestroyed(this.destroyRef),
         finalize(() => {
-          this.isMutatingField = false;
+          if (seq === this.mutationSeq) {
+            this._isMutatingField.set(false);
+          }
         }),
       )
       .subscribe({
@@ -143,7 +199,7 @@ export class DatabaseCustomFieldsEditorComponent implements OnChanges {
           if (this.database?.id !== targetDbId || this.editingFieldId !== fieldId) {
             return;
           }
-          this.editingFieldId = null;
+          this._editingFieldId.set(null);
         },
         error: () => {},
       });
@@ -163,24 +219,26 @@ export class DatabaseCustomFieldsEditorComponent implements OnChanges {
       message: `This action will permanently delete the custom field '${field.name}' from database '${dbName}' and discard all entry data stored under this field. This action cannot be undone.`,
     };
 
+    let seq = 0;
     this.modalService
       .confirm(modalData)
-      .pipe(filter(Boolean), takeUntilDestroyed(this.destroyRef))
-      .subscribe(() => {
-        this.isMutatingField = true;
-        this.databaseService
-          .deleteCustomField(dbId, fieldId)
-          .pipe(
-            takeUntilDestroyed(this.destroyRef),
-            finalize(() => (this.isMutatingField = false)),
-          )
-          .subscribe({
-            error: () => {},
-          });
+      .pipe(
+        filter((confirmed): confirmed is true => Boolean(confirmed) && this.database?.id === dbId),
+        switchMap(() => {
+          seq = ++this.mutationSeq;
+          this._isMutatingField.set(true);
+          return this.databaseService.deleteCustomField(dbId, fieldId).pipe(
+            finalize(() => {
+              if (seq === this.mutationSeq) {
+                this._isMutatingField.set(false);
+              }
+            }),
+          );
+        }),
+        takeUntilDestroyed(this.destroyRef),
+      )
+      .subscribe({
+        error: () => {},
       });
-  }
-
-  trackByFieldId(index: number, field: CustomField): number | string {
-    return field.id ?? field.name;
   }
 }
