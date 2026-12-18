@@ -30,7 +30,9 @@ type mockMediaConverter struct {
 	convertStreamToFileFunc func(ctx context.Context, inputData io.ReadSeeker, inputMimeType string, opts media.ConversionOptions) (*os.File, error)
 }
 
-func (m *mockMediaConverter) GetOutputMimeTypes(contentType string) []string {
+func (m *mockMediaConverter) IsFFmpegAvailable() bool { return true }
+
+func (m *mockMediaConverter) GetOutputMimeTypes(mediaType repo.MediaType) []string {
 	return []string{"image/jpeg"}
 }
 func (m *mockMediaConverter) CanCreatePreview(inputMimeType string) bool {
@@ -80,11 +82,11 @@ func (m *mockMediaConverter) ConvertFile(ctx context.Context, inputPath string, 
 	_, err = io.Copy(out, in)
 	return err
 }
-func (m *mockMediaConverter) ReadMediaFieldsFromStream(ctx context.Context, inputData io.ReadSeeker, contentType string) (map[string]any, error) {
-	return map[string]any{"width": 800, "height": 600}, nil
+func (m *mockMediaConverter) ReadMediaFieldsFromStream(ctx context.Context, inputData io.ReadSeeker, mediaType repo.MediaType) (repo.MediaFields, error) {
+	return repo.MediaFields{Width: 800, Height: 600}, nil
 }
-func (m *mockMediaConverter) ReadMediaFieldsFromFile(ctx context.Context, filepath string, contentType string) (map[string]any, error) {
-	return map[string]any{"width": 800, "height": 600}, nil
+func (m *mockMediaConverter) ReadMediaFieldsFromFile(ctx context.Context, filepath string, mediaType repo.MediaType) (repo.MediaFields, error) {
+	return repo.MediaFields{Width: 800, Height: 600}, nil
 }
 func (m *mockMediaConverter) CreatePreviewFromStream(ctx context.Context, inputData io.ReadSeeker, outputWriter io.Writer, inputMimeType string) error {
 	return nil
@@ -116,8 +118,8 @@ func TestPostEntry_LargeFileAsyncUploadWithCleanup(t *testing.T) {
 
 	// 3. Create test database
 	db, err := r.CreateDatabase(ctx, repo.Database{
-		Name:        "test_images",
-		ContentType: "image",
+		Name:   "test_images",
+		Config: repo.DefaultDatabaseConfig(),
 	})
 	if err != nil {
 		t.Fatalf("failed to create db: %v", err)

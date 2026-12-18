@@ -17,6 +17,7 @@ func GoMigrations() []*goose.Migration {
 		goose.NewGoMigration(3000, &goose.GoFunc{RunTx: up03000}, &goose.GoFunc{RunTx: down03000}),
 		goose.NewGoMigration(3001, &goose.GoFunc{RunTx: up03001}, &goose.GoFunc{RunTx: down03001}),
 		goose.NewGoMigration(3006, &goose.GoFunc{RunTx: up03006}, &goose.GoFunc{RunTx: down03006}),
+		goose.NewGoMigration(4000, &goose.GoFunc{RunTx: up04000}, &goose.GoFunc{RunTx: down04000}),
 	}
 }
 

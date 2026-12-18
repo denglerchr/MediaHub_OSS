@@ -4,7 +4,6 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
-	"mediahub_oss/internal/media"
 	"mediahub_oss/internal/repository"
 	"mediahub_oss/internal/repository/sqlutil"
 	"regexp"
@@ -34,17 +33,11 @@ type SQLiteRepository struct {
 	Builder squirrel.StatementBuilderType // SQL Query Builder
 
 	AllowedStatuses []repository.EntryStatus
-	MediaFields     map[string][]MediaField // Added MediaFields
 
 	cfMu         sync.RWMutex
 	locksMu      sync.Mutex
 	locks        map[string]lockEntry
 	outboundDial sqlutil.OutboundDialect
-}
-
-type MediaField struct {
-	Name       string
-	SQLiteType string // "INTEGER", "TEXT" or similar
 }
 
 // NewRepository initializes and returns a pointer to a new SQLiteRepository.
@@ -97,45 +90,15 @@ func NewRepository(path string) (*SQLiteRepository, error) {
 	// Initialize the Cache
 	c := cache.New(5*time.Minute, 10*time.Minute)
 
-	// extract media fields as map[string][]MediaField
-	mediaFields := make(map[string][]MediaField)
-	for _, contentType := range media.GetContentTypes() {
-		fieldDefs, err := media.GetMetadataFields(contentType)
-		if err != nil {
-			return &SQLiteRepository{}, fmt.Errorf("Could not find media type %v", contentType)
-		}
-		mediaFieldsOfContent := make([]MediaField, len(fieldDefs))
-		for i, v := range fieldDefs {
-			mediaFieldsOfContent[i] = MediaField{v.Name, mapToSQLiteType(v.Type)}
-		}
-		mediaFields[contentType] = mediaFieldsOfContent
-	}
-
 	r := &SQLiteRepository{
 		DB:              db,
 		Cache:           c,
 		Builder:         builder,
 		AllowedStatuses: repository.GetAllEntryStatuses(),
-		MediaFields:     mediaFields, // TODO create map from media interface methods
 		locks:           make(map[string]lockEntry),
 	}
 	r.outboundDial = r.buildOutboundDialect()
 	return r, nil
-}
-
-func mapToSQLiteType(t string) string {
-	switch strings.ToUpper(t) {
-	case "INTEGER", "INT", "INT64", "UINT64", "INT32", "UINT32", "INT16", "UINT16", "INT8", "UINT8", "SMALLINT", "BIGINT":
-		return "INTEGER"
-	case "REAL", "FLOAT64", "FLOAT32", "DOUBLE", "DOUBLE PRECISION":
-		return "REAL"
-	case "TEXT", "STRING":
-		return "TEXT"
-	case "BOOLEAN", "BOOL":
-		return "INTEGER"
-	default:
-		return t
-	}
 }
 
 func (s *SQLiteRepository) Close() error {

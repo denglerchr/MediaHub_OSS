@@ -9,14 +9,13 @@ import (
 	"strings"
 	"unicode/utf8"
 
-	"mediahub_oss/internal/media"
 	repo "mediahub_oss/internal/repository"
 	"mediahub_oss/internal/repository/sqlutil"
 )
 
-// ValidateFilterGroup validates a FilterGroup against a database's content_type
+// ValidateFilterGroup validates a FilterGroup against a database's unified schema
 // and defined custom fields, reusing the exact field/operator rules of /entries/search.
-func ValidateFilterGroup(filter *repo.FilterGroup, contentType string, customFields []repo.CustomFieldDef) error {
+func ValidateFilterGroup(filter *repo.FilterGroup, customFields []repo.CustomFieldDef) error {
 	if filter == nil {
 		return nil
 	}
@@ -28,28 +27,12 @@ func ValidateFilterGroup(filter *repo.FilterGroup, contentType string, customFie
 		return fmt.Errorf("filter must contain at least one condition")
 	}
 
-	mediaAllowed := buildMediaFieldAllowedFn(contentType)
 	for i, cond := range filter.Conditions {
-		if err := validateCondition(cond, mediaAllowed, customFields); err != nil {
+		if err := validateCondition(cond, customFields); err != nil {
 			return fmt.Errorf("condition[%d]: %w", i, err)
 		}
 	}
 	return nil
-}
-
-func buildMediaFieldAllowedFn(contentType string) func(string) bool {
-	fields, err := media.GetMetadataFields(contentType)
-	if err != nil || len(fields) == 0 {
-		return nil
-	}
-	return func(name string) bool {
-		for _, f := range fields {
-			if f.Name == name {
-				return true
-			}
-		}
-		return false
-	}
 }
 
 func findCustomField(customFields []repo.CustomFieldDef, name string) (repo.CustomFieldDef, bool) {
@@ -61,7 +44,7 @@ func findCustomField(customFields []repo.CustomFieldDef, name string) (repo.Cust
 	return repo.CustomFieldDef{}, false
 }
 
-func validateCondition(cond repo.Condition, mediaAllowed func(string) bool, customFields []repo.CustomFieldDef) error {
+func validateCondition(cond repo.Condition, customFields []repo.CustomFieldDef) error {
 	matchedCF, hasCF := findCustomField(customFields, cond.Field)
 
 	condOpLower := strings.ToLower(strings.TrimSpace(cond.Operator))
@@ -79,7 +62,7 @@ func validateCondition(cond repo.Condition, mediaAllowed func(string) bool, cust
 		return fmt.Errorf("'in_box' operator is only supported on coordinate fields")
 	}
 
-	if _, err := sqlutil.ValidateAndFormatSearchField(cond.Field, mediaAllowed, customFields, ""); err != nil {
+	if _, err := sqlutil.ValidateAndFormatSearchField(cond.Field, customFields, ""); err != nil {
 		return err
 	}
 
@@ -95,10 +78,18 @@ func validateCondition(cond repo.Condition, mediaAllowed func(string) bool, cust
 			return err
 		}
 	}
+	if cond.Field == "media_type" {
+		if sqlOp != "=" && sqlOp != "!=" {
+			return fmt.Errorf("operator %q is not supported on media_type field; only '=' and '!=' are allowed", cond.Operator)
+		}
+		if _, err := repo.ParseMediaTypeValue(cond.Value); err != nil {
+			return err
+		}
+	}
 
-	if (sqlOp == "LIKE" || sqlOp == "ILIKE") && cond.Value != nil {
+	if sqlOp == "LIKE" || sqlOp == "ILIKE" {
 		if _, ok := cond.Value.(string); !ok {
-			return fmt.Errorf("operator %s requires a string pattern", sqlOp)
+			return fmt.Errorf("operator %s requires a non-nil string pattern", sqlOp)
 		}
 	}
 
@@ -172,6 +163,21 @@ func matchCondition(cond repo.Condition, entry repo.Entry, customFields []repo.C
 			return false
 		}
 	}
+	if cond.Field == "media_type" {
+		lhs, err1 := repo.ParseMediaTypeValue(val)
+		rhs, err2 := repo.ParseMediaTypeValue(cond.Value)
+		if err1 != nil || err2 != nil {
+			return false
+		}
+		switch op {
+		case "=":
+			return lhs == rhs
+		case "!=":
+			return lhs != rhs
+		default:
+			return false
+		}
+	}
 
 	switch op {
 	case "LIKE":
@@ -210,14 +216,14 @@ func resolveEntryFieldValue(field string, entry repo.Entry) (any, bool) {
 		return entry.FileName, true
 	case "status":
 		return entry.Status, true
+	case "media_type":
+		return entry.MediaType, true
 	case "mime_type":
 		return entry.MimeType, true
 	}
 
-	if entry.MediaFields != nil {
-		if v, ok := entry.MediaFields[field]; ok {
-			return v, true
-		}
+	if v, ok := entry.MediaFields.FieldValue(field); ok {
+		return v, true
 	}
 	if entry.CustomFields != nil {
 		if v, ok := entry.CustomFields[field]; ok {
@@ -264,6 +270,7 @@ func compareValues(lhs, rhs any, op string) bool {
 		if s2, ok2 := rhs.(string); ok2 {
 			return compareOrdered(s1, s2, op)
 		}
+		return false
 	}
 
 	if n1, ok1 := asFloat64(lhs); ok1 {

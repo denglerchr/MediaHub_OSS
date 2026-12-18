@@ -12,7 +12,9 @@ import (
 
 var standardSearchFields = map[string]bool{
 	"id": true, "timestamp": true, "created_at": true, "updated_at": true,
-	"filesize": true, "preview_filesize": true, "filename": true, "status": true, "mime_type": true,
+	"filesize": true, "preview_filesize": true, "filename": true, "status": true,
+	"mime_type": true, "media_type": true,
+	"width": true, "height": true, "duration": true, "channels": true,
 }
 
 var validSearchOperators = map[string]bool{
@@ -22,7 +24,6 @@ var validSearchOperators = map[string]bool{
 // SearchDialect configures driver-specific SQL rendering differences for BuildSearchQuery.
 type SearchDialect struct {
 	CustomFieldsPrefix string
-	MediaFieldAllowed  func(field string) bool
 	CoordBoxExpr       func(cf repo.CustomFieldDef, box repo.BoundingBox) squirrel.Sqlizer
 	FormatOperator     func(op string) string // optional; defaults to strings.ToUpper(op)
 }
@@ -32,18 +33,14 @@ func IsValidSearchOperator(op string) bool {
 	return validSearchOperators[strings.ToUpper(op)]
 }
 
-// ValidateAndFormatSearchField validates field against standard, media, and non-coordinate
-// custom fields and returns its safely double-quoted SQL column identifier.
+// ValidateAndFormatSearchField validates field against standard, unified media, and
+// non-coordinate custom fields and returns its safely double-quoted SQL column identifier.
 func ValidateAndFormatSearchField(
 	field string,
-	mediaFieldAllowed func(string) bool,
 	customFields []repo.CustomFieldDef,
 	customFieldsPrefix string,
 ) (string, error) {
 	if standardSearchFields[field] {
-		return fmt.Sprintf(`"%s"`, field), nil
-	}
-	if mediaFieldAllowed != nil && mediaFieldAllowed(field) {
 		return fmt.Sprintf(`"%s"`, field), nil
 	}
 	for _, cf := range customFields {
@@ -128,7 +125,11 @@ func buildSearchFilter(
 	if filter == nil || len(filter.Conditions) == 0 {
 		return nil, nil
 	}
-	isOr := strings.ToLower(filter.Operator) == "or"
+	op := strings.ToLower(strings.TrimSpace(filter.Operator))
+	if op != "" && op != "and" && op != "or" {
+		return nil, fmt.Errorf("%w: invalid filter operator %q (must be 'and' or 'or')", customerrors.ErrValidation, filter.Operator)
+	}
+	isOr := op == "or"
 	exprs := make([]squirrel.Sqlizer, 0, len(filter.Conditions))
 
 	for _, cond := range filter.Conditions {
@@ -159,8 +160,9 @@ func buildConditionExpr(
 		}
 	}
 
+	opLower := strings.ToLower(strings.TrimSpace(cond.Operator))
 	if matchedCF != nil && matchedCF.Type.IsCoordinate() {
-		if strings.ToLower(cond.Operator) != "in_box" {
+		if opLower != "in_box" {
 			return nil, fmt.Errorf("%w: operator '%s' is not supported on coordinate fields; only 'in_box' is allowed", customerrors.ErrValidation, cond.Operator)
 		}
 		box, err := repo.ParseBoundingBox(cond.Value)
@@ -173,12 +175,12 @@ func buildConditionExpr(
 		return dialect.CoordBoxExpr(*matchedCF, box), nil
 	}
 
-	isInBox := strings.ToLower(cond.Operator) == "in_box"
+	isInBox := opLower == "in_box"
 	if !isInBox && !IsValidSearchOperator(cond.Operator) {
 		return nil, fmt.Errorf("%w: invalid operator '%s'", customerrors.ErrValidation, cond.Operator)
 	}
 
-	safeField, err := ValidateAndFormatSearchField(cond.Field, dialect.MediaFieldAllowed, customFields, dialect.CustomFieldsPrefix)
+	safeField, err := ValidateAndFormatSearchField(cond.Field, customFields, dialect.CustomFieldsPrefix)
 	if err != nil {
 		if deletedFieldsFalse {
 			return squirrel.Expr("1 = 0"), nil
@@ -192,7 +194,7 @@ func buildConditionExpr(
 		return nil, fmt.Errorf("%w: 'in_box' operator is only supported on coordinate fields", customerrors.ErrValidation)
 	}
 
-	sqlOp := strings.ToUpper(cond.Operator)
+	sqlOp := strings.ToUpper(strings.TrimSpace(cond.Operator))
 	if cond.Field == "status" {
 		if sqlOp != "=" && sqlOp != "!=" {
 			return nil, fmt.Errorf("%w: operator '%s' is not supported on status field; only '=' and '!=' are allowed", customerrors.ErrValidation, cond.Operator)
@@ -203,9 +205,24 @@ func buildConditionExpr(
 		}
 		return squirrel.Expr(fmt.Sprintf("%s %s ?", safeField, sqlOp), uint8(statusCode)), nil
 	}
+	if cond.Field == "media_type" {
+		if sqlOp != "=" && sqlOp != "!=" {
+			return nil, fmt.Errorf("%w: operator '%s' is not supported on media_type field; only '=' and '!=' are allowed", customerrors.ErrValidation, cond.Operator)
+		}
+		mt, err := repo.ParseMediaTypeValue(cond.Value)
+		if err != nil {
+			return nil, err
+		}
+		return squirrel.Expr(fmt.Sprintf("%s %s ?", safeField, sqlOp), uint8(mt)), nil
+	}
+	if sqlOp == "LIKE" || sqlOp == "ILIKE" {
+		if _, ok := cond.Value.(string); !ok {
+			return nil, fmt.Errorf("%w: operator %s requires a non-nil string pattern", customerrors.ErrValidation, sqlOp)
+		}
+	}
 
 	if dialect.FormatOperator != nil {
-		sqlOp = dialect.FormatOperator(cond.Operator)
+		sqlOp = dialect.FormatOperator(sqlOp)
 	}
 
 	return squirrel.Expr(fmt.Sprintf("%s %s ?", safeField, sqlOp), cond.Value), nil
@@ -226,13 +243,13 @@ func buildSearchOrderBy(
 		}
 	}
 
-	safeField, err := ValidateAndFormatSearchField(sort.Field, dialect.MediaFieldAllowed, customFields, dialect.CustomFieldsPrefix)
+	safeField, err := ValidateAndFormatSearchField(sort.Field, customFields, dialect.CustomFieldsPrefix)
 	if err != nil {
 		return "", fmt.Errorf("%w: %v", customerrors.ErrValidation, err)
 	}
 
 	dir := "DESC"
-	if strings.ToLower(sort.Direction) == "asc" {
+	if strings.ToLower(strings.TrimSpace(sort.Direction)) == "asc" {
 		dir = "ASC"
 	}
 	return fmt.Sprintf("%s %s", safeField, dir), nil

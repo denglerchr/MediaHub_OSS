@@ -7,7 +7,6 @@ import (
 	"io"
 	"time"
 
-	"mediahub_oss/internal/media"
 	repo "mediahub_oss/internal/repository"
 	"mediahub_oss/internal/shared"
 )
@@ -27,6 +26,7 @@ func (p *Processor) createPreliminaryEntry(
 ) (repo.Entry, error) {
 	entry := repo.Entry{
 		Status:       repo.EntryStatusProcessing,
+		MediaType:    plan.MediaType,
 		CustomFields: req.CustomFields,
 	}
 
@@ -42,12 +42,6 @@ func (p *Processor) createPreliminaryEntry(
 	} else {
 		entry.MimeType = plan.InitMimeType
 		entry.FileName = plan.InitFileName
-	}
-
-	var err error
-	entry.MediaFields, err = defaultMediaFields(db.ContentType)
-	if err != nil {
-		return repo.Entry{}, fmt.Errorf("failed to create default media fields: %w", err)
 	}
 
 	createdEntry, err := p.Repo.CreateEntry(ctx, db, entry)
@@ -135,35 +129,4 @@ func (p *Processor) generateAndStorePreview(
 	}
 
 	return uint64(previewSize), nil
-}
-
-// defaultMediaFields returns dynamic defaults for media fields based on content type.
-func defaultMediaFields(contentType string) (map[string]any, error) {
-	var val any
-
-	metadataFields, err := media.GetMetadataFields(contentType)
-	if err != nil {
-		return nil, fmt.Errorf("failed to get metadata fields: %w", err)
-	}
-
-	mediaFields := make(map[string]any)
-	for _, field := range metadataFields {
-		switch field.Type {
-		case "uint8":
-			val = uint8(0)
-		case "uint64":
-			val = uint64(0)
-		case "int64":
-			val = int64(-1)
-		case "float64":
-			val = float64(-1.0)
-		case "bool":
-			val = false
-		default:
-			return nil, fmt.Errorf("implementation missing default value for media field type %s", field.Type)
-		}
-		mediaFields[field.Name] = val
-	}
-
-	return mediaFields, nil
 }

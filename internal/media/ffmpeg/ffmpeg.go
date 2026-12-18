@@ -114,6 +114,9 @@ func (ffmpegc *FfmpegConverter) Shutdown(ctx context.Context) error {
 
 // IsFFmpegAvailable checks if the ffmpeg executable path was successfully found.
 func (ffmpegc *FfmpegConverter) IsFFmpegAvailable() bool {
+	if ffmpegc == nil {
+		return false
+	}
 	return ffmpegc.ffmpegPath != ""
 }
 
@@ -128,6 +131,9 @@ func (ffmpegc *FfmpegConverter) GetFFmpegPath() (string, error) {
 
 // IsFFprobeAvailable checks if the ffprobe executable path was successfully found.
 func (ffmpegc *FfmpegConverter) IsFFprobeAvailable() bool {
+	if ffmpegc == nil {
+		return false
+	}
 	return ffmpegc.ffprobePath != ""
 }
 

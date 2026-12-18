@@ -50,7 +50,7 @@ func TestMapCustomFields_EmptyAndInvalidCells(t *testing.T) {
 		"1", "1700000000", "file1.jpg", "file1.jpg", "image/jpeg", "image/jpeg", "2",
 		"", "   ", "", "", "",
 	}
-	mappedEmpty, err := h.mapCustomFields(emptyRow, headers, db, config)
+	mappedEmpty, err := h.mapCustomFields(emptyRow, headers, false, db, config)
 	if err != nil {
 		t.Fatalf("unexpected error mapping empty row: %v", err)
 	}
@@ -63,7 +63,7 @@ func TestMapCustomFields_EmptyAndInvalidCells(t *testing.T) {
 		"2", "1700000000", "file2.jpg", "file2.jpg", "image/jpeg", "image/jpeg", "2",
 		"42", "3.14", "true", "hello", "48.137, 11.576",
 	}
-	mappedValid, err := h.mapCustomFields(validRow, headers, db, config)
+	mappedValid, err := h.mapCustomFields(validRow, headers, false, db, config)
 	if err != nil {
 		t.Fatalf("unexpected error mapping valid row: %v", err)
 	}
@@ -89,7 +89,7 @@ func TestMapCustomFields_EmptyAndInvalidCells(t *testing.T) {
 		"3", "1700000000", "file3.jpg", "file3.jpg", "image/jpeg", "image/jpeg", "2",
 		"not_an_int", "not_a_float", "not_a_bool", "text_ok", "999, 999",
 	}
-	mappedInvalid, err := h.mapCustomFields(invalidRow, headers, db, config)
+	mappedInvalid, err := h.mapCustomFields(invalidRow, headers, false, db, config)
 	if err != nil {
 		t.Fatalf("unexpected error mapping invalid row: %v", err)
 	}
@@ -158,7 +158,7 @@ func TestParseStandardFields_UntrustedSizesAndStatusNormalization(t *testing.T) 
 
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			entry, err := h.parseStandardFields(tc.row)
+			entry, err := h.parseStandardFields(tc.row, false)
 			if tc.expectErr {
 				if err == nil {
 					t.Fatalf("expected error, got nil")
@@ -177,7 +177,22 @@ func TestParseStandardFields_UntrustedSizesAndStatusNormalization(t *testing.T) 
 			if entry.Status != tc.expectedStatus {
 				t.Errorf("expected Status=%v, got %v", tc.expectedStatus, entry.Status)
 			}
+			if entry.MediaType != repo.MediaTypeImage {
+				t.Errorf("expected legacy fallback MediaType=image, got %v", entry.MediaType)
+			}
 		})
+	}
+
+	// v4.0 row with explicit media_type column
+	v4Row := []string{"7", "track.mp3", "2026-01-01T00:00:00Z", "10", "0", "audio/mpeg", "audio", "1"}
+	v4Entry, err := h.parseStandardFields(v4Row, true)
+	if err != nil || v4Entry.MediaType != repo.MediaTypeAudio || v4Entry.Status != repo.EntryStatusReady {
+		t.Fatalf("v4 parseStandardFields failed: entry=%+v err=%v", v4Entry, err)
+	}
+	// Mismatched media_type vs classified mime_type must be rejected
+	badV4Row := []string{"8", "pic.jpg", "2026-01-01T00:00:00Z", "10", "0", "image/jpeg", "audio", "1"}
+	if _, err := h.parseStandardFields(badV4Row, true); err == nil {
+		t.Fatalf("expected error when explicit CSV media_type disagrees with classified mime_type")
 	}
 }
 
@@ -288,8 +303,8 @@ type limitTestConverter struct {
 	media.MediaConverter
 }
 
-func (c *limitTestConverter) ReadMediaFieldsFromFile(ctx context.Context, filePath string, contentType string) (map[string]any, error) {
-	return map[string]any{"width": 100, "height": 100}, nil
+func (c *limitTestConverter) ReadMediaFieldsFromFile(ctx context.Context, filePath string, mediaType repo.MediaType) (repo.MediaFields, error) {
+	return repo.MediaFields{Width: 100, Height: 100}, nil
 }
 
 func buildTestImportMultipart(t *testing.T, zipBytes []byte) (*bytes.Buffer, string) {
@@ -380,7 +395,7 @@ func TestImportManager_ConcurrencyCapAndShutdown(t *testing.T) {
 	_ = zw.Close()
 
 	mockRepo := &limitTestRepo{
-		db: repo.Database{ID: ulid.MustParse("01HGFB9Z5W7ABCDEFGHJKMNPQR"), Name: "db", ContentType: "image"},
+		db: repo.Database{ID: ulid.MustParse("01HGFB9Z5W7ABCDEFGHJKMNPQR"), Name: "db", Config: repo.DefaultDatabaseConfig()},
 	}
 	h := &EntryHandler{
 		Logger:         slog.New(slog.NewTextHandler(io.Discard, nil)),
@@ -453,7 +468,7 @@ func TestImportManager_ConcurrencyCapAndShutdown(t *testing.T) {
 
 func TestImportEntries_OversizedUploadReturns413(t *testing.T) {
 	r := &limitTestRepo{
-		db: repo.Database{ID: ulid.MustParse("01HGFB9Z5W7ABCDEFGHJKMNPQR"), Name: "db", ContentType: "image"},
+		db: repo.Database{ID: ulid.MustParse("01HGFB9Z5W7ABCDEFGHJKMNPQR"), Name: "db", Config: repo.DefaultDatabaseConfig()},
 	}
 	h := &EntryHandler{
 		Logger:               slog.New(slog.NewTextHandler(io.Discard, nil)),
@@ -488,9 +503,9 @@ func TestImportEntries_OversizedUploadReturns413(t *testing.T) {
 
 func TestImportEntries_RejectsPreviewZipBomb(t *testing.T) {
 	mockDB := repo.Database{
-		ID:          ulid.MustParse("01HGFB9Z5W7ABCDEFGHJKMNPQR"),
-		Name:        "TestImageDB",
-		ContentType: "image",
+		ID:     ulid.MustParse("01HGFB9Z5W7ABCDEFGHJKMNPQR"),
+		Name:   "TestImageDB",
+		Config: repo.DefaultDatabaseConfig(),
 	}
 
 	var zipBuf bytes.Buffer
@@ -571,7 +586,7 @@ func TestImportEntries_RejectsPreviewZipBomb(t *testing.T) {
 }
 
 func TestProcessImportJobWithLimits_ZipBombProtection(t *testing.T) {
-	db := repo.Database{ID: ulid.MustParse("01HGFB9Z5W7ABCDEFGHJKMNPQR"), Name: "db", ContentType: "image"}
+	db := repo.Database{ID: ulid.MustParse("01HGFB9Z5W7ABCDEFGHJKMNPQR"), Name: "db", Config: repo.DefaultDatabaseConfig()}
 	cfg := ImportConfigPayload{Mode: "generate_new", UnmappedFields: "ignore"}
 	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
 
@@ -702,4 +717,55 @@ func TestProcessImportJobWithLimits_ZipBombProtection(t *testing.T) {
 			t.Fatalf("expected 0 entries when context is already cancelled, got %d", r.createCalls)
 		}
 	})
+}
+
+func TestProcessImportRow_V4HeaderAndDisallowedMediaTypeSkipped(t *testing.T) {
+	ctx := context.Background()
+	db := repo.Database{
+		ID:   ulid.MustParse("01HGFB9Z5W7ABCDEFGHJKMNPQR"),
+		Name: "MixedPolicyDB",
+		Config: repo.DatabaseConfig{
+			Image:   repo.MediaTypeConfig{Allowed: false},
+			Generic: repo.GenericMediaConfig{Allowed: true},
+		},
+	}
+
+	var zipBuf bytes.Buffer
+	zw := zip.NewWriter(&zipBuf)
+	f1, _ := zw.Create("files/1_pic.jpg")
+	_, _ = f1.Write([]byte("jpgdata"))
+	f2, _ := zw.Create("files/2_doc.pdf")
+	_, _ = f2.Write([]byte("pdfdata"))
+	_ = zw.Close()
+
+	zr, err := zip.NewReader(bytes.NewReader(zipBuf.Bytes()), int64(zipBuf.Len()))
+	if err != nil {
+		t.Fatalf("zip.NewReader: %v", err)
+	}
+	zipFiles := map[string]*zip.File{}
+	for _, f := range zr.File {
+		zipFiles[f.Name] = f
+	}
+
+	mockR := &limitTestRepo{db: db, entries: map[int64]repo.Entry{}}
+	h := &EntryHandler{
+		Logger:         slog.New(slog.NewTextHandler(io.Discard, nil)),
+		Auditor:        &limitTestAuditor{},
+		Repo:           mockR,
+		Storage:        &limitTestStorage{},
+		MediaConverter: &limitTestConverter{},
+	}
+
+	headers := []string{"id", "filename", "timestamp", "filesize", "previewsize", "mime_type", "media_type", "status", "width", "height", "duration", "channels"}
+	cfg := ImportConfigPayload{Mode: "generate_new", UnmappedFields: "ignore"}
+
+	if _, err := h.processImportRow(ctx, db, 2, []string{"1", "pic.jpg", "2026-01-15T10:00:00Z", "7", "0", "image/jpeg", "image", "1", "10", "10", "", ""}, headers, cfg, zipFiles); err == nil {
+		t.Fatalf("expected disallowed image row in v4 CSV import to fail")
+	}
+	if _, err := h.processImportRow(ctx, db, 3, []string{"2", "doc.pdf", "2026-01-15T10:00:00Z", "7", "0", "application/pdf", "generic", "1", "", "", "", ""}, headers, cfg, zipFiles); err != nil {
+		t.Fatalf("expected allowed generic row in v4 CSV import to succeed, got: %v", err)
+	}
+	if len(mockR.entries) != 1 {
+		t.Fatalf("expected 1 imported generic entry, got %d", len(mockR.entries))
+	}
 }

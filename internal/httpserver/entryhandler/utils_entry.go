@@ -6,6 +6,7 @@ import (
 	"io"
 	"mediahub_oss/internal/httpserver/utils"
 	repo "mediahub_oss/internal/repository"
+	"mediahub_oss/internal/shared"
 	"mediahub_oss/internal/shared/customerrors"
 	"mediahub_oss/internal/shared/ulid"
 	"net/http"
@@ -13,24 +14,45 @@ import (
 	"strings"
 )
 
+func entryResponseTimestampsAndFields(entry repo.Entry) (ts, createdAt, updatedAt int64, customFields map[string]any) {
+	ts = shared.MissingTimestamp
+	if !entry.Timestamp.IsZero() {
+		ts = entry.Timestamp.UnixMilli()
+	}
+	if !entry.CreatedAt.IsZero() {
+		createdAt = entry.CreatedAt.UnixMilli()
+	}
+	if !entry.UpdatedAt.IsZero() {
+		updatedAt = entry.UpdatedAt.UnixMilli()
+	}
+	customFields = entry.CustomFields
+	if customFields == nil {
+		customFields = map[string]any{}
+	}
+	return ts, createdAt, updatedAt, customFields
+}
+
 func mapToPartialEntryResponse(dbID repo.ULID, entry repo.Entry) PartialEntryResponse {
 	statusStr := repo.GetEntryStatusString(entry.Status)
+	ts, createdAt, updatedAt, customFields := entryResponseTimestampsAndFields(entry)
 
 	return PartialEntryResponse{
 		DatabaseID:   dbID.String(),
 		EntryID:      entry.ID,
 		Status:       statusStr,
-		Timestamp:    entry.Timestamp.UnixMilli(),
-		CreatedAt:    entry.CreatedAt.UnixMilli(),
-		UpdatedAt:    entry.UpdatedAt.UnixMilli(),
+		Timestamp:    ts,
+		CreatedAt:    createdAt,
+		UpdatedAt:    updatedAt,
+		MediaType:    entry.MediaType.String(),
 		MimeType:     entry.MimeType,
-		CustomFields: entry.CustomFields,
+		CustomFields: customFields,
 	}
 }
 
 // Helper to map DB Entry to API Response
 func mapToEntryResponse(dbID repo.ULID, entry repo.Entry) EntryResponse {
 	statusStr := repo.GetEntryStatusString(entry.Status)
+	ts, createdAt, updatedAt, customFields := entryResponseTimestampsAndFields(entry)
 
 	return EntryResponse{
 		DatabaseID:   dbID.String(),
@@ -39,12 +61,13 @@ func mapToEntryResponse(dbID repo.ULID, entry repo.Entry) EntryResponse {
 		Size:         entry.Size,
 		PreviewSize:  entry.PreviewSize,
 		Status:       statusStr,
-		Timestamp:    entry.Timestamp.UnixMilli(),
-		CreatedAt:    entry.CreatedAt.UnixMilli(),
-		UpdatedAt:    entry.UpdatedAt.UnixMilli(),
+		Timestamp:    ts,
+		CreatedAt:    createdAt,
+		UpdatedAt:    updatedAt,
+		MediaType:    entry.MediaType.String(),
 		MimeType:     entry.MimeType,
 		MediaFields:  entry.MediaFields,
-		CustomFields: entry.CustomFields,
+		CustomFields: customFields,
 	}
 }
 

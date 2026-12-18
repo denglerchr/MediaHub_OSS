@@ -44,18 +44,19 @@ type TestResult struct {
 
 // EntryPayload matches the metadata-only JSON shape of EntryResponse inside webhook payloads.
 type EntryPayload struct {
-	DatabaseID   string         `json:"database_id"`
-	ID           int64          `json:"id"`
-	Timestamp    int64          `json:"timestamp"`
-	CreatedAt    int64          `json:"created_at"`
-	UpdatedAt    int64          `json:"updated_at"`
-	Filesize     uint64         `json:"filesize"`
-	PreviewSize  uint64         `json:"preview_filesize"`
-	MimeType     string         `json:"mime_type"`
-	FileName     string         `json:"filename"`
-	Status       string         `json:"status"`
-	MediaFields  map[string]any `json:"media_fields"`
-	CustomFields map[string]any `json:"custom_fields"`
+	DatabaseID   string           `json:"database_id"`
+	ID           int64            `json:"id"`
+	Timestamp    int64            `json:"timestamp"`
+	CreatedAt    int64            `json:"created_at"`
+	UpdatedAt    int64            `json:"updated_at"`
+	Filesize     uint64           `json:"filesize"`
+	PreviewSize  uint64           `json:"preview_filesize"`
+	MediaType    string           `json:"media_type"`
+	MimeType     string           `json:"mime_type"`
+	FileName     string           `json:"filename"`
+	Status       string           `json:"status"`
+	MediaFields  repo.MediaFields `json:"media_fields"`
+	CustomFields map[string]any   `json:"custom_fields"`
 }
 
 // Payload represents the outbound webhook JSON request body.
@@ -88,10 +89,6 @@ func entryToPayload(dbID repo.ULID, entry repo.Entry) EntryPayload {
 	if !entry.UpdatedAt.IsZero() {
 		updatedAt = entry.UpdatedAt.UnixMilli()
 	}
-	mediaFields := entry.MediaFields
-	if mediaFields == nil {
-		mediaFields = map[string]any{}
-	}
 	customFields := entry.CustomFields
 	if customFields == nil {
 		customFields = map[string]any{}
@@ -105,10 +102,11 @@ func entryToPayload(dbID repo.ULID, entry repo.Entry) EntryPayload {
 		UpdatedAt:    updatedAt,
 		Filesize:     entry.Size,
 		PreviewSize:  entry.PreviewSize,
+		MediaType:    entry.MediaType.String(),
 		MimeType:     entry.MimeType,
 		FileName:     entry.FileName,
 		Status:       repo.GetEntryStatusString(entry.Status),
-		MediaFields:  mediaFields,
+		MediaFields:  entry.MediaFields,
 		CustomFields: customFields,
 	}
 }

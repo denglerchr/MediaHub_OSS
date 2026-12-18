@@ -12,7 +12,9 @@ import (
 	"testing"
 
 	"mediahub_oss/internal/httpserver/utils"
+	"mediahub_oss/internal/media"
 	"mediahub_oss/internal/repository"
+	"mediahub_oss/internal/repository/sqlite"
 	"mediahub_oss/internal/shared/ulid"
 	"mediahub_oss/internal/storage"
 )
@@ -102,7 +104,6 @@ func TestDatabaseHousekeepingValidationAndBodyLimits(t *testing.T) {
 			spyRepo.called = false
 			payload := DatabaseCreatePayload{
 				Name:         "test_db",
-				ContentType:  "image",
 				Housekeeping: tc.hk,
 			}
 			body, _ := json.Marshal(payload)
@@ -182,4 +183,151 @@ func TestDatabaseHousekeepingValidationAndBodyLimits(t *testing.T) {
 			t.Fatalf("UpdateField expected 413, got %d", rec4.Code)
 		}
 	})
+}
+
+type noopDatabaseAuditor struct{}
+
+func (n *noopDatabaseAuditor) Log(_ context.Context, _, _, _ string, _ map[string]any) {}
+func (n *noopDatabaseAuditor) Close() error                                            { return nil }
+
+type mockDBMediaConverter struct {
+	media.MediaConverter
+	ffmpegAvailable bool
+}
+
+func (m *mockDBMediaConverter) IsFFmpegAvailable() bool {
+	return m.ffmpegAvailable
+}
+
+func (m *mockDBMediaConverter) GetOutputMimeTypes(mt repository.MediaType) []string {
+	switch mt {
+	case repository.MediaTypeImage:
+		return []string{"image/webp", "image/jpeg"}
+	case repository.MediaTypeAudio:
+		return []string{"audio/flac", "audio/mpeg"}
+	case repository.MediaTypeVideo:
+		return []string{"video/mp4"}
+	default:
+		return nil
+	}
+}
+
+func TestDatabaseConfigDefaultsAndValidation(t *testing.T) {
+	ctx := context.Background()
+	r, err := sqlite.NewRepository(":memory:")
+	if err != nil {
+		t.Fatalf("NewRepository: %v", err)
+	}
+	defer r.Close()
+	if err := r.MigrateUp(ctx); err != nil {
+		t.Fatalf("MigrateUp: %v", err)
+	}
+
+	h := &DatabaseHandler{
+		Logger:         slog.New(slog.NewTextHandler(io.Discard, nil)),
+		Auditor:        &noopDatabaseAuditor{},
+		Repo:           r,
+		MediaConverter: &mockDBMediaConverter{ffmpegAvailable: true},
+	}
+
+	postDB := func(body string) *httptest.ResponseRecorder {
+		req := httptest.NewRequest(http.MethodPost, "/api/database", strings.NewReader(body))
+		req.Header.Set("Content-Type", "application/json")
+		req = req.WithContext(context.WithValue(req.Context(), utils.UserKey, &repository.User{Username: "admin", IsAdmin: true}))
+		rec := httptest.NewRecorder()
+		h.CreateDatabase(rec, req)
+		return rec
+	}
+
+	// 1. Omitted config applies defaults (all allowed=true, create_preview=true, auto_conversion="")
+	rec := postDB(`{"name":"defaults_db"}`)
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("expected 201 Created for defaults_db, got %d: %s", rec.Code, rec.Body.String())
+	}
+	var resp DatabaseResponse
+	if err := json.NewDecoder(rec.Body).Decode(&resp); err != nil {
+		t.Fatalf("decode response: %v", err)
+	}
+	if !resp.Config.Image.Allowed || !resp.Config.Image.CreatePreview || resp.Config.Image.AutoConversion != "" ||
+		!resp.Config.Audio.Allowed || !resp.Config.Audio.CreatePreview ||
+		!resp.Config.Video.Allowed || !resp.Config.Video.CreatePreview ||
+		!resp.Config.Generic.Allowed {
+		t.Fatalf("unexpected default config response: %+v", resp.Config)
+	}
+
+	// 2. Partial config overrides + normalized auto_conversion succeed
+	recValid := postDB(`{
+		"name":"partial_db",
+		"config":{
+			"image":{"allowed":true,"create_preview":false,"auto_conversion":"webp"},
+			"audio":{"auto_conversion":"audio/flac"},
+			"generic":{"allowed":false}
+		}
+	}`)
+	if recValid.Code != http.StatusCreated {
+		t.Fatalf("expected 201 Created for partial_db, got %d: %s", recValid.Code, recValid.Body.String())
+	}
+	var partialResp DatabaseResponse
+	_ = json.NewDecoder(recValid.Body).Decode(&partialResp)
+	if partialResp.Config.Image.AutoConversion != "image/webp" || partialResp.Config.Image.CreatePreview ||
+		partialResp.Config.Audio.AutoConversion != "audio/flac" || !partialResp.Config.Audio.Allowed ||
+		partialResp.Config.Generic.Allowed {
+		t.Fatalf("unexpected partial config response: %+v", partialResp.Config)
+	}
+
+	// 3. Invalid config validation cases -> 400 Bad Request
+	invalidPayloads := map[string]string{
+		"unknown config key":            `{"name":"bad1","config":{"unknown":{"allowed":true}}}`,
+		"unknown sub-key in image":      `{"name":"bad2","config":{"image":{"bogus":true}}}`,
+		"generic create_preview=true":   `{"name":"bad3","config":{"generic":{"create_preview":true}}}`,
+		"generic auto_conversion nonmt": `{"name":"bad4","config":{"generic":{"auto_conversion":"image/webp"}}}`,
+		"unsupported mime for audio":    `{"name":"bad5","config":{"audio":{"auto_conversion":"image/webp"}}}`,
+	}
+	for label, body := range invalidPayloads {
+		badRec := postDB(body)
+		if badRec.Code != http.StatusBadRequest {
+			t.Errorf("%s: expected 400 Bad Request, got %d: %s", label, badRec.Code, badRec.Body.String())
+		}
+	}
+
+	// 4. Non-empty auto_conversion rejected when FFmpeg unavailable
+	h.MediaConverter = &mockDBMediaConverter{ffmpegAvailable: false}
+	noFfmpegRec := postDB(`{"name":"no_ffmpeg","config":{"image":{"auto_conversion":"image/webp"}}}`)
+	if noFfmpegRec.Code != http.StatusBadRequest {
+		t.Fatalf("expected 400 Bad Request when FFmpeg unavailable, got %d: %s", noFfmpegRec.Code, noFfmpegRec.Body.String())
+	}
+
+	// 5. UpdateDatabase preserves omitted config blocks/fields on existing DB
+	h.MediaConverter = &mockDBMediaConverter{ffmpegAvailable: true}
+	putReq := httptest.NewRequest(http.MethodPut, "/api/database/"+partialResp.ID, strings.NewReader(`{
+		"name":"partial_db",
+		"config":{"video":{"allowed":false}}
+	}`))
+	putReq.Header.Set("Content-Type", "application/json")
+	putReq.SetPathValue("database_id", partialResp.ID)
+	putReq = putReq.WithContext(context.WithValue(putReq.Context(), utils.UserKey, &repository.User{Username: "admin", IsAdmin: true}))
+	putRec := httptest.NewRecorder()
+	h.UpdateDatabase(putRec, putReq)
+	if putRec.Code != http.StatusOK {
+		t.Fatalf("expected 200 OK on UpdateDatabase, got %d: %s", putRec.Code, putRec.Body.String())
+	}
+	var updatedResp DatabaseResponse
+	_ = json.NewDecoder(putRec.Body).Decode(&updatedResp)
+	if updatedResp.Config.Image.AutoConversion != "image/webp" || updatedResp.Config.Image.CreatePreview ||
+		updatedResp.Config.Audio.AutoConversion != "audio/flac" || updatedResp.Config.Generic.Allowed ||
+		updatedResp.Config.Video.Allowed {
+		t.Fatalf("expected UpdateDatabase to preserve omitted fields while disabling video: %+v", updatedResp.Config)
+	}
+
+	// 6. Duplicate custom field names in CreateDatabase rejected with 400 Bad Request
+	dupCFRec := postDB(`{
+		"name":"dup_cf_db",
+		"custom_fields":[
+			{"name":"Tag","type":"TEXT"},
+			{"name":"tag","type":"TEXT"}
+		]
+	}`)
+	if dupCFRec.Code != http.StatusBadRequest {
+		t.Fatalf("expected 400 Bad Request for duplicate custom_fields, got %d: %s", dupCFRec.Code, dupCFRec.Body.String())
+	}
 }

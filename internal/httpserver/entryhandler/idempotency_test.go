@@ -44,8 +44,8 @@ func setupIdempotencyTest(t *testing.T) (*entryhandler.EntryHandler, *sqlite.SQL
 	store := &localstorage.LocalStorage{RootPath: storageRoot}
 
 	db, err := r.CreateDatabase(ctx, repo.Database{
-		Name:        "idem_images",
-		ContentType: "image",
+		Name:   "idem_images",
+		Config: repo.DefaultDatabaseConfig(),
 	})
 	if err != nil {
 		t.Fatalf("create db: %v", err)

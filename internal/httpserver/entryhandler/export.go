@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"io"
 	"mediahub_oss/internal/httpserver/utils"
-	"mediahub_oss/internal/media"
 	repo "mediahub_oss/internal/repository"
 	"net/http"
 	"strconv"
@@ -99,11 +98,11 @@ func (h *EntryHandler) writeExportCSV(ctx context.Context, zipWriter *zip.Writer
 
 	csvWriter := csv.NewWriter(csvFile)
 
-	// Build dynamic CSV Header
-	mediaFieldDefs, _ := media.GetMetadataFields(db.ContentType)
-	header := []string{"id", "filename", "timestamp", "filesize", "previewsize", "mime_type", "status"}
-	for _, mf := range mediaFieldDefs {
-		header = append(header, mf.Name)
+	// Build unified CSV Header
+	header := []string{
+		"id", "filename", "timestamp", "filesize", "previewsize",
+		"mime_type", "media_type", "status",
+		"width", "height", "duration", "channels",
 	}
 	for _, cf := range db.CustomFields {
 		header = append(header, cf.Name)
@@ -123,7 +122,7 @@ func (h *EntryHandler) writeExportCSV(ctx context.Context, zipWriter *zip.Writer
 
 		validEntries = append(validEntries, entry)
 
-		row := formatExportCSVRow(entry, mediaFieldDefs, db.CustomFields)
+		row := formatExportCSVRow(entry, db.CustomFields)
 		if err := csvWriter.Write(row); err != nil {
 			// The ZIP stream is broken (e.g. client disconnected); abort the export.
 			h.Logger.Warn("Aborting export: failed to write CSV row", "id", entry.ID, "error", err)
@@ -141,7 +140,21 @@ func (h *EntryHandler) writeExportCSV(ctx context.Context, zipWriter *zip.Writer
 	return validEntries, nil
 }
 
-func formatExportCSVRow(entry repo.Entry, mediaFieldDefs []media.FieldDef, customFields []repo.CustomFieldDef) []string {
+func formatExportCSVRow(entry repo.Entry, customFields []repo.CustomFieldDef) []string {
+	var widthStr, heightStr, durationStr, channelsStr string
+	if entry.MediaFields.Width > 0 {
+		widthStr = strconv.FormatUint(entry.MediaFields.Width, 10)
+	}
+	if entry.MediaFields.Height > 0 {
+		heightStr = strconv.FormatUint(entry.MediaFields.Height, 10)
+	}
+	if entry.MediaFields.Duration > 0 {
+		durationStr = strconv.FormatFloat(entry.MediaFields.Duration, 'f', -1, 64)
+	}
+	if entry.MediaFields.Channels > 0 {
+		channelsStr = strconv.FormatUint(uint64(entry.MediaFields.Channels), 10)
+	}
+
 	row := []string{
 		strconv.FormatInt(entry.ID, 10),
 		entry.FileName,
@@ -149,16 +162,12 @@ func formatExportCSVRow(entry repo.Entry, mediaFieldDefs []media.FieldDef, custo
 		strconv.FormatUint(entry.Size, 10),
 		strconv.FormatUint(entry.PreviewSize, 10),
 		entry.MimeType,
+		entry.MediaType.String(),
 		strconv.Itoa(int(entry.Status)),
-	}
-
-	for _, mf := range mediaFieldDefs {
-		val, exists := entry.MediaFields[mf.Name]
-		if !exists || val == nil {
-			row = append(row, "")
-		} else {
-			row = append(row, fmt.Sprintf("%v", val))
-		}
+		widthStr,
+		heightStr,
+		durationStr,
+		channelsStr,
 	}
 
 	for _, cf := range customFields {

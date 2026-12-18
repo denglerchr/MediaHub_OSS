@@ -12,11 +12,13 @@ import (
 
 // ProcessingPlan holds the details needed for file conversion and preview generation.
 type ProcessingPlan struct {
-	WantsConversion bool // database is configured with an auto-conversion target
+	MediaType repo.MediaType // classified canonical media type
+
+	WantsConversion bool // database is configured with an auto-conversion target for this media type
 	NeedsConversion bool // the converter would actually transform the file
 	CanConvert      bool // the converter is capable of performing the conversion
 
-	WantsPreview  bool // database is configured to create previews
+	WantsPreview  bool // database is configured to create previews for this media type
 	CanGenPreview bool // the converter can generate a preview for the result type
 
 	InitMimeType   string // normalized MIME type of the uploaded file
@@ -36,16 +38,17 @@ func (p ProcessingPlan) NeedsSlot() bool {
 // determinePlan computes the processing plan for a file with the given MIME type
 // and file name. If userFileName is non-empty, it overrides the original file name
 // (inheriting the original extension when missing).
-func determinePlan(mc media.MediaConverter, db repo.Database, originalMimeType, originalFileName, userFileName string) ProcessingPlan {
+func determinePlanForMediaType(mc media.MediaConverter, db repo.Database, mediaType repo.MediaType, originalMimeType, originalFileName, userFileName string) ProcessingPlan {
 	originalMimeType = media.NormalizeMimeType(originalMimeType)
 
 	targetMimeType := originalMimeType
 	resultMimeType := originalMimeType
 
-	wantsConversion := db.Config.AutoConversion != ""
+	configuredConv := db.Config.AutoConversionFor(mediaType)
+	wantsConversion := configuredConv != ""
 	var convCheck media.ConversionCheck
 	if wantsConversion {
-		targetMimeType = media.NormalizeMimeType(db.Config.AutoConversion)
+		targetMimeType = media.NormalizeMimeType(configuredConv)
 		convCheck = mc.CanConvert(originalMimeType, media.ConversionOptions{TargetMimeType: targetMimeType})
 		if convCheck.CanConvert && convCheck.NeedsConversion {
 			// Only when a conversion will actually be performed does the stored
@@ -67,12 +70,14 @@ func determinePlan(mc media.MediaConverter, db repo.Database, originalMimeType, 
 		finalFileName = ReplaceExtension(finalFileName, GetExtensionForMimeType(targetMimeType))
 	}
 
+	wantsPreview := db.Config.PreviewEnabled(mediaType)
 	return ProcessingPlan{
+		MediaType:       mediaType,
 		WantsConversion: wantsConversion,
 		NeedsConversion: convCheck.NeedsConversion,
 		CanConvert:      convCheck.CanConvert,
-		WantsPreview:    db.Config.CreatePreview,
-		CanGenPreview:   mc.CanCreatePreview(resultMimeType),
+		WantsPreview:    wantsPreview,
+		CanGenPreview:   wantsPreview && mc.CanCreatePreview(resultMimeType),
 		InitMimeType:    originalMimeType,
 		TargetMimeType:  targetMimeType,
 		ResultMimeType:  resultMimeType,
@@ -82,33 +87,34 @@ func determinePlan(mc media.MediaConverter, db repo.Database, originalMimeType, 
 }
 
 // DetermineConversionPlan evaluates the processing plan for a newly uploaded file.
-// It returns customerrors.ErrBadMimeType if the file's MIME type does not match
-// the database content type, or an error if the required conversion is unsupported.
+// It returns customerrors.ErrBadMimeType if the classified media type is disallowed
+// by the database configuration, or an error if the required conversion is unsupported.
 func DetermineConversionPlan(mc media.MediaConverter, db repo.Database, originalMimeType string, originalFileName string, userFileName string) (ProcessingPlan, error) {
 	normalizedMime := media.NormalizeMimeType(originalMimeType)
+	mediaType := media.ClassifyMimeType(normalizedMime)
 
-	isValid, err := media.IsMimeOfType(db.ContentType, normalizedMime)
-	if err != nil {
-		return ProcessingPlan{InitMimeType: normalizedMime}, err
-	}
-	if !isValid {
-		return ProcessingPlan{InitMimeType: normalizedMime}, customerrors.ErrBadMimeType
+	if !db.Config.IsAllowed(mediaType) {
+		return ProcessingPlan{MediaType: mediaType, InitMimeType: normalizedMime}, customerrors.ErrBadMimeType
 	}
 
-	plan := determinePlan(mc, db, normalizedMime, originalFileName, userFileName)
+	plan := determinePlanForMediaType(mc, db, mediaType, normalizedMime, originalFileName, userFileName)
 	if plan.NeedsConversion && !plan.CanConvert {
-		return plan, fmt.Errorf("cannot convert %v to the database mime type %v", plan.InitMimeType, db.Config.AutoConversion)
+		return plan, fmt.Errorf("cannot convert %v to target mime type %v", plan.InitMimeType, plan.TargetMimeType)
 	}
 	return plan, nil
 }
 
 // DeterminePlanForEntry evaluates the processing plan for an entry that is already
-// stored in the database (e.g. a queued entry picked up by a worker). The MIME type
-// was validated at upload time, so no validation error can occur here.
+// stored in the database (e.g. a queued entry picked up by a worker).
 func DeterminePlanForEntry(mc media.MediaConverter, db repo.Database, entry repo.Entry) ProcessingPlan {
-	plan := determinePlan(mc, db, entry.MimeType, entry.FileName, "")
+	mediaType := entry.MediaType
+	if !mediaType.IsValid() {
+		mediaType = media.ClassifyMimeType(entry.MimeType)
+	}
+	plan := determinePlanForMediaType(mc, db, mediaType, entry.MimeType, entry.FileName, "")
 	if entry.PreviewSize > 0 {
 		plan.WantsPreview = false
+		plan.CanGenPreview = false
 	}
 	return plan
 }

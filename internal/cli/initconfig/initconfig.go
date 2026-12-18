@@ -1,6 +1,7 @@
 package initconfig
 
 import (
+	"fmt"
 	"github.com/BurntSushi/toml"
 )
 
@@ -8,9 +9,12 @@ import (
 func ParseInitConfig(path string) (InitConfig, error) {
 	var config InitConfig
 
-	_, err := toml.DecodeFile(path, &config)
+	md, err := toml.DecodeFile(path, &config)
 	if err != nil {
 		return InitConfig{}, err
+	}
+	if undecoded := md.Undecoded(); len(undecoded) > 0 {
+		return InitConfig{}, fmt.Errorf("unknown configuration key(s) in %s: %v", path, undecoded)
 	}
 
 	// Assign safe defaults for any omitted fields
@@ -32,11 +36,6 @@ func (config *InitConfig) PostProcess() {
 		}
 		if config.Databases[i].Housekeeping.MaxAge == "" {
 			config.Databases[i].Housekeeping.MaxAge = "0" // "0" disables age-based cleanup
-		}
-
-		// 2. Set a fallback content type if none is provided
-		if config.Databases[i].ContentType == "" {
-			config.Databases[i].ContentType = "file"
 		}
 	}
 }

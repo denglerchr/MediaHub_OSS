@@ -28,8 +28,8 @@ func TestHouseKeepingRequired_ScanSuccess(t *testing.T) {
 
 	// Create database with hk_interval enabled and last run in past
 	dbModel := repo.Database{
-		Name:        "test_hk_db",
-		ContentType: "image",
+		Name:   "test_hk_db",
+		Config: repo.DefaultDatabaseConfig(),
 		Housekeeping: repo.DatabaseHK{
 			Interval:  1 * time.Second,
 			LastHkRun: time.Now().Add(-10 * time.Minute),

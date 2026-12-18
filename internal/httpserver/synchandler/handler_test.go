@@ -47,8 +47,8 @@ func setupSyncHandler(t *testing.T, allowedHosts []string) (*synchandler.SyncHan
 	store := &localstorage.LocalStorage{RootPath: t.TempDir()}
 
 	db, err := r.CreateDatabase(ctx, repo.Database{
-		Name:        "edge_images",
-		ContentType: "image",
+		Name:   "edge_images",
+		Config: repo.DefaultDatabaseConfig(),
 		CustomFields: []repo.CustomFieldDef{
 			{Name: "anomaly", Type: repo.CustomFieldTypeBoolean},
 			{Name: "site", Type: repo.CustomFieldTypeText},
@@ -176,9 +176,14 @@ func TestSyncHandler_CRUD_ImmutableFields_Test_Backfill_And_Entries(t *testing.T
 			})
 		case "/api/database/" + remoteDB.String():
 			_ = json.NewEncoder(w).Encode(map[string]any{
-				"id":           remoteDB.String(),
-				"name":         "Central_Quality",
-				"content_type": "image",
+				"id":   remoteDB.String(),
+				"name": "Central_Quality",
+				"config": map[string]any{
+					"image":   map[string]any{"allowed": true, "create_preview": true, "auto_conversion": ""},
+					"audio":   map[string]any{"allowed": true, "create_preview": true, "auto_conversion": ""},
+					"video":   map[string]any{"allowed": true, "create_preview": true, "auto_conversion": ""},
+					"generic": map[string]any{"allowed": true},
+				},
 				"custom_fields": []map[string]any{
 					{"name": "anomaly", "type": "BOOLEAN"},
 					{"name": "site", "type": "TEXT"},
@@ -194,13 +199,15 @@ func TestSyncHandler_CRUD_ImmutableFields_Test_Backfill_And_Entries(t *testing.T
 	h, r, aud, db, _ := setupSyncHandler(t, []string{u.Hostname()})
 
 	// Seed 2 ready entries (1 matching anomaly=true, 1 not matching)
+	mf100 := repo.MediaFields{Width: 100, Height: 100}
 	_, err := r.CreateEntry(context.Background(), db, repo.Entry{
 		FileName:     "anom.jpg",
 		Size:         100,
 		Timestamp:    time.UnixMilli(1000),
+		MediaType:    repo.MediaTypeImage,
 		MimeType:     "image/jpeg",
 		Status:       repo.EntryStatusReady,
-		MediaFields:  map[string]any{"width": 100, "height": 100},
+		MediaFields:  mf100,
 		CustomFields: map[string]any{"anomaly": true},
 	})
 	if err != nil {
@@ -210,9 +217,10 @@ func TestSyncHandler_CRUD_ImmutableFields_Test_Backfill_And_Entries(t *testing.T
 		FileName:     "ok.jpg",
 		Size:         100,
 		Timestamp:    time.UnixMilli(2000),
+		MediaType:    repo.MediaTypeImage,
 		MimeType:     "image/jpeg",
 		Status:       repo.EntryStatusReady,
-		MediaFields:  map[string]any{"width": 100, "height": 100},
+		MediaFields:  mf100,
 		CustomFields: map[string]any{"anomaly": false},
 	})
 	if err != nil {
@@ -287,7 +295,7 @@ func TestSyncHandler_CRUD_ImmutableFields_Test_Backfill_And_Entries(t *testing.T
 	if err := json.NewDecoder(rec.Body).Decode(&testResp); err != nil {
 		t.Fatalf("decode test: %v", err)
 	}
-	if !testResp.Success || !testResp.CanCreate || !testResp.ContentTypeMatch {
+	if !testResp.Success || !testResp.CanCreate {
 		t.Fatalf("expected TestSync success, got %+v", testResp)
 	}
 

@@ -1,8 +1,10 @@
 package media_test
 
 import (
-	"mediahub_oss/internal/media"
 	"testing"
+
+	"mediahub_oss/internal/media"
+	repo "mediahub_oss/internal/repository"
 )
 
 func TestNormalizeMimeType(t *testing.T) {
@@ -63,6 +65,9 @@ func TestNormalizeMimeType(t *testing.T) {
 
 		// Other
 		{"application/pdf", "application/pdf"},
+		{"image/jpeg; charset=utf-8", "image/jpeg"},
+		{"audio/ogg; codecs=opus", "audio/ogg"},
+		{`video/mp4; codecs="avc1.42E01E"`, "video/mp4"},
 	}
 
 	for _, tc := range tests {
@@ -75,37 +80,33 @@ func TestNormalizeMimeType(t *testing.T) {
 	}
 }
 
-func TestIsMimeOfType_AudioOgg(t *testing.T) {
-	for _, oggFormat := range []string{"ogg", "audio/ogg", "oga", "audio/x-ogg", "application/ogg", "mp3", "audio/mp3", "m4a", "audio/m4a"} {
-		ok, err := media.IsMimeOfType("audio", oggFormat)
-		if err != nil {
-			t.Fatalf("unexpected error for %q: %v", oggFormat, err)
-		}
-		if !ok {
-			t.Errorf("expected IsMimeOfType('audio', %q) to be true", oggFormat)
-		}
-	}
-}
-
-func TestGetContentType(t *testing.T) {
+func TestClassifyMimeType(t *testing.T) {
 	tests := []struct {
 		input    string
-		expected string
+		expected repo.MediaType
 	}{
-		{"image/png", "image"},
-		{"png", "image"},
-		{"audio/mpeg", "audio"},
-		{"mp3", "audio"},
-		{"video/mp4", "video"},
-		{"application/pdf", "file"},
-		{"unknown/type", "file"},
+		{"image/png", repo.MediaTypeImage},
+		{"png", repo.MediaTypeImage},
+		{"audio/mpeg", repo.MediaTypeAudio},
+		{"mp3", repo.MediaTypeAudio},
+		{"ogg", repo.MediaTypeAudio},
+		{"application/ogg", repo.MediaTypeAudio},
+		{"m4a", repo.MediaTypeAudio},
+		{"video/mp4", repo.MediaTypeVideo},
+		{"image/svg+xml", repo.MediaTypeGeneric},
+		{"image/svg+xml; charset=utf-8", repo.MediaTypeGeneric},
+		{"image/jpeg; charset=utf-8", repo.MediaTypeImage},
+		{"audio/ogg; codecs=opus", repo.MediaTypeAudio},
+		{`video/mp4; codecs="avc1"`, repo.MediaTypeVideo},
+		{"application/pdf", repo.MediaTypeGeneric},
+		{"unknown/type", repo.MediaTypeGeneric},
 	}
 
 	for _, tc := range tests {
 		t.Run(tc.input, func(t *testing.T) {
-			actual := media.GetContentType(tc.input)
+			actual := media.ClassifyMimeType(tc.input)
 			if actual != tc.expected {
-				t.Errorf("GetContentType(%q) = %q, expected %q", tc.input, actual, tc.expected)
+				t.Errorf("ClassifyMimeType(%q) = %v, expected %v", tc.input, actual, tc.expected)
 			}
 		})
 	}

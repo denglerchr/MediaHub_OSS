@@ -37,8 +37,8 @@ func TestSQLite_CreateOIDCUser(t *testing.T) {
 	}
 
 	db, err := r.CreateDatabase(ctx, repo.Database{
-		Name:        "media_db",
-		ContentType: "image",
+		Name:   "media_db",
+		Config: repo.DefaultDatabaseConfig(),
 	})
 	if err != nil {
 		t.Fatalf("failed to create database: %v", err)

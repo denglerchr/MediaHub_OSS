@@ -4,6 +4,7 @@ import (
 	"database/sql"
 	"fmt"
 	repo "mediahub_oss/internal/repository"
+	"mediahub_oss/internal/repository/sqlutil"
 	"mediahub_oss/internal/shared"
 	"mediahub_oss/internal/shared/customerrors"
 	"strconv"
@@ -47,20 +48,23 @@ func newEntryScanner(rows *sql.Rows, customFields []repo.CustomFieldDef) (entryS
 		return entryScanner{}, err
 	}
 
-	scalarMap := make(map[string]string)
-	boolMap := make(map[string]string)
-	coordLatMap := make(map[string]string)
-	coordLngMap := make(map[string]string)
+	var scalarMap, boolMap, coordLatMap, coordLngMap map[string]string
+	if len(customFields) > 0 {
+		scalarMap = make(map[string]string)
+		boolMap = make(map[string]string)
+		coordLatMap = make(map[string]string)
+		coordLngMap = make(map[string]string)
 
-	for _, cf := range customFields {
-		switch cf.Type {
-		case repo.CustomFieldTypeCoordinate:
-			coordLatMap[fmt.Sprintf("%s%d_lat", customFieldsPrefix, cf.ID)] = cf.Name
-			coordLngMap[fmt.Sprintf("%s%d_lng", customFieldsPrefix, cf.ID)] = cf.Name
-		case repo.CustomFieldTypeBoolean:
-			boolMap[fmt.Sprintf("%s%d", customFieldsPrefix, cf.ID)] = cf.Name
-		default:
-			scalarMap[fmt.Sprintf("%s%d", customFieldsPrefix, cf.ID)] = cf.Name
+		for _, cf := range customFields {
+			switch cf.Type {
+			case repo.CustomFieldTypeCoordinate:
+				coordLatMap[fmt.Sprintf("%s%d_lat", customFieldsPrefix, cf.ID)] = cf.Name
+				coordLngMap[fmt.Sprintf("%s%d_lng", customFieldsPrefix, cf.ID)] = cf.Name
+			case repo.CustomFieldTypeBoolean:
+				boolMap[fmt.Sprintf("%s%d", customFieldsPrefix, cf.ID)] = cf.Name
+			default:
+				scalarMap[fmt.Sprintf("%s%d", customFieldsPrefix, cf.ID)] = cf.Name
+			}
 		}
 	}
 
@@ -74,8 +78,11 @@ func newEntryScanner(rows *sql.Rows, customFields []repo.CustomFieldDef) (entryS
 		coordIdx:       make([]int, size),
 	}
 
-	coordNameIdx := make(map[string]int)
+	var coordNameIdx map[string]int
 	getCoordIdx := func(name string) int {
+		if coordNameIdx == nil {
+			coordNameIdx = make(map[string]int)
+		}
 		if idx, ok := coordNameIdx[name]; ok {
 			return idx
 		}
@@ -121,7 +128,6 @@ func (s entryScanner) scan(rows *sql.Rows) (repo.Entry, error) {
 	}
 
 	entry := repo.Entry{
-		MediaFields:  make(map[string]any),
 		CustomFields: make(map[string]any),
 	}
 
@@ -139,11 +145,11 @@ func (s entryScanner) scan(rows *sql.Rows) (repo.Entry, error) {
 		switch s.colKinds[i] {
 		case colKindCustomCoordLat:
 			idx := s.coordIdx[i]
-			s.coords[idx].lat = asFloat64(val)
+			s.coords[idx].lat = sqlutil.AsFloat64(val)
 			s.coords[idx].hasLat = true
 		case colKindCustomCoordLng:
 			idx := s.coordIdx[i]
-			s.coords[idx].lng = asFloat64(val)
+			s.coords[idx].lng = sqlutil.AsFloat64(val)
 			s.coords[idx].hasLng = true
 		case colKindCustomBool:
 			entry.CustomFields[s.cleanNames[i]] = asBool(val)
@@ -155,37 +161,49 @@ func (s entryScanner) scan(rows *sql.Rows) (repo.Entry, error) {
 		default:
 			switch colName {
 			case "id":
-				entry.ID = asInt64(val)
+				entry.ID = sqlutil.AsInt64(val)
 			case "timestamp":
-				if tsMs := asInt64(val); tsMs != shared.MissingTimestamp {
+				if tsMs := sqlutil.AsInt64(val); tsMs != shared.MissingTimestamp {
 					entry.Timestamp = time.UnixMilli(tsMs)
 				}
 			case "created_at":
-				if tsMs := asInt64(val); tsMs != shared.MissingTimestamp {
+				if tsMs := sqlutil.AsInt64(val); tsMs != shared.MissingTimestamp {
 					entry.CreatedAt = time.UnixMilli(tsMs)
 				}
 			case "updated_at":
-				if tsMs := asInt64(val); tsMs != shared.MissingTimestamp {
+				if tsMs := sqlutil.AsInt64(val); tsMs != shared.MissingTimestamp {
 					entry.UpdatedAt = time.UnixMilli(tsMs)
 				}
 			case "filesize":
-				entry.Size = uint64(asInt64(val))
+				entry.Size = uint64(sqlutil.AsInt64(val))
 			case "preview_filesize":
-				entry.PreviewSize = uint64(asInt64(val))
+				entry.PreviewSize = uint64(sqlutil.AsInt64(val))
 			case "filename":
-				entry.FileName = asString(val)
+				entry.FileName = sqlutil.AsString(val)
 			case "status":
-				entry.Status = repo.EntryStatus(asInt64(val))
+				entry.Status = repo.EntryStatus(sqlutil.AsInt64(val))
 			case "mime_type":
-				entry.MimeType = asString(val)
-			default:
-				// We MUST convert []byte to string here to prevent Base64 JSON encoding!
-				if b, ok := val.([]byte); ok {
-					val = string(b)
+				entry.MimeType = sqlutil.AsString(val)
+			case "media_type":
+				mt, err := repo.ParseMediaTypeValue(sqlutil.AsInt64(val))
+				if err != nil {
+					return repo.Entry{}, err
 				}
-				entry.MediaFields[s.cleanNames[i]] = val
+				entry.MediaType = mt
+			case "width":
+				entry.MediaFields.Width = uint64(sqlutil.AsInt64(val))
+			case "height":
+				entry.MediaFields.Height = uint64(sqlutil.AsInt64(val))
+			case "duration":
+				entry.MediaFields.Duration = sqlutil.AsFloat64(val)
+			case "channels":
+				entry.MediaFields.Channels = uint8(sqlutil.AsInt64(val))
 			}
 		}
+	}
+
+	if entry.MediaType.IsValid() {
+		entry.MediaFields = entry.MediaFields.RestrictTo(entry.MediaType)
 	}
 
 	for _, c := range s.coords {
@@ -198,66 +216,6 @@ func (s entryScanner) scan(rows *sql.Rows) (repo.Entry, error) {
 	}
 
 	return entry, nil
-}
-
-func asFloat64(val any) float64 {
-	switch v := val.(type) {
-	case float64:
-		return v
-	case float32:
-		return float64(v)
-	case int64:
-		return float64(v)
-	case int:
-		return float64(v)
-	case int32:
-		return float64(v)
-	case []byte:
-		f, _ := strconv.ParseFloat(string(v), 64)
-		return f
-	case string:
-		f, _ := strconv.ParseFloat(v, 64)
-		return f
-	default:
-		return 0
-	}
-}
-
-// asInt64 is a safe type-assertion helper for SQLite integer scans
-func asInt64(val any) int64 {
-	switch v := val.(type) {
-	case int64:
-		return v
-	case int:
-		return int64(v)
-	case int32:
-		return int64(v)
-	case int16:
-		return int64(v)
-	case int8:
-		return int64(v)
-	case uint64:
-		return int64(v)
-	case uint:
-		return int64(v)
-	case uint32:
-		return int64(v)
-	case uint16:
-		return int64(v)
-	case uint8:
-		return int64(v)
-	case float64:
-		return int64(v)
-	case float32:
-		return int64(v)
-	case []byte:
-		parsed, _ := strconv.ParseInt(string(v), 10, 64)
-		return parsed
-	case string:
-		parsed, _ := strconv.ParseInt(v, 10, 64)
-		return parsed
-	}
-	return 0
 }
 
 func asBool(val any) bool {
@@ -302,18 +260,6 @@ func parseBoolString(s string) bool {
 	return false
 }
 
-// Helper to safely extract a string from the database interface
-func asString(val any) string {
-	switch v := val.(type) {
-	case string:
-		return v
-	case []byte:
-		return string(v)
-	default:
-		return fmt.Sprint(v) // Fallback for safety
-	}
-}
-
 // Scan a single row
 func (r *SQLiteRepository) scanEntryRow(rows *sql.Rows, customFields []repo.CustomFieldDef) (repo.Entry, error) {
 	scanner, err := newEntryScanner(rows, customFields)
@@ -352,17 +298,6 @@ func (r *SQLiteRepository) scanEntryRows(rows *sql.Rows, customFields []repo.Cus
 	}
 
 	return entries, nil
-}
-
-func (r *SQLiteRepository) isAllowedMediaField(field string) bool {
-	for _, fields := range r.MediaFields {
-		for _, mediaField := range fields {
-			if mediaField.Name == field {
-				return true
-			}
-		}
-	}
-	return false
 }
 
 // mapCustomFieldsToSQLiteColumns maps entry custom fields into the target SQL column-data map.

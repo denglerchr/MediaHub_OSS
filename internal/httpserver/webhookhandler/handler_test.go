@@ -47,8 +47,8 @@ func setupWebhookHandler(t *testing.T, allowedHosts []string) (*webhookhandler.W
 	}
 
 	db, err := r.CreateDatabase(ctx, repo.Database{
-		Name:        "inspections",
-		ContentType: "image",
+		Name:   "inspections",
+		Config: repo.DefaultDatabaseConfig(),
 		CustomFields: []repo.CustomFieldDef{
 			{Name: "anomaly", Type: repo.CustomFieldTypeBoolean},
 		},

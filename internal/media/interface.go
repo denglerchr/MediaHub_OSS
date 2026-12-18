@@ -4,11 +4,14 @@ import (
 	"context"
 	"io"
 	"os"
+
+	repo "mediahub_oss/internal/repository"
 )
 
 type MediaConverter interface {
 	// --- Capabilities ---
-	GetOutputMimeTypes(contentType string) []string
+	IsFFmpegAvailable() bool
+	GetOutputMimeTypes(mediaType repo.MediaType) []string
 	CanCreatePreview(inputMimeType string) bool
 	CanConvert(inputMimeType string, opts ConversionOptions) ConversionCheck
 
@@ -21,10 +24,10 @@ type MediaConverter interface {
 
 	// --- Metadata Extraction ---
 	// ReadMediaFieldsFromStream: Uses HTTP loopback to extract metadata from RAM.
-	ReadMediaFieldsFromStream(ctx context.Context, inputData io.ReadSeeker, contentType string) (map[string]any, error)
+	ReadMediaFieldsFromStream(ctx context.Context, inputData io.ReadSeeker, mediaType repo.MediaType) (repo.MediaFields, error)
 
 	// ReadMediaFieldsFromFile: Direct disk read. Extremely fast for large files.
-	ReadMediaFieldsFromFile(ctx context.Context, filepath string, contentType string) (map[string]any, error)
+	ReadMediaFieldsFromFile(ctx context.Context, filepath string, mediaType repo.MediaType) (repo.MediaFields, error)
 
 	// --- Preview Generation ---
 	// CreatePreviewFromStream: Uses HTTP loopback. Pipes WEBP bytes to output.

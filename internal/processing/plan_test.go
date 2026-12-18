@@ -16,8 +16,19 @@ type mockConverter struct {
 	canConvertFunc       func(inputMime string, opts media.ConversionOptions) media.ConversionCheck
 }
 
-func (m *mockConverter) GetOutputMimeTypes(contentType string) []string {
-	return []string{"audio/mpeg", "image/webp"}
+func (m *mockConverter) IsFFmpegAvailable() bool { return true }
+
+func (m *mockConverter) GetOutputMimeTypes(mediaType repo.MediaType) []string {
+	switch mediaType {
+	case repo.MediaTypeAudio:
+		return []string{"audio/mpeg", "audio/flac"}
+	case repo.MediaTypeImage:
+		return []string{"image/webp", "image/png"}
+	case repo.MediaTypeVideo:
+		return []string{"video/mp4"}
+	default:
+		return nil
+	}
 }
 
 func (m *mockConverter) CanCreatePreview(inputMimeType string) bool {
@@ -57,12 +68,12 @@ func (m *mockConverter) ConvertFile(ctx context.Context, inputPath string, outpu
 	return nil
 }
 
-func (m *mockConverter) ReadMediaFieldsFromStream(ctx context.Context, inputData io.ReadSeeker, contentType string) (map[string]any, error) {
-	return map[string]any{}, nil
+func (m *mockConverter) ReadMediaFieldsFromStream(ctx context.Context, inputData io.ReadSeeker, mediaType repo.MediaType) (repo.MediaFields, error) {
+	return repo.MediaFields{}, nil
 }
 
-func (m *mockConverter) ReadMediaFieldsFromFile(ctx context.Context, filepath string, contentType string) (map[string]any, error) {
-	return map[string]any{}, nil
+func (m *mockConverter) ReadMediaFieldsFromFile(ctx context.Context, filepath string, mediaType repo.MediaType) (repo.MediaFields, error) {
+	return repo.MediaFields{}, nil
 }
 
 func (m *mockConverter) CreatePreviewFromStream(ctx context.Context, inputData io.ReadSeeker, outputWriter io.Writer, inputMimeType string) error {
@@ -76,10 +87,12 @@ func (m *mockConverter) CreatePreviewFromFile(ctx context.Context, filepath stri
 func TestDetermineConversionPlan(t *testing.T) {
 	mc := &mockConverter{}
 	db := repo.Database{
-		ContentType: "audio",
 		Config: repo.DatabaseConfig{
-			AutoConversion: "audio/mpeg",
-			CreatePreview:  false,
+			Audio: repo.MediaTypeConfig{
+				Allowed:        true,
+				CreatePreview:  false,
+				AutoConversion: "audio/mpeg",
+			},
 		},
 	}
 
@@ -105,10 +118,12 @@ func TestDetermineConversionPlan(t *testing.T) {
 func TestDeterminePlanForEntry(t *testing.T) {
 	mc := &mockConverter{}
 	db := repo.Database{
-		ContentType: "audio",
 		Config: repo.DatabaseConfig{
-			AutoConversion: "audio/mpeg",
-			CreatePreview:  false,
+			Audio: repo.MediaTypeConfig{
+				Allowed:        true,
+				CreatePreview:  false,
+				AutoConversion: "audio/mpeg",
+			},
 		},
 	}
 	entry := repo.Entry{
@@ -128,10 +143,12 @@ func TestDeterminePlanForEntry(t *testing.T) {
 func TestDeterminePlan_ShorthandAutoConversionNormalized(t *testing.T) {
 	mc := &mockConverter{}
 	db := repo.Database{
-		ContentType: "audio",
 		Config: repo.DatabaseConfig{
-			AutoConversion: "flac",
-			CreatePreview:  false,
+			Audio: repo.MediaTypeConfig{
+				Allowed:        true,
+				CreatePreview:  false,
+				AutoConversion: "flac",
+			},
 		},
 	}
 
@@ -175,10 +192,12 @@ func TestDeterminePlan_CanGenPreviewUsesResultMimeType(t *testing.T) {
 		},
 	}
 	db := repo.Database{
-		ContentType: "image",
 		Config: repo.DatabaseConfig{
-			AutoConversion: "image/png",
-			CreatePreview:  true,
+			Image: repo.MediaTypeConfig{
+				Allowed:        true,
+				CreatePreview:  true,
+				AutoConversion: "image/png",
+			},
 		},
 	}
 
@@ -204,14 +223,35 @@ func TestDetermineConversionPlan_CannotConvertReturnsError(t *testing.T) {
 		},
 	}
 	db := repo.Database{
-		ContentType: "image",
 		Config: repo.DatabaseConfig{
-			AutoConversion: "image/webp",
+			Image: repo.MediaTypeConfig{
+				Allowed:        true,
+				AutoConversion: "image/webp",
+			},
 		},
 	}
 
 	_, err := DetermineConversionPlan(mc, db, "image/jpeg", "photo.jpg", "")
 	if err == nil {
 		t.Fatal("expected error from DetermineConversionPlan when NeedsConversion && !CanConvert, got nil")
+	}
+
+	// Strict disjoint classification: disabling image while generic=true must reject image/jpeg,
+	// and image/svg+xml must classify as generic.
+	disjointDB := repo.Database{
+		Config: repo.DatabaseConfig{
+			Image:   repo.MediaTypeConfig{Allowed: false},
+			Generic: repo.GenericMediaConfig{Allowed: true},
+		},
+	}
+	if _, err := DetermineConversionPlan(mc, disjointDB, "image/jpeg", "photo.jpg", ""); err == nil {
+		t.Fatal("expected ErrBadMimeType when image disallowed despite generic enabled")
+	}
+	svgPlan, err := DetermineConversionPlan(mc, disjointDB, "image/svg+xml", "vector.svg", "")
+	if err != nil {
+		t.Fatalf("expected image/svg+xml to classify as generic, got err=%v", err)
+	}
+	if svgPlan.MediaType != repo.MediaTypeGeneric {
+		t.Fatalf("expected SVG MediaTypeGeneric, got %v", svgPlan.MediaType)
 	}
 }

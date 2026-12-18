@@ -24,7 +24,6 @@ func (r *PostgresRepository) buildOutboundDialect() sqlutil.OutboundDialect {
 		IsUndefinedTable: isPQUndefinedTable,
 		SearchDialect: sqlutil.SearchDialect{
 			CustomFieldsPrefix: customFieldsPrefix,
-			MediaFieldAllowed:  r.isAllowedMediaField,
 			CoordBoxExpr: func(cf repo.CustomFieldDef, box repo.BoundingBox) squirrel.Sqlizer {
 				if box.MinLng <= box.MaxLng {
 					return squirrel.Expr(

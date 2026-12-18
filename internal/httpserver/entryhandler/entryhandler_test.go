@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"mediahub_oss/internal/httpserver/entryhandler"
 	"mediahub_oss/internal/httpserver/utils"
@@ -43,8 +44,8 @@ func setupTestEnvironment(t *testing.T) (*sqlite.SQLiteRepository, *localstorage
 	store := &localstorage.LocalStorage{RootPath: storageRoot}
 
 	db, err := r.CreateDatabase(ctx, repo.Database{
-		Name:        "test_images",
-		ContentType: "image",
+		Name:   "test_images",
+		Config: repo.DefaultDatabaseConfig(),
 	})
 	if err != nil {
 		t.Fatalf("failed to create db: %v", err)
@@ -83,6 +84,7 @@ func TestQueryEntries_InvalidQueryParamsReturn400(t *testing.T) {
 		{"negative idstart", "/api/database/" + db.ID.String() + "/entries?idstart=-1"},
 		{"negative idend", "/api/database/" + db.ID.String() + "/entries?idend=-5"},
 		{"inverted id range", "/api/database/" + db.ID.String() + "/entries?idstart=10&idend=5"},
+		{"invalid media_type", "/api/database/" + db.ID.String() + "/entries?media_type=invalid_alias"},
 	}
 
 	for _, tt := range tests {
@@ -113,7 +115,8 @@ func TestQueryEntries_IDRangeFilter(t *testing.T) {
 			MimeType:    "image/jpeg",
 			Size:        100,
 			Status:      repo.EntryStatusReady,
-			MediaFields: map[string]any{"width": 100, "height": 100},
+			MediaType:   repo.MediaTypeImage,
+			MediaFields: repo.MediaFields{Width: 100, Height: 100},
 		}); err != nil {
 			t.Fatalf("CreateEntry %d failed: %v", i, err)
 		}
@@ -252,7 +255,8 @@ func TestDeleteEntries_SuccessAndPartialSuccess(t *testing.T) {
 		MimeType:    "image/jpeg",
 		Size:        100,
 		Status:      repo.EntryStatusReady,
-		MediaFields: map[string]any{"width": 800, "height": 600},
+		MediaType:   repo.MediaTypeImage,
+		MediaFields: repo.MediaFields{Width: 800, Height: 600},
 	})
 	if err != nil {
 		t.Fatalf("failed to create entry: %v", err)
@@ -304,11 +308,12 @@ func TestSearchEntries_CoordinateFilters(t *testing.T) {
 
 	// Create entry with location
 	_, err = r.CreateEntry(ctx, db, repo.Entry{
-		FileName: "test.jpg",
-		MimeType: "image/jpeg",
-		Size:     100,
-		Status:   repo.EntryStatusReady,
-		MediaFields: map[string]any{"width": 800, "height": 600},
+		FileName:    "test.jpg",
+		MimeType:    "image/jpeg",
+		Size:        100,
+		Status:      repo.EntryStatusReady,
+		MediaType:   repo.MediaTypeImage,
+		MediaFields: repo.MediaFields{Width: 800, Height: 600},
 		CustomFields: map[string]any{
 			"location": repo.Coordinate{Latitude: 48.137, Longitude: 11.576},
 		},
@@ -490,4 +495,101 @@ func TestEntryHandler_OversizedJSONBodiesReturn413(t *testing.T) {
 			t.Fatalf("expected 413, got %d", w.Code)
 		}
 	})
+}
+
+func TestQueryAndSearchEntries_MediaTypeFiltering(t *testing.T) {
+	r, _, handler, db := setupTestEnvironment(t)
+	defer r.Close()
+	ctx := context.Background()
+
+	_, err := r.CreateEntry(ctx, db, repo.Entry{
+		FileName: "img.jpg", MimeType: "image/jpeg", Size: 100, Status: repo.EntryStatusReady,
+		Timestamp: time.UnixMilli(1000), MediaFields: repo.MediaFields{Width: 800, Height: 600},
+	})
+	if err != nil {
+		t.Fatalf("create img: %v", err)
+	}
+	_, err = r.CreateEntry(ctx, db, repo.Entry{
+		FileName: "aud.mp3", MimeType: "audio/mpeg", Size: 200, Status: repo.EntryStatusReady,
+		Timestamp: time.UnixMilli(2000), MediaFields: repo.MediaFields{Duration: 15.0, Channels: 2},
+	})
+	if err != nil {
+		t.Fatalf("create aud: %v", err)
+	}
+	_, err = r.CreateEntry(ctx, db, repo.Entry{
+		FileName: "vid.mp4", MimeType: "video/mp4", Size: 300, Status: repo.EntryStatusReady,
+		Timestamp: time.UnixMilli(3000), MediaFields: repo.MediaFields{Width: 800, Height: 600, Duration: 15.0},
+	})
+	if err != nil {
+		t.Fatalf("create vid: %v", err)
+	}
+	_, err = r.CreateEntry(ctx, db, repo.Entry{
+		FileName: "doc.pdf", MimeType: "application/pdf", Size: 50, Status: repo.EntryStatusReady,
+		Timestamp: time.UnixMilli(4000),
+	})
+	if err != nil {
+		t.Fatalf("create generic: %v", err)
+	}
+
+	userCtx := context.WithValue(ctx, utils.UserKey, &repo.User{Username: "admin", IsAdmin: true})
+
+	// 1. GET .../entries?media_type=img,video
+	req := httptest.NewRequest(http.MethodGet, "/api/database/"+db.ID.String()+"/entries?media_type=img,video&order=asc", nil).WithContext(userCtx)
+	req.SetPathValue("database_id", db.ID.String())
+	rec := httptest.NewRecorder()
+	handler.QueryEntries(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("expected 200 OK, got %d: %s", rec.Code, rec.Body.String())
+	}
+	var got []entryhandler.EntryResponse
+	if err := json.NewDecoder(rec.Body).Decode(&got); err != nil {
+		t.Fatalf("decode QueryEntries: %v", err)
+	}
+	if len(got) != 2 || got[0].MediaType != "image" || got[1].MediaType != "video" {
+		t.Fatalf("unexpected QueryEntries media_type=img,video response: %+v", got)
+	}
+
+	// 1b. Repeated media_type params (?media_type=img&media_type=video)
+	reqRep := httptest.NewRequest(http.MethodGet, "/api/database/"+db.ID.String()+"/entries?media_type=img&media_type=video&order=asc", nil).WithContext(userCtx)
+	reqRep.SetPathValue("database_id", db.ID.String())
+	recRep := httptest.NewRecorder()
+	handler.QueryEntries(recRep, reqRep)
+	if recRep.Code != http.StatusOK {
+		t.Fatalf("expected 200 OK for repeated media_type, got %d: %s", recRep.Code, recRep.Body.String())
+	}
+	var gotRep []entryhandler.EntryResponse
+	_ = json.NewDecoder(recRep.Body).Decode(&gotRep)
+	if len(gotRep) != 2 || gotRep[0].MediaType != "image" || gotRep[1].MediaType != "video" {
+		t.Fatalf("unexpected repeated QueryEntries response: %+v", gotRep)
+	}
+
+	// 2. GET .../entries?media_type=other -> returns generic
+	reqGen := httptest.NewRequest(http.MethodGet, "/api/database/"+db.ID.String()+"/entries?media_type=other", nil).WithContext(userCtx)
+	reqGen.SetPathValue("database_id", db.ID.String())
+	recGen := httptest.NewRecorder()
+	handler.QueryEntries(recGen, reqGen)
+	if recGen.Code != http.StatusOK {
+		t.Fatalf("expected 200 OK for other, got %d", recGen.Code)
+	}
+	var gotGen []entryhandler.EntryResponse
+	_ = json.NewDecoder(recGen.Body).Decode(&gotGen)
+	if len(gotGen) != 1 || gotGen[0].MediaType != "generic" {
+		t.Fatalf("unexpected QueryEntries media_type=other response: %+v", gotGen)
+	}
+
+	// 3. POST .../entries/search with media_type='aud' and duration > 10
+	searchBody := `{"filter":{"operator":"and","conditions":[{"field":"media_type","operator":"=","value":"aud"},{"field":"duration","operator":">","value":10}]},"pagination":{"limit":10}}`
+	reqSearch := httptest.NewRequest(http.MethodPost, "/api/database/"+db.ID.String()+"/entries/search", strings.NewReader(searchBody)).WithContext(userCtx)
+	reqSearch.Header.Set("Content-Type", "application/json")
+	reqSearch.SetPathValue("database_id", db.ID.String())
+	recSearch := httptest.NewRecorder()
+	handler.SearchEntries(recSearch, reqSearch)
+	if recSearch.Code != http.StatusOK {
+		t.Fatalf("expected 200 OK for search, got %d: %s", recSearch.Code, recSearch.Body.String())
+	}
+	var gotSearch []entryhandler.EntryResponse
+	_ = json.NewDecoder(recSearch.Body).Decode(&gotSearch)
+	if len(gotSearch) != 1 || gotSearch[0].MediaType != "audio" || gotSearch[0].MediaFields.Channels != 2 {
+		t.Fatalf("unexpected SearchEntries response: %+v", gotSearch)
+	}
 }

@@ -11,70 +11,6 @@ import (
 	"mediahub_oss/internal/shared/customerrors"
 )
 
-// asFloat64 converts integer and floating-point metadata values to float64.
-func asFloat64(val any) (float64, bool) {
-	switch v := val.(type) {
-	case int:
-		return float64(v), true
-	case int8:
-		return float64(v), true
-	case int16:
-		return float64(v), true
-	case int32:
-		return float64(v), true
-	case int64:
-		return float64(v), true
-	case uint:
-		return float64(v), true
-	case uint8:
-		return float64(v), true
-	case uint16:
-		return float64(v), true
-	case uint32:
-		return float64(v), true
-	case uint64:
-		return float64(v), true
-	case float32:
-		return float64(v), true
-	case float64:
-		return v, true
-	default:
-		return 0, false
-	}
-}
-
-// isMediaMetaMissing checks if required media fields for the content type were never extracted or have placeholder values.
-func isMediaMetaMissing(contentType string, mediaFields map[string]any) bool {
-	fields, err := media.GetMetadataFields(contentType)
-	if err != nil || len(fields) == 0 {
-		return false
-	}
-	if len(mediaFields) == 0 {
-		return true
-	}
-	for _, f := range fields {
-		val, exists := mediaFields[f.Name]
-		if !exists || val == nil {
-			return true
-		}
-		num, ok := asFloat64(val)
-		if !ok {
-			continue
-		}
-		switch f.Type {
-		case "uint64", "uint8":
-			if num <= 0 {
-				return true
-			}
-		case "int64", "float64":
-			if num < 0 {
-				return true
-			}
-		}
-	}
-	return false
-}
-
 // EntryStatusCorrection scans for entries stuck in 'processing' or 'deleting' and rectifies their state.
 func (s *RecoveryService) EntryStatusCorrection(ctx context.Context) error {
 	databases, err := s.repo.GetDatabases(ctx)
@@ -114,11 +50,16 @@ func (s *RecoveryService) inspectProcessingEntry(ctx context.Context, db reposit
 	// File exists in storage! Reconcile file size
 	entry.Size = uint64(stat.Size)
 
-	needsConversion := db.Config.AutoConversion != "" &&
-		media.NormalizeMimeType(entry.MimeType) != media.NormalizeMimeType(db.Config.AutoConversion)
+	mt := entry.MediaType
+	if !mt.IsValid() {
+		mt = media.ClassifyMimeType(entry.MimeType)
+	}
+	targetConv := db.Config.AutoConversionFor(mt)
+	needsConversion := targetConv != "" &&
+		media.NormalizeMimeType(entry.MimeType) != media.NormalizeMimeType(targetConv)
 
 	needsPreview := false
-	if db.Config.CreatePreview && (db.ContentType == "image" || db.ContentType == "video") {
+	if db.Config.PreviewEnabled(mt) {
 		pStat, pErr := s.storage.StatPreview(ctx, db.ID, entry.ID)
 		if pErr == nil {
 			entry.PreviewSize = uint64(pStat.Size)
@@ -130,9 +71,20 @@ func (s *RecoveryService) inspectProcessingEntry(ctx context.Context, db reposit
 			s.logger.Error("Storage preview stat failed", "database_id", db.ID.String(), "database_name", db.Name, "id", entry.ID, "error", pErr)
 			return entry, processingSkip
 		}
+	} else if entry.PreviewSize > 0 {
+		pStat, pErr := s.storage.StatPreview(ctx, db.ID, entry.ID)
+		if pErr == nil {
+			entry.PreviewSize = uint64(pStat.Size)
+		} else if errors.Is(pErr, customerrors.ErrNotFound) {
+			entry.PreviewSize = 0
+		} else {
+			fmt.Println() // Break the \r progress line so the log prints cleanly
+			s.logger.Error("Storage preview stat failed", "database_id", db.ID.String(), "database_name", db.Name, "id", entry.ID, "error", pErr)
+			return entry, processingSkip
+		}
 	}
 
-	if needsConversion || needsPreview || isMediaMetaMissing(db.ContentType, entry.MediaFields) {
+	if needsConversion || needsPreview || entry.MediaFields.IsMissingFor(mt) {
 		entry.Status = repository.EntryStatusQueued
 		return entry, processingRequeue
 	}
@@ -163,13 +115,16 @@ func (s *RecoveryService) correctDatabaseEntryStatuses(ctx context.Context, db r
 	limit := 1000
 	processed := uint64(0)
 
-	// --- PHASE 1: Scanning ---
-	for offset := 0; true; offset += limit {
+	// --- PHASE 1: Scanning (filtered keyset pagination over processing/deleting entries) ---
+	targetStatuses := []repository.EntryStatus{repository.EntryStatusProcessing, repository.EntryStatusDeleting}
+	var lastID int64
+	for {
 		entries, err := s.repo.GetEntries(ctx, db.ID, repository.QueryOptions{
-			Limit:  limit,
-			Offset: offset,
-			Order:  "asc",
-			SortBy: "id",
+			Limit:    limit,
+			IDStart:  lastID + 1,
+			Order:    "asc",
+			SortBy:   "id",
+			Statuses: targetStatuses,
 		})
 		if err != nil {
 			return fmt.Errorf("failed to fetch entries for %s: %w", db.Name, err)
@@ -178,6 +133,7 @@ func (s *RecoveryService) correctDatabaseEntryStatuses(ctx context.Context, db r
 		if len(entries) == 0 {
 			break
 		}
+		lastID = entries[len(entries)-1].ID
 
 		for _, entry := range entries {
 			processed++

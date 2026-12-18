@@ -31,8 +31,8 @@ func TestCreateEntry_ZeroTimestamp(t *testing.T) {
 
 	// 3. Create a test database
 	dbModel := repo.Database{
-		Name:        "test_images",
-		ContentType: "image",
+		Name:   "test_images",
+		Config: repo.DefaultDatabaseConfig(),
 	}
 	createdDB, err := r.CreateDatabase(ctx, dbModel)
 	if err != nil {
@@ -43,13 +43,14 @@ func TestCreateEntry_ZeroTimestamp(t *testing.T) {
 
 	// 4. Create an entry with zero Timestamp
 	entry := repo.Entry{
-		FileName: "test.jpg",
-		MimeType: "image/jpeg",
-		Size:     1024,
-		Status:   repo.EntryStatusReady,
-		MediaFields: map[string]any{
-			"width":  800,
-			"height": 600,
+		FileName:  "test.jpg",
+		MimeType:  "image/jpeg",
+		Size:      1024,
+		Status:    repo.EntryStatusReady,
+		MediaType: repo.MediaTypeImage,
+		MediaFields: repo.MediaFields{
+			Width:  800,
+			Height: 600,
 		},
 		// Timestamp is left zero time.Time{}
 	}
@@ -99,8 +100,8 @@ func TestGetEntries_TimeFilterEpochAndHistorical(t *testing.T) {
 	}
 
 	dbModel := repo.Database{
-		Name:        "historical_archive",
-		ContentType: "image",
+		Name:   "historical_archive",
+		Config: repo.DefaultDatabaseConfig(),
 	}
 	createdDB, err := r.CreateDatabase(ctx, dbModel)
 	if err != nil {
@@ -111,14 +112,17 @@ func TestGetEntries_TimeFilterEpochAndHistorical(t *testing.T) {
 	t1970 := time.Unix(0, 0).UTC() // Epoch = 0
 	t2025 := time.Date(2025, 6, 1, 12, 0, 0, 0, time.UTC)
 
+	imgFields := repo.MediaFields{Width: 800, Height: 600}
+
 	// Create 3 entries with specific timestamps
 	_, err = r.CreateEntry(ctx, createdDB, repo.Entry{
 		FileName:    "photo_1950.jpg",
 		MimeType:    "image/jpeg",
 		Size:        1000,
 		Status:      repo.EntryStatusReady,
+		MediaType:   repo.MediaTypeImage,
 		Timestamp:   t1950,
-		MediaFields: map[string]any{"width": 800, "height": 600},
+		MediaFields: imgFields,
 	})
 	if err != nil {
 		t.Fatalf("failed to create 1950 entry: %v", err)
@@ -129,8 +133,9 @@ func TestGetEntries_TimeFilterEpochAndHistorical(t *testing.T) {
 		MimeType:    "image/jpeg",
 		Size:        2000,
 		Status:      repo.EntryStatusReady,
+		MediaType:   repo.MediaTypeImage,
 		Timestamp:   t1970,
-		MediaFields: map[string]any{"width": 800, "height": 600},
+		MediaFields: imgFields,
 	})
 	if err != nil {
 		t.Fatalf("failed to create 1970 entry: %v", err)
@@ -141,8 +146,9 @@ func TestGetEntries_TimeFilterEpochAndHistorical(t *testing.T) {
 		MimeType:    "image/jpeg",
 		Size:        3000,
 		Status:      repo.EntryStatusReady,
+		MediaType:   repo.MediaTypeImage,
 		Timestamp:   t2025,
-		MediaFields: map[string]any{"width": 800, "height": 600},
+		MediaFields: imgFields,
 	})
 	if err != nil {
 		t.Fatalf("failed to create 2025 entry: %v", err)
@@ -219,8 +225,8 @@ func TestEntryTimestamps_Pre1970AndEpochRoundTrip(t *testing.T) {
 	}
 
 	db, err := r.CreateDatabase(ctx, repo.Database{
-		Name:        "timestamp_roundtrip_db",
-		ContentType: "image",
+		Name:   "timestamp_roundtrip_db",
+		Config: repo.DefaultDatabaseConfig(),
 	})
 	if err != nil {
 		t.Fatalf("failed to create database: %v", err)
@@ -236,8 +242,9 @@ func TestEntryTimestamps_Pre1970AndEpochRoundTrip(t *testing.T) {
 		MimeType:    "image/jpeg",
 		Size:        1024,
 		Status:      repo.EntryStatusReady,
+		MediaType:   repo.MediaTypeImage,
 		Timestamp:   t1950,
-		MediaFields: map[string]any{"width": 800, "height": 600},
+		MediaFields: repo.MediaFields{Width: 800, Height: 600},
 	})
 	if err != nil {
 		t.Fatalf("CreateEntry failed: %v", err)
@@ -323,8 +330,9 @@ func TestEntryTimestamps_Pre1970AndEpochRoundTrip(t *testing.T) {
 		MimeType:    "image/jpeg",
 		Size:        512,
 		Status:      repo.EntryStatusReady,
+		MediaType:   repo.MediaTypeImage,
 		Timestamp:   t1970,
-		MediaFields: map[string]any{"width": 100, "height": 100},
+		MediaFields: repo.MediaFields{Width: 100, Height: 100},
 	})
 	if err != nil {
 		t.Fatalf("CreateEntry (epoch) failed: %v", err)
@@ -339,8 +347,8 @@ func TestEntryTimestamps_Pre1970AndEpochRoundTrip(t *testing.T) {
 
 	// 7. Row stored with shared.MissingTimestamp sentinel scans back as zero time.Time{}
 	if _, err := r.DB.ExecContext(ctx,
-		`INSERT INTO "entries_`+db.ID.String()+`" (timestamp, created_at, updated_at, filesize, preview_filesize, filename, status, mime_type, width, height) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-		shared.MissingTimestamp, shared.MissingTimestamp, shared.MissingTimestamp, 128, 0, "missing_ts.jpg", repo.EntryStatusReady, "image/jpeg", 10, 10,
+		`INSERT INTO "entries_`+db.ID.String()+`" (timestamp, created_at, updated_at, filesize, preview_filesize, filename, status, media_type, mime_type, width, height) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		shared.MissingTimestamp, shared.MissingTimestamp, shared.MissingTimestamp, 128, 0, "missing_ts.jpg", repo.EntryStatusReady, repo.MediaTypeImage, "image/jpeg", 10, 10,
 	); err != nil {
 		t.Fatalf("failed to insert MissingTimestamp row: %v", err)
 	}
@@ -374,8 +382,8 @@ func TestDeleteDatabase_InvalidatesCustomFieldsCache(t *testing.T) {
 	}
 
 	dbModel := repo.Database{
-		Name:        "test_cf_db",
-		ContentType: "image",
+		Name:   "test_cf_db",
+		Config: repo.DefaultDatabaseConfig(),
 	}
 	createdDB, err := r.CreateDatabase(ctx, dbModel)
 	if err != nil {
@@ -431,8 +439,8 @@ func TestCoordinateCustomField_SQLite(t *testing.T) {
 	}
 
 	dbModel := repo.Database{
-		Name:        "geo_test_db",
-		ContentType: "image",
+		Name:   "geo_test_db",
+		Config: repo.DefaultDatabaseConfig(),
 	}
 	db, err := r.CreateDatabase(ctx, dbModel)
 	if err != nil {
@@ -454,13 +462,13 @@ func TestCoordinateCustomField_SQLite(t *testing.T) {
 	db.CustomFields = append(db.CustomFields, addedField)
 
 	// 2. Insert entries with coordinates
+	imgFields := repo.MediaFields{Width: 800, Height: 600}
 	e1 := repo.Entry{
-		FileName: "munich.jpg",
-		MimeType: "image/jpeg",
-		Size:     1000,
-		MediaFields: map[string]any{
-			"width": 800, "height": 600,
-		},
+		FileName:    "munich.jpg",
+		MimeType:    "image/jpeg",
+		Size:        1000,
+		MediaType:   repo.MediaTypeImage,
+		MediaFields: imgFields,
 		CustomFields: map[string]any{
 			"location": repo.Coordinate{Latitude: 48.137154, Longitude: 11.576124},
 		},
@@ -489,12 +497,11 @@ func TestCoordinateCustomField_SQLite(t *testing.T) {
 
 	// Antimeridian entries: e2 east (+179.5), e3 west (-179.5)
 	e2 := repo.Entry{
-		FileName: "east.jpg",
-		MimeType: "image/jpeg",
-		Size:     1000,
-		MediaFields: map[string]any{
-			"width": 800, "height": 600,
-		},
+		FileName:    "east.jpg",
+		MimeType:    "image/jpeg",
+		Size:        1000,
+		MediaType:   repo.MediaTypeImage,
+		MediaFields: imgFields,
 		CustomFields: map[string]any{
 			"location": repo.Coordinate{Latitude: 10.0, Longitude: 179.5},
 		},
@@ -505,12 +512,11 @@ func TestCoordinateCustomField_SQLite(t *testing.T) {
 	}
 
 	e3 := repo.Entry{
-		FileName: "west.jpg",
-		MimeType: "image/jpeg",
-		Size:     1000,
-		MediaFields: map[string]any{
-			"width": 800, "height": 600,
-		},
+		FileName:    "west.jpg",
+		MimeType:    "image/jpeg",
+		Size:        1000,
+		MediaType:   repo.MediaTypeImage,
+		MediaFields: imgFields,
 		CustomFields: map[string]any{
 			"location": repo.Coordinate{Latitude: 10.0, Longitude: -179.5},
 		},
@@ -722,11 +728,11 @@ func TestGetDatabaseULIDsWithQueuedEntries(t *testing.T) {
 		t.Fatalf("expected 0 ulids, got %d", len(ulids))
 	}
 
-	db1, err := r.CreateDatabase(ctx, repo.Database{Name: "db1", ContentType: "file"})
+	db1, err := r.CreateDatabase(ctx, repo.Database{Name: "db1", Config: repo.DefaultDatabaseConfig()})
 	if err != nil {
 		t.Fatalf("failed to create db1: %v", err)
 	}
-	db2, err := r.CreateDatabase(ctx, repo.Database{Name: "db2", ContentType: "file"})
+	db2, err := r.CreateDatabase(ctx, repo.Database{Name: "db2", Config: repo.DefaultDatabaseConfig()})
 	if err != nil {
 		t.Fatalf("failed to create db2: %v", err)
 	}
@@ -806,7 +812,7 @@ func TestEnqueueEntry_QueueLimit(t *testing.T) {
 		t.Fatalf("failed to run migrations: %v", err)
 	}
 
-	db, err := r.CreateDatabase(ctx, repo.Database{Name: "db_enqueue", ContentType: "image"})
+	db, err := r.CreateDatabase(ctx, repo.Database{Name: "db_enqueue", Config: repo.DefaultDatabaseConfig()})
 	if err != nil {
 		t.Fatalf("failed to create db: %v", err)
 	}
@@ -815,11 +821,11 @@ func TestEnqueueEntry_QueueLimit(t *testing.T) {
 	var prelimEntries []repo.Entry
 	for i := 0; i < 3; i++ {
 		e, err := r.CreateEntry(ctx, db, repo.Entry{
-			FileName:    "prelim.jpg",
-			MimeType:    "image/jpeg",
-			Size:        0,
-			Status:      repo.EntryStatusProcessing,
-			MediaFields: map[string]any{"width": 0, "height": 0},
+			FileName:  "prelim.jpg",
+			MimeType:  "image/jpeg",
+			Size:      0,
+			Status:    repo.EntryStatusProcessing,
+			MediaType: repo.MediaTypeImage,
 		})
 		if err != nil {
 			t.Fatalf("failed to create prelim entry %d: %v", i, err)
@@ -914,8 +920,8 @@ func TestGetEntries_StatusFilter(t *testing.T) {
 	}
 
 	db, err := r.CreateDatabase(ctx, repo.Database{
-		Name:        "test_status_filter",
-		ContentType: "image",
+		Name:   "test_status_filter",
+		Config: repo.DefaultDatabaseConfig(),
 	})
 	if err != nil {
 		t.Fatalf("failed to create database: %v", err)
@@ -936,8 +942,9 @@ func TestGetEntries_StatusFilter(t *testing.T) {
 			MimeType:    "image/jpeg",
 			Size:        1024,
 			Status:      st,
+			MediaType:   repo.MediaTypeImage,
 			Timestamp:   baseTime.Add(time.Duration(i) * time.Minute),
-			MediaFields: map[string]any{"width": 800, "height": 600},
+			MediaFields: repo.MediaFields{Width: 800, Height: 600},
 		})
 		if err != nil {
 			t.Fatalf("failed to create entry with status %v: %v", st, err)
@@ -974,8 +981,8 @@ func TestCreateEntry_DuplicateExplicitIDReturnsConflict(t *testing.T) {
 	}
 
 	db, err := r.CreateDatabase(ctx, repo.Database{
-		Name:        "dup_id_db",
-		ContentType: "image",
+		Name:   "dup_id_db",
+		Config: repo.DefaultDatabaseConfig(),
 	})
 	if err != nil {
 		t.Fatalf("failed to create database: %v", err)
@@ -987,7 +994,8 @@ func TestCreateEntry_DuplicateExplicitIDReturnsConflict(t *testing.T) {
 		MimeType:    "image/jpeg",
 		Size:        512,
 		Status:      repo.EntryStatusReady,
-		MediaFields: map[string]any{"width": 100, "height": 100},
+		MediaType:   repo.MediaTypeImage,
+		MediaFields: repo.MediaFields{Width: 100, Height: 100},
 	}
 	if _, err := r.CreateEntry(ctx, db, entry); err != nil {
 		t.Fatalf("failed to create first entry with explicit ID: %v", err)
@@ -1013,11 +1021,11 @@ func TestUpdateDatabase_ValidationAndDuplicateName(t *testing.T) {
 		t.Fatalf("failed to run migrations: %v", err)
 	}
 
-	db1, err := r.CreateDatabase(ctx, repo.Database{Name: "db_one", ContentType: "image"})
+	db1, err := r.CreateDatabase(ctx, repo.Database{Name: "db_one", Config: repo.DefaultDatabaseConfig()})
 	if err != nil {
 		t.Fatalf("failed to create db1: %v", err)
 	}
-	db2, err := r.CreateDatabase(ctx, repo.Database{Name: "db_two", ContentType: "image"})
+	db2, err := r.CreateDatabase(ctx, repo.Database{Name: "db_two", Config: repo.DefaultDatabaseConfig()})
 	if err != nil {
 		t.Fatalf("failed to create db2: %v", err)
 	}
@@ -1051,8 +1059,8 @@ func TestSearchEntries_ILIKEOperator(t *testing.T) {
 	}
 
 	db, err := r.CreateDatabase(ctx, repo.Database{
-		Name:        "ilike_test_db",
-		ContentType: "image",
+		Name:   "ilike_test_db",
+		Config: repo.DefaultDatabaseConfig(),
 	})
 	if err != nil {
 		t.Fatalf("failed to create database: %v", err)
@@ -1063,7 +1071,8 @@ func TestSearchEntries_ILIKEOperator(t *testing.T) {
 		MimeType:    "image/jpeg",
 		Size:        1024,
 		Status:      repo.EntryStatusReady,
-		MediaFields: map[string]any{"width": 800, "height": 600},
+		MediaType:   repo.MediaTypeImage,
+		MediaFields: repo.MediaFields{Width: 800, Height: 600},
 	})
 	if err != nil {
 		t.Fatalf("failed to create entry: %v", err)
@@ -1106,8 +1115,8 @@ func TestUpdateEntry_DeletingStatusReturnsNotFound(t *testing.T) {
 	}
 
 	db, err := r.CreateDatabase(ctx, repo.Database{
-		Name:        "deleting_test_db",
-		ContentType: "image",
+		Name:   "deleting_test_db",
+		Config: repo.DefaultDatabaseConfig(),
 	})
 	if err != nil {
 		t.Fatalf("failed to create database: %v", err)
@@ -1118,7 +1127,8 @@ func TestUpdateEntry_DeletingStatusReturnsNotFound(t *testing.T) {
 		MimeType:    "image/jpeg",
 		Size:        2048,
 		Status:      repo.EntryStatusReady,
-		MediaFields: map[string]any{"width": 800, "height": 600},
+		MediaType:   repo.MediaTypeImage,
+		MediaFields: repo.MediaFields{Width: 800, Height: 600},
 	})
 	if err != nil {
 		t.Fatalf("failed to create entry: %v", err)
@@ -1159,23 +1169,24 @@ func TestUpdateEntriesStatus_QueuedCountTracking(t *testing.T) {
 	}
 
 	db, err := r.CreateDatabase(ctx, repo.Database{
-		Name:        "queued_tracking_db",
-		ContentType: "image",
+		Name:   "queued_tracking_db",
+		Config: repo.DefaultDatabaseConfig(),
 	})
 	if err != nil {
 		t.Fatalf("failed to create database: %v", err)
 	}
 
+	mf10 := repo.MediaFields{Width: 10, Height: 10}
 	e1, err := r.CreateEntry(ctx, db, repo.Entry{
 		FileName: "1.jpg", MimeType: "image/jpeg", Size: 100, Status: repo.EntryStatusReady,
-		MediaFields: map[string]any{"width": 10, "height": 10},
+		MediaType: repo.MediaTypeImage, MediaFields: mf10,
 	})
 	if err != nil {
 		t.Fatalf("create e1: %v", err)
 	}
 	e2, err := r.CreateEntry(ctx, db, repo.Entry{
 		FileName: "2.jpg", MimeType: "image/jpeg", Size: 100, Status: repo.EntryStatusReady,
-		MediaFields: map[string]any{"width": 10, "height": 10},
+		MediaType: repo.MediaTypeImage, MediaFields: mf10,
 	})
 	if err != nil {
 		t.Fatalf("create e2: %v", err)
@@ -1270,8 +1281,8 @@ func TestSQLite_GetEntries_IDRange(t *testing.T) {
 	}
 
 	db, err := r.CreateDatabase(ctx, repo.Database{
-		Name:        "id_range_db",
-		ContentType: "image",
+		Name:   "id_range_db",
+		Config: repo.DefaultDatabaseConfig(),
 	})
 	if err != nil {
 		t.Fatalf("failed to create database: %v", err)
@@ -1284,7 +1295,8 @@ func TestSQLite_GetEntries_IDRange(t *testing.T) {
 			MimeType:    "image/jpeg",
 			Size:        100,
 			Status:      repo.EntryStatusReady,
-			MediaFields: map[string]any{"width": 100, "height": 100},
+			MediaType:   repo.MediaTypeImage,
+			MediaFields: repo.MediaFields{Width: 100, Height: 100},
 		}); err != nil {
 			t.Fatalf("CreateEntry %d failed: %v", i, err)
 		}
@@ -1330,8 +1342,8 @@ func TestGetEntryPreviewState(t *testing.T) {
 	}
 
 	db, err := r.CreateDatabase(ctx, repo.Database{
-		Name:        "preview_state_db",
-		ContentType: "image",
+		Name:   "preview_state_db",
+		Config: repo.DefaultDatabaseConfig(),
 	})
 	if err != nil {
 		t.Fatalf("failed to create database: %v", err)
@@ -1355,7 +1367,8 @@ func TestGetEntryPreviewState(t *testing.T) {
 		Size:        2048,
 		PreviewSize: 512,
 		Status:      repo.EntryStatusReady,
-		MediaFields: map[string]any{"width": 800, "height": 600},
+		MediaType:   repo.MediaTypeImage,
+		MediaFields: repo.MediaFields{Width: 800, Height: 600},
 	})
 	if err != nil {
 		t.Fatalf("CreateEntry failed: %v", err)
@@ -1390,8 +1403,8 @@ func TestUpdateEntryPreviewSize(t *testing.T) {
 	}
 
 	db, err := r.CreateDatabase(ctx, repo.Database{
-		Name:        "preview_update_db",
-		ContentType: "image",
+		Name:   "preview_update_db",
+		Config: repo.DefaultDatabaseConfig(),
 	})
 	if err != nil {
 		t.Fatalf("failed to create database: %v", err)
@@ -1415,7 +1428,8 @@ func TestUpdateEntryPreviewSize(t *testing.T) {
 		Size:        1000,
 		PreviewSize: 0,
 		Status:      repo.EntryStatusReady,
-		MediaFields: map[string]any{"width": 100, "height": 100},
+		MediaType:   repo.MediaTypeImage,
+		MediaFields: repo.MediaFields{Width: 100, Height: 100},
 	})
 	if err != nil {
 		t.Fatalf("CreateEntry failed: %v", err)
@@ -1558,4 +1572,113 @@ func TestUpdateEntryPreviewSize(t *testing.T) {
 		t.Fatalf("unexpected result for EntryStatusError: state=%+v, oldSize=%d", state, oldSize)
 	}
 	assertDiskSpace(1700)
+}
+
+func TestMixedMediaEntries_FilterAndStrictClassification(t *testing.T) {
+	ctx := context.Background()
+
+	r, err := sqlite.NewRepository(":memory:")
+	if err != nil {
+		t.Fatalf("failed to create repo: %v", err)
+	}
+	defer r.Close()
+
+	if err := r.MigrateUp(ctx); err != nil {
+		t.Fatalf("failed to run migrations: %v", err)
+	}
+
+	cfg := repo.DefaultDatabaseConfig()
+	cfg.Image.Allowed = true
+	cfg.Audio.Allowed = true
+	cfg.Video.Allowed = true
+	cfg.Generic.Allowed = true
+	db, err := r.CreateDatabase(ctx, repo.Database{Name: "mixed_db", Config: cfg})
+	if err != nil {
+		t.Fatalf("CreateDatabase failed: %v", err)
+	}
+
+	img, err := r.CreateEntry(ctx, db, repo.Entry{
+		FileName: "a.jpg", MimeType: "image/jpeg", Size: 100, Status: repo.EntryStatusReady,
+		Timestamp:   time.UnixMilli(1000),
+		MediaFields: repo.MediaFields{Width: 1920, Height: 1080, Channels: 2}, // channels must be restricted out
+	})
+	if err != nil {
+		t.Fatalf("create image: %v", err)
+	}
+	if img.MediaType != repo.MediaTypeImage || img.MediaFields.Channels != 0 {
+		t.Fatalf("unexpected image entry: mt=%v fields=%+v", img.MediaType, img.MediaFields)
+	}
+
+	aud, err := r.CreateEntry(ctx, db, repo.Entry{
+		FileName: "b.mp3", MimeType: "audio/mpeg", Size: 200, Status: repo.EntryStatusReady,
+		Timestamp:   time.UnixMilli(2000),
+		MediaFields: repo.MediaFields{Duration: 12.5, Channels: 2},
+	})
+	if err != nil {
+		t.Fatalf("create audio: %v", err)
+	}
+	if aud.MediaType != repo.MediaTypeAudio {
+		t.Fatalf("expected audio media_type, got %v", aud.MediaType)
+	}
+
+	vid, err := r.CreateEntry(ctx, db, repo.Entry{
+		FileName: "c.mp4", MimeType: "video/mp4", Size: 300, Status: repo.EntryStatusReady,
+		Timestamp:   time.UnixMilli(3000),
+		MediaFields: repo.MediaFields{Width: 1920, Height: 1080, Duration: 12.5},
+	})
+	if err != nil {
+		t.Fatalf("create video: %v", err)
+	}
+	if vid.MediaType != repo.MediaTypeVideo {
+		t.Fatalf("expected video media_type, got %v", vid.MediaType)
+	}
+
+	gen, err := r.CreateEntry(ctx, db, repo.Entry{
+		FileName: "d.svg", MimeType: "image/svg+xml", Size: 50, Status: repo.EntryStatusReady,
+		Timestamp: time.UnixMilli(4000),
+	})
+	if err != nil {
+		t.Fatalf("create generic: %v", err)
+	}
+	if gen.MediaType != repo.MediaTypeGeneric {
+		t.Fatalf("expected image/svg+xml to classify as generic, got %v", gen.MediaType)
+	}
+
+	// Filter by MediaTypes: image + video
+	gotImgVid, err := r.GetEntries(ctx, db.ID, repo.QueryOptions{
+		Order:      "asc",
+		MediaTypes: []repo.MediaType{repo.MediaTypeImage, repo.MediaTypeVideo},
+	})
+	if err != nil || len(gotImgVid) != 2 || gotImgVid[0].ID != img.ID || gotImgVid[1].ID != vid.ID {
+		t.Fatalf("GetEntries MediaTypes filter mismatch: got=%+v err=%v", gotImgVid, err)
+	}
+
+	// Search by media_type alias and nullable field duration
+	searchRes, err := r.SearchEntries(ctx, db.ID, repo.SearchRequest{
+		Filter: &repo.FilterGroup{
+			Operator: "and",
+			Conditions: []repo.Condition{
+				{Field: "media_type", Operator: "=", Value: "aud"},
+				{Field: "duration", Operator: ">", Value: 10.0},
+			},
+		},
+	}, db.CustomFields)
+	if err != nil || len(searchRes) != 1 || searchRes[0].ID != aud.ID {
+		t.Fatalf("SearchEntries failed: got=%+v err=%v", searchRes, err)
+	}
+
+	// Disable images while keeping generic enabled -> image/jpeg must still fail ErrBadMimeType
+	db.Config.Image.Allowed = false
+	if _, err := r.UpdateDatabase(ctx, db); err != nil {
+		t.Fatalf("UpdateDatabase failed: %v", err)
+	}
+	db, err = r.GetDatabase(ctx, db.ID)
+	if err != nil {
+		t.Fatalf("GetDatabase failed: %v", err)
+	}
+	if _, err := r.CreateEntry(ctx, db, repo.Entry{
+		FileName: "blocked.jpg", MimeType: "image/jpeg", Size: 10, Status: repo.EntryStatusReady,
+	}); !errors.Is(err, customerrors.ErrBadMimeType) {
+		t.Fatalf("expected ErrBadMimeType when image disallowed (must not fall back to generic), got %v", err)
+	}
 }

@@ -22,7 +22,6 @@ type TestConnectionResult struct {
 	RemoteDatabaseName string   `json:"remote_database_name"`
 	RemoteVersion      string   `json:"remote_version"`
 	CanCreate          bool     `json:"can_create"`
-	ContentTypeMatch   bool     `json:"content_type_match"`
 	Warnings           []string `json:"warnings"`
 	Error              string   `json:"error"`
 }
@@ -40,12 +39,9 @@ type remoteMeResponse struct {
 }
 
 type remoteDatabaseResponse struct {
-	ID          string `json:"id"`
-	Name        string `json:"name"`
-	ContentType string `json:"content_type"`
-	Config      struct {
-		AutoConversion string `json:"auto_conversion"`
-	} `json:"config"`
+	ID           string              `json:"id"`
+	Name         string              `json:"name"`
+	Config       repo.DatabaseConfig `json:"config"`
 	CustomFields []struct {
 		Name string `json:"name"`
 		Type string `json:"type"`
@@ -99,7 +95,7 @@ func (w *Worker) TestConnection(ctx context.Context, localDB repo.Database, rule
 			"Authenticated with a global admin identity (is_admin=true); prefer a dedicated Service Account key with explicit can_create + scope_create.")
 	}
 
-	// 2. Verify target database existence, content_type, and schema compatibility.
+	// 2. Verify target database existence and schema compatibility.
 	dbURL := fmt.Sprintf("%s/api/database/%s", baseURL, targetDBStr)
 	dbStatus, dbBody, err := w.doCentralGet(ctx, dbURL, rule.APIKey)
 	if err != nil {
@@ -108,7 +104,7 @@ func (w *Worker) TestConnection(ctx context.Context, localDB repo.Database, rule
 	}
 
 	var remoteDB remoteDatabaseResponse
-	_ = json.Unmarshal(dbBody, &remoteDB)
+	jsonErr := json.Unmarshal(dbBody, &remoteDB)
 	if dbStatus != http.StatusOK {
 		msg := fmt.Sprintf("Central database inspection returned HTTP %d", dbStatus)
 		if remoteDB.Error != "" {
@@ -117,9 +113,12 @@ func (w *Worker) TestConnection(ctx context.Context, localDB repo.Database, rule
 		result.Error = msg
 		return result, nil
 	}
+	if jsonErr != nil {
+		result.Error = fmt.Sprintf("invalid JSON from Central database inspection: %v", jsonErr)
+		return result, nil
+	}
 
 	result.RemoteDatabaseName = remoteDB.Name
-	result.ContentTypeMatch = strings.EqualFold(localDB.ContentType, remoteDB.ContentType)
 
 	remoteFields := make(map[string]string, len(remoteDB.CustomFields))
 	for _, cf := range remoteDB.CustomFields {
@@ -152,10 +151,22 @@ func (w *Worker) TestConnection(ctx context.Context, localDB repo.Database, rule
 		}
 	}
 
-	if localDB.Config.AutoConversion != "" && remoteDB.Config.AutoConversion != "" &&
-		!strings.EqualFold(localDB.Config.AutoConversion, remoteDB.Config.AutoConversion) {
-		result.Warnings = append(result.Warnings,
-			fmt.Sprintf("Edge auto_conversion (%s) differs from Central (%s); Central may re-encode uploaded files.", localDB.Config.AutoConversion, remoteDB.Config.AutoConversion))
+	for _, mt := range repo.AllMediaTypes() {
+		if isMediaTypeExcludedByFilter(rule.Filter, mt) {
+			continue
+		}
+		localAllowed := localDB.Config.IsAllowed(mt)
+		remoteAllowed := remoteDB.Config.IsAllowed(mt)
+		if localAllowed && !remoteAllowed {
+			result.Warnings = append(result.Warnings,
+				fmt.Sprintf("Edge allows %s uploads, but Central has %s disallowed; synced %s files will be rejected by Central (415 Unsupported Media Type).", mt, mt, mt))
+		}
+		localConv := localDB.Config.AutoConversionFor(mt)
+		remoteConv := remoteDB.Config.AutoConversionFor(mt)
+		if localAllowed && remoteAllowed && localConv != "" && remoteConv != "" && !strings.EqualFold(localConv, remoteConv) {
+			result.Warnings = append(result.Warnings,
+				fmt.Sprintf("Edge %s auto_conversion (%s) differs from Central (%s); Central may re-encode uploaded %s files.", mt, localConv, remoteConv, mt))
+		}
 	}
 
 	// 3. Best-effort check of Central MediaHub major version via GET /api/info.
@@ -170,13 +181,48 @@ func (w *Worker) TestConnection(ctx context.Context, localDB repo.Database, rule
 		result.Error = fmt.Sprintf("API key lacks effective can_create permission for target database %s.", targetDBStr)
 		return result, nil
 	}
-	if !result.ContentTypeMatch {
-		result.Error = fmt.Sprintf("Database content_type mismatch: local=%q, remote=%q.", localDB.ContentType, remoteDB.ContentType)
-		return result, nil
-	}
 
 	result.Success = true
 	return result, nil
+}
+
+func evalMediaTypeCondition(cond repo.Condition, mt repo.MediaType) (permits, ok bool) {
+	if cond.Field != "media_type" {
+		return true, false
+	}
+	rhs, err := repo.ParseMediaTypeValue(cond.Value)
+	if err != nil {
+		return true, false
+	}
+	switch strings.TrimSpace(cond.Operator) {
+	case "=":
+		return rhs == mt, true
+	case "!=":
+		return rhs != mt, true
+	default:
+		return true, false
+	}
+}
+
+// isMediaTypeExcludedByFilter returns true when a sync rule's filter statically guarantees
+// that entries of media type mt will never be selected for upload.
+func isMediaTypeExcludedByFilter(filter *repo.FilterGroup, mt repo.MediaType) bool {
+	if filter == nil || len(filter.Conditions) == 0 {
+		return false
+	}
+
+	isOr := strings.ToLower(strings.TrimSpace(filter.Operator)) == "or"
+	for _, cond := range filter.Conditions {
+		permits, ok := evalMediaTypeCondition(cond, mt)
+		if !isOr {
+			if ok && !permits {
+				return true
+			}
+		} else if !ok || permits {
+			return false
+		}
+	}
+	return isOr
 }
 
 func (w *Worker) checkRemoteVersion(ctx context.Context, baseURL, apiKey string) (string, string) {

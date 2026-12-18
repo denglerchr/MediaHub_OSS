@@ -25,7 +25,6 @@ import (
 	"fmt"
 	"strings"
 
-	"mediahub_oss/internal/media"
 	"mediahub_oss/internal/repository"
 )
 
@@ -407,17 +406,21 @@ func migrateCheckConstraints(ctx context.Context, tx *sql.Tx, allowedStatuses []
 		databases[idx].CustomFields = customFields
 	}
 
-	mediaFields := make(map[string][]mediaFieldDef)
-	for _, contentType := range media.GetContentTypes() {
-		fieldDefs, err := media.GetMetadataFields(contentType)
-		if err != nil {
-			return err
-		}
-		mediaFieldsOfContent := make([]mediaFieldDef, len(fieldDefs))
-		for i, v := range fieldDefs {
-			mediaFieldsOfContent[i] = mediaFieldDef{Name: v.Name, SQLiteType: v.Type}
-		}
-		mediaFields[contentType] = mediaFieldsOfContent
+	mediaFields := map[string][]mediaFieldDef{
+		"image": {
+			{Name: "width", SQLiteType: "INTEGER"},
+			{Name: "height", SQLiteType: "INTEGER"},
+		},
+		"audio": {
+			{Name: "duration", SQLiteType: "REAL"},
+			{Name: "channels", SQLiteType: "INTEGER"},
+		},
+		"video": {
+			{Name: "width", SQLiteType: "INTEGER"},
+			{Name: "height", SQLiteType: "INTEGER"},
+			{Name: "duration", SQLiteType: "REAL"},
+		},
+		"file": {},
 	}
 
 	// 3. Migrate each entries table

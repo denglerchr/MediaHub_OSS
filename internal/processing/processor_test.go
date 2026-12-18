@@ -36,8 +36,18 @@ type testMockConverter struct {
 	lastPreviewFileMime  string
 }
 
-func (m *testMockConverter) GetOutputMimeTypes(contentType string) []string {
-	return []string{"image/jpeg", "image/png"}
+func (m *testMockConverter) IsFFmpegAvailable() bool { return true }
+func (m *testMockConverter) GetOutputMimeTypes(mediaType repo.MediaType) []string {
+	switch mediaType {
+	case repo.MediaTypeImage:
+		return []string{"image/jpeg", "image/png"}
+	case repo.MediaTypeAudio:
+		return []string{"audio/mpeg", "audio/flac"}
+	case repo.MediaTypeVideo:
+		return []string{"video/mp4"}
+	default:
+		return nil
+	}
 }
 func (m *testMockConverter) CanCreatePreview(inputMimeType string) bool {
 	return true
@@ -82,19 +92,19 @@ func (m *testMockConverter) ConvertFile(ctx context.Context, inputPath string, o
 	_, err = io.Copy(out, in)
 	return err
 }
-func (m *testMockConverter) ReadMediaFieldsFromStream(ctx context.Context, inputData io.ReadSeeker, contentType string) (map[string]any, error) {
+func (m *testMockConverter) ReadMediaFieldsFromStream(ctx context.Context, inputData io.ReadSeeker, mediaType repo.MediaType) (repo.MediaFields, error) {
 	m.readMetaStreamCalls++
 	if m.readMetaErr != nil {
-		return nil, m.readMetaErr
+		return repo.MediaFields{}, m.readMetaErr
 	}
-	return map[string]any{"width": 100, "height": 200}, nil
+	return repo.MediaFields{Width: 100, Height: 200}, nil
 }
-func (m *testMockConverter) ReadMediaFieldsFromFile(ctx context.Context, filepath string, contentType string) (map[string]any, error) {
+func (m *testMockConverter) ReadMediaFieldsFromFile(ctx context.Context, filepath string, mediaType repo.MediaType) (repo.MediaFields, error) {
 	m.readMetaFileCalls++
 	if m.readMetaErr != nil {
-		return nil, m.readMetaErr
+		return repo.MediaFields{}, m.readMetaErr
 	}
-	return map[string]any{"width": 300, "height": 400}, nil
+	return repo.MediaFields{Width: 300, Height: 400}, nil
 }
 func (m *testMockConverter) CreatePreviewFromStream(ctx context.Context, inputData io.ReadSeeker, outputWriter io.Writer, inputMimeType string) error {
 	if m.previewErr != nil {
@@ -198,11 +208,16 @@ func setupTestProcessor(t *testing.T, conv media.MediaConverter, customStore sto
 	proc := NewProcessor(r, storageProvider, conv, 2, 4, logger)
 
 	db, err := r.CreateDatabase(context.Background(), repo.Database{
-		Name:        "test_db",
-		ContentType: "image",
+		Name: "test_db",
 		Config: repo.DatabaseConfig{
-			AutoConversion: "image/png",
-			CreatePreview:  false,
+			Image: repo.MediaTypeConfig{
+				Allowed:        true,
+				CreatePreview:  false,
+				AutoConversion: "image/png",
+			},
+			Audio:   repo.MediaTypeConfig{Allowed: true},
+			Video:   repo.MediaTypeConfig{Allowed: true},
+			Generic: repo.GenericMediaConfig{Allowed: true},
 		},
 	})
 	if err != nil {
@@ -214,6 +229,7 @@ func setupTestProcessor(t *testing.T, conv media.MediaConverter, customStore sto
 
 func conversionPlan() ProcessingPlan {
 	return ProcessingPlan{
+		MediaType:       repo.MediaTypeImage,
 		WantsConversion: true,
 		NeedsConversion: true,
 		CanConvert:      true,
@@ -227,6 +243,7 @@ func conversionPlan() ProcessingPlan {
 
 func passthroughPlan() ProcessingPlan {
 	return ProcessingPlan{
+		MediaType:       repo.MediaTypeImage,
 		WantsConversion: false,
 		NeedsConversion: false,
 		CanConvert:      true,
@@ -344,8 +361,8 @@ func TestProcessSynchronously_ConvertedFileUsesFileProbeAndPreview(t *testing.T)
 	if conv.readMetaFileCalls != 1 || conv.readMetaStreamCalls != 0 {
 		t.Errorf("expected 1 ReadMediaFieldsFromFile call and 0 stream calls, got file=%d stream=%d", conv.readMetaFileCalls, conv.readMetaStreamCalls)
 	}
-	if entry.MediaFields["width"] != 300 {
-		t.Errorf("expected converted width 300, got %v (%T)", entry.MediaFields["width"], entry.MediaFields["width"])
+	if entry.MediaFields.Width != 300 {
+		t.Errorf("expected converted width 300, got %+v", entry.MediaFields.Width)
 	}
 
 	// Wait for the background preview to finalize the entry.
@@ -402,19 +419,22 @@ func TestProcessIncomingEntry_NoConversionBypassesFfmpegSlots(t *testing.T) {
 	defer r.Close()
 
 	imageDB, err := r.CreateDatabase(context.Background(), repo.Database{
-		Name:        "passthrough_images",
-		ContentType: "image",
-		NMaxQueued:  0,
-		Config:      repo.DatabaseConfig{AutoConversion: "", CreatePreview: false},
+		Name:       "passthrough_images",
+		NMaxQueued: 0,
+		Config: repo.DatabaseConfig{
+			Image: repo.MediaTypeConfig{Allowed: true, CreatePreview: false, AutoConversion: ""},
+		},
 	})
 	if err != nil {
 		t.Fatalf("failed to create image database: %v", err)
 	}
 
 	fileDB, err := r.CreateDatabase(context.Background(), repo.Database{
-		Name:        "raw_files",
-		ContentType: "file",
-		NMaxQueued:  0,
+		Name:       "raw_files",
+		NMaxQueued: 0,
+		Config: repo.DatabaseConfig{
+			Generic: repo.GenericMediaConfig{Allowed: true},
+		},
 	})
 	if err != nil {
 		t.Fatalf("failed to create file database: %v", err)
@@ -463,11 +483,22 @@ func TestProcessIncomingEntry_BadMimeTypeRejected(t *testing.T) {
 	proc, r, db := setupTestProcessor(t, conv, nil)
 	defer r.Close()
 
+	db.Config.Generic.Allowed = false
 	_, _, err := proc.ProcessIncomingEntry(context.Background(), db,
 		EntryRequest{Timestamp: time.Now().UnixMilli(), FileName: "evil.exe"},
 		strings.NewReader("binary"), "application/x-msdownload", "evil.exe")
 	if !errors.Is(err, customerrors.ErrBadMimeType) {
-		t.Fatalf("expected ErrBadMimeType, got %v", err)
+		t.Fatalf("expected ErrBadMimeType when generic disallowed, got %v", err)
+	}
+
+	// Disallowing image while generic is allowed must still reject image/jpeg.
+	db.Config.Generic.Allowed = true
+	db.Config.Image.Allowed = false
+	_, _, err = proc.ProcessIncomingEntry(context.Background(), db,
+		EntryRequest{Timestamp: time.Now().UnixMilli(), FileName: "photo.jpg"},
+		strings.NewReader("jpg"), "image/jpeg", "photo.jpg")
+	if !errors.Is(err, customerrors.ErrBadMimeType) {
+		t.Fatalf("expected ErrBadMimeType when image disallowed despite generic enabled, got %v", err)
 	}
 }
 
@@ -760,8 +791,8 @@ func TestGenerateAndStorePreview_StorageErrorDoesNotHang(t *testing.T) {
 	proc := NewProcessor(r, store, conv, 2, 4, logger)
 
 	db, err := r.CreateDatabase(context.Background(), repo.Database{
-		Name:        "test_db",
-		ContentType: "image",
+		Name:   "test_db",
+		Config: repo.DefaultDatabaseConfig(),
 	})
 	if err != nil {
 		t.Fatalf("failed to create database: %v", err)
@@ -836,8 +867,8 @@ func TestFinalizeEntryFile_PreservesDefaultMediaFieldsOnMetaError(t *testing.T) 
 	if finalEntry.Status != repo.EntryStatusReady {
 		t.Fatalf("expected entry status ready, got %v", finalEntry.Status)
 	}
-	if len(finalEntry.MediaFields) == 0 {
-		t.Fatalf("expected default MediaFields to be preserved on extraction failure, got empty map: %v", finalEntry.MediaFields)
+	if finalEntry.MediaFields != (repo.MediaFields{}) {
+		t.Fatalf("expected unset nullable MediaFields on extraction failure, got: %+v", finalEntry.MediaFields)
 	}
 }
 
@@ -849,6 +880,7 @@ func TestFinalizeEntryFile_PassesResultMimeTypeToPreview(t *testing.T) {
 	// WantsConversion with CanConvert=false and NeedsConversion=false: the original
 	// file is stored, so the preview must be generated from the result (= input) MIME.
 	plan := ProcessingPlan{
+		MediaType:       repo.MediaTypeImage,
 		WantsConversion: true,
 		NeedsConversion: false,
 		CanConvert:      false,
@@ -1081,8 +1113,8 @@ func TestDispatchQueuedWorkers_ParallelAcrossDatabases(t *testing.T) {
 	ctx := context.Background()
 
 	db2, err := r.CreateDatabase(ctx, repo.Database{
-		Name:        "test_db_2",
-		ContentType: "image",
+		Name:   "test_db_2",
+		Config: repo.DefaultDatabaseConfig(),
 	})
 	if err != nil {
 		t.Fatalf("failed to create db2: %v", err)
@@ -1380,12 +1412,14 @@ func TestProcessIncomingEntry_SyncPassthroughWithPreviewHoldsSlotAndStreamsFromS
 	proc.NFfmpegAsync = 0
 
 	previewDB, err := r.CreateDatabase(context.Background(), repo.Database{
-		Name:        "sync_preview_passthrough",
-		ContentType: "image",
-		NMaxQueued:  5,
+		Name:       "sync_preview_passthrough",
+		NMaxQueued: 5,
 		Config: repo.DatabaseConfig{
-			AutoConversion: "",
-			CreatePreview:  true,
+			Image: repo.MediaTypeConfig{
+				Allowed:        true,
+				CreatePreview:  true,
+				AutoConversion: "",
+			},
 		},
 	})
 	if err != nil {
@@ -1454,12 +1488,14 @@ func TestProcessIncomingEntry_AsyncPassthroughWithPreviewReservesSlot(t *testing
 	proc.NFfmpegTotal = 2
 
 	previewDB, err := r.CreateDatabase(context.Background(), repo.Database{
-		Name:        "async_preview_passthrough",
-		ContentType: "image",
-		NMaxQueued:  5,
+		Name:       "async_preview_passthrough",
+		NMaxQueued: 5,
 		Config: repo.DatabaseConfig{
-			AutoConversion: "",
-			CreatePreview:  true,
+			Image: repo.MediaTypeConfig{
+				Allowed:        true,
+				CreatePreview:  true,
+				AutoConversion: "",
+			},
 		},
 	})
 	if err != nil {

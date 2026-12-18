@@ -163,12 +163,19 @@ func setupPreviewTestEnv(t *testing.T, contentType string, createPreview bool, c
 	}
 	store := &localstorage.LocalStorage{RootPath: storageRoot}
 
+	cfg := repo.DefaultDatabaseConfig()
+	switch contentType {
+	case "image":
+		cfg.Image.CreatePreview = createPreview
+	case "audio":
+		cfg.Audio.CreatePreview = createPreview
+	case "video":
+		cfg.Video.CreatePreview = createPreview
+	}
+
 	db, err := r.CreateDatabase(ctx, repo.Database{
-		Name:        "preview_db_" + contentType,
-		ContentType: contentType,
-		Config: repo.DatabaseConfig{
-			CreatePreview: createPreview,
-		},
+		Name:   "preview_db_" + contentType,
+		Config: cfg,
 	})
 	if err != nil {
 		t.Fatalf("failed to create db: %v", err)
@@ -201,15 +208,18 @@ func createTestEntry(t *testing.T, r *sqlite.SQLiteRepository, store *localstora
 	fileBytes := []byte("entry-file-bytes")
 	mimeType := "application/octet-stream"
 	fileName := "test.bin"
-	var mediaFields map[string]any
-	if db.ContentType == "image" {
+	mediaType := repo.MediaTypeGeneric
+	var mediaFields repo.MediaFields
+	if db.Name == "preview_db_image" || db.Name == "queue_http_db" {
 		mimeType = "image/jpeg"
 		fileName = "test.jpg"
-		mediaFields = map[string]any{"width": 100, "height": 100}
+		mediaType = repo.MediaTypeImage
+		mediaFields = repo.MediaFields{Width: 100, Height: 100}
 	}
 
 	entry, err := r.CreateEntry(ctx, db, repo.Entry{
 		Timestamp:   time.Now(),
+		MediaType:   mediaType,
 		MimeType:    mimeType,
 		FileName:    fileName,
 		Size:        uint64(len(fileBytes)),
@@ -1091,12 +1101,14 @@ func TestPostEntry_AsyncAndQueuedWithCustomPreviewHTTP(t *testing.T) {
 		}
 		store := &localstorage.LocalStorage{RootPath: filepath.Join(t.TempDir(), "storage")}
 		db, err := r.CreateDatabase(ctx, repo.Database{
-			Name:        "queue_http_db",
-			ContentType: "image",
-			NMaxQueued:  5,
+			Name:       "queue_http_db",
+			NMaxQueued: 5,
 			Config: repo.DatabaseConfig{
-				AutoConversion: "image/webp",
-				CreatePreview:  true,
+				Image: repo.MediaTypeConfig{
+					Allowed:        true,
+					CreatePreview:  true,
+					AutoConversion: "image/webp",
+				},
 			},
 		})
 		if err != nil {

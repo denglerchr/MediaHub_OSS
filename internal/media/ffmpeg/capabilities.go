@@ -1,19 +1,20 @@
 package ffmpeg
 
 import (
-	"mediahub_oss/internal/media"
 	"sort"
-	"strings"
+
+	"mediahub_oss/internal/media"
+	repo "mediahub_oss/internal/repository"
 )
 
 // GetOutputMimeTypes dynamically returns recommended target formats based on our supportedConversions map.
-func (c *FfmpegConverter) GetOutputMimeTypes(contentType string) []string {
+func (c *FfmpegConverter) GetOutputMimeTypes(mediaType repo.MediaType) []string {
 	if c == nil {
 		return []string{}
 	}
 	outputs := make([]string, 0, len(c.supportedConversions)) // Micro-optimization: pre-allocate capacity
 	for mime, profile := range c.supportedConversions {
-		if profile.ContentType == contentType && profile.IsRecommended {
+		if profile.MediaType == mediaType && profile.IsRecommended {
 			outputs = append(outputs, mime)
 		}
 	}
@@ -29,12 +30,7 @@ func (c *FfmpegConverter) CanCreatePreview(inputMimeType string) bool {
 		return false
 	}
 
-	normalized := media.NormalizeMimeType(inputMimeType)
-
-	// Return the evaluation directly
-	return strings.HasPrefix(normalized, "image/") ||
-		strings.HasPrefix(normalized, "video/") ||
-		strings.HasPrefix(normalized, "audio/")
+	return media.ClassifyMimeType(inputMimeType).SupportsAutoProcessing()
 }
 
 // CanConvert checks if a conversion is possible based on our supportedConversions map and options.
@@ -54,14 +50,14 @@ func (c *FfmpegConverter) CanConvert(inputMimeType string, opts media.Conversion
 
 	// Check if we can convert
 	if c.IsFFmpegAvailable() {
-		contentType := media.GetContentType(normInput)
+		mt := media.ClassifyMimeType(normInput)
 
-		if contentType != "file" {
+		if mt.SupportsAutoProcessing() {
 			// Video and audio do not support resolution resizing or fit options
-			if (contentType == "video" || contentType == "audio") && (opts.Width > 0 || opts.Height > 0 || opts.Fit != "") {
+			if (mt == repo.MediaTypeVideo || mt == repo.MediaTypeAudio) && (opts.Width > 0 || opts.Height > 0 || opts.Fit != "") {
 				canConvert = false
 			} else {
-				if profile, exists := c.supportedConversions[normTarget]; exists && profile.ContentType == contentType {
+				if profile, exists := c.supportedConversions[normTarget]; exists && profile.MediaType == mt {
 					canConvert = true
 				}
 			}

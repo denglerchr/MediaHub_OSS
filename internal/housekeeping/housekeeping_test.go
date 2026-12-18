@@ -386,8 +386,8 @@ func TestRunDBHousekeeping_ConcurrentSameHouseKeeperReturnsErrLockNotAcquired(t 
 	}
 
 	createdDB, err := r.CreateDatabase(ctx, repo.Database{
-		Name:        "concurrent_hk_db",
-		ContentType: "file",
+		Name:   "concurrent_hk_db",
+		Config: repo.DefaultDatabaseConfig(),
 		Housekeeping: repo.DatabaseHK{
 			MaxAge: 1 * time.Hour,
 		},

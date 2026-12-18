@@ -64,11 +64,13 @@ func TestCustomPreview_SyncWithCreatePreviewTrue(t *testing.T) {
 	proc.NFfmpegAsync = 0
 
 	db, err := r.CreateDatabase(context.Background(), repo.Database{
-		Name:        "sync_custom_preview",
-		ContentType: "image",
+		Name: "sync_custom_preview",
 		Config: repo.DatabaseConfig{
-			AutoConversion: "",
-			CreatePreview:  true,
+			Image: repo.MediaTypeConfig{
+				Allowed:        true,
+				CreatePreview:  true,
+				AutoConversion: "",
+			},
 		},
 	})
 	if err != nil {
@@ -129,10 +131,11 @@ func TestCustomPreview_SyncOnFileDatabase(t *testing.T) {
 	defer r.Close()
 
 	fileDB, err := r.CreateDatabase(context.Background(), repo.Database{
-		Name:        "files_with_custom_preview",
-		ContentType: "file",
+		Name: "files_with_custom_preview",
 		Config: repo.DatabaseConfig{
-			CreatePreview: false,
+			Generic: repo.GenericMediaConfig{
+				Allowed: true,
+			},
 		},
 	})
 	if err != nil {
@@ -193,11 +196,13 @@ func TestCustomPreview_AsyncDiskSpooledWithAutoConversionAndCreatePreview(t *tes
 	defer r.Close()
 
 	db, err := r.CreateDatabase(context.Background(), repo.Database{
-		Name:        "async_custom_preview",
-		ContentType: "image",
+		Name: "async_custom_preview",
 		Config: repo.DatabaseConfig{
-			AutoConversion: "image/png",
-			CreatePreview:  true,
+			Image: repo.MediaTypeConfig{
+				Allowed:        true,
+				CreatePreview:  true,
+				AutoConversion: "image/png",
+			},
 		},
 	})
 	if err != nil {
@@ -253,12 +258,14 @@ func TestCustomPreview_QueuedUploadAndWorkerFinalizationPreservesPreview(t *test
 	defer r.Close()
 
 	db, err := r.CreateDatabase(context.Background(), repo.Database{
-		Name:        "queued_custom_preview",
-		ContentType: "image",
-		NMaxQueued:  5,
+		Name:       "queued_custom_preview",
+		NMaxQueued: 5,
 		Config: repo.DatabaseConfig{
-			AutoConversion: "image/png",
-			CreatePreview:  true,
+			Image: repo.MediaTypeConfig{
+				Allowed:        true,
+				CreatePreview:  true,
+				AutoConversion: "image/png",
+			},
 		},
 	})
 	if err != nil {
@@ -366,10 +373,12 @@ func TestProcessIncomingEntry_AsyncWorkerTrackFailureCleansCustomPreview(t *test
 	defer r.Close()
 
 	db, err := r.CreateDatabase(context.Background(), repo.Database{
-		Name:        "async_cleanup_db",
-		ContentType: "image",
+		Name: "async_cleanup_db",
 		Config: repo.DatabaseConfig{
-			CreatePreview: true,
+			Image: repo.MediaTypeConfig{
+				Allowed:       true,
+				CreatePreview: true,
+			},
 		},
 	})
 	if err != nil {

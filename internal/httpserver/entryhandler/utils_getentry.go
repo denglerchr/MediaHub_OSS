@@ -26,15 +26,9 @@ func entryFilenameOrDefault(entry repo.Entry) string {
 func isSafeInlineMimeType(mimeType string) bool {
 	mediaType, _, err := mime.ParseMediaType(mimeType)
 	if err != nil {
-		mediaType = strings.ToLower(strings.TrimSpace(strings.SplitN(mimeType, ";", 2)[0]))
+		mediaType = mimeType
 	}
-	mediaType = strings.ToLower(strings.TrimSpace(mediaType))
-	if mediaType == "image/svg+xml" {
-		return false
-	}
-	return strings.HasPrefix(mediaType, "video/") ||
-		strings.HasPrefix(mediaType, "audio/") ||
-		strings.HasPrefix(mediaType, "image/")
+	return media.ClassifyMimeType(mediaType).SupportsAutoProcessing()
 }
 
 func sanitizeDispositionFilename(name, fallback string) string {
@@ -86,13 +80,12 @@ func parsePositiveQueryInt(r *http.Request, key string) (int, error) {
 }
 
 // parseAndValidateTransform parses optional transformation query parameters (format, width, height, fit),
-// validates them against the database content type and converter capabilities,
+// validates them against the entry's media type and converter capabilities,
 // and writes the appropriate HTTP error if validation fails.
 // Returns (opts, needsConversion, ok).
 func (h *EntryHandler) parseAndValidateTransform(
 	w http.ResponseWriter,
 	r *http.Request,
-	dbID repo.ULID,
 	entry repo.Entry,
 ) (media.ConversionOptions, bool, bool) {
 	q := r.URL.Query()
@@ -105,27 +98,22 @@ func (h *EntryHandler) parseAndValidateTransform(
 		return media.ConversionOptions{}, false, true
 	}
 
-	db, ok := h.getDatabaseOrRespond(w, r, dbID)
-	if !ok {
-		return media.ConversionOptions{}, false, false
-	}
-
-	switch db.ContentType {
-	case "video":
+	switch entry.MediaType {
+	case repo.MediaTypeVideo:
 		utils.RespondWithError(w, http.StatusNotImplemented, "Video transformation is not implemented.")
 		return media.ConversionOptions{}, false, false
-	case "file":
-		utils.RespondWithError(w, http.StatusBadRequest, "Transformations are not supported for file databases.")
+	case repo.MediaTypeGeneric:
+		utils.RespondWithError(w, http.StatusBadRequest, "Transformations are not supported for generic entries.")
 		return media.ConversionOptions{}, false, false
-	case "audio":
+	case repo.MediaTypeAudio:
 		if widthStr != "" || heightStr != "" || fitParam != "" {
-			utils.RespondWithError(w, http.StatusBadRequest, "Resolution and fit options are not supported for audio databases.")
+			utils.RespondWithError(w, http.StatusBadRequest, "Resolution and fit options are not supported for audio entries.")
 			return media.ConversionOptions{}, false, false
 		}
-	case "image":
+	case repo.MediaTypeImage:
 		// Image supports format, width, height, fit
 	default:
-		utils.RespondWithError(w, http.StatusBadRequest, fmt.Sprintf("Transformations are not supported for database content type %q.", db.ContentType))
+		utils.RespondWithError(w, http.StatusBadRequest, fmt.Sprintf("Transformations are not supported for media type %q.", entry.MediaType.String()))
 		return media.ConversionOptions{}, false, false
 	}
 
@@ -161,6 +149,19 @@ func (h *EntryHandler) parseAndValidateTransform(
 		Width:          width,
 		Height:         height,
 		Fit:            fitParam,
+	}
+
+	// If no transformation is requested beyond the same MIME type and no scaling,
+	// serve the stored file directly even when FFmpeg/MediaConverter is unavailable.
+	isNoOp := width == 0 && height == 0 && fitParam == "" &&
+		(targetMimeType == "" || targetMimeType == media.NormalizeMimeType(entry.MimeType))
+	if isNoOp {
+		return media.ConversionOptions{}, false, true
+	}
+
+	if h.MediaConverter == nil || h.Processor == nil {
+		utils.RespondWithError(w, http.StatusServiceUnavailable, "Media transformation service is unavailable.")
+		return media.ConversionOptions{}, false, false
 	}
 
 	check := h.MediaConverter.CanConvert(entry.MimeType, convOpts)

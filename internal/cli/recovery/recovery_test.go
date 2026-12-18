@@ -49,8 +49,8 @@ func TestEntryStatusCorrection_ZeroStatsScan(t *testing.T) {
 	r, localStorage, service := setupRecoveryTest(t)
 
 	dbModel := repo.Database{
-		Name:        "test_db",
-		ContentType: "file",
+		Name:   "test_db",
+		Config: repo.DefaultDatabaseConfig(),
 	}
 	createdDB, err := r.CreateDatabase(ctx, dbModel)
 	if err != nil {
@@ -107,8 +107,8 @@ func TestIntegrityCheck_QueuedCountReconciliation(t *testing.T) {
 	r, _, service := setupRecoveryTest(t)
 
 	dbModel := repo.Database{
-		Name:        "queued_test_db",
-		ContentType: "file",
+		Name:   "queued_test_db",
+		Config: repo.DefaultDatabaseConfig(),
 	}
 	createdDB, err := r.CreateDatabase(ctx, dbModel)
 	if err != nil {
@@ -163,8 +163,8 @@ func TestIntegrityCheck_MissingFileExcludesPreviewSize(t *testing.T) {
 	r, localStorage, service := setupRecoveryTest(t)
 
 	dbModel := repo.Database{
-		Name:        "missing_file_db",
-		ContentType: "image",
+		Name:   "missing_file_db",
+		Config: repo.DefaultDatabaseConfig(),
 	}
 	createdDB, err := r.CreateDatabase(ctx, dbModel)
 	if err != nil {
@@ -178,7 +178,8 @@ func TestIntegrityCheck_MissingFileExcludesPreviewSize(t *testing.T) {
 		Size:        100,
 		PreviewSize: 50,
 		Status:      repo.EntryStatusReady,
-		MediaFields: map[string]any{"width": 800, "height": 600},
+		MediaType:   repo.MediaTypeImage,
+		MediaFields: repo.MediaFields{Width: 800, Height: 600},
 	})
 	if err != nil {
 		t.Fatalf("failed to create entry: %v", err)
@@ -212,8 +213,8 @@ func TestEntryStatusCorrection_ZeroSizeReconciliation(t *testing.T) {
 	r, localStorage, service := setupRecoveryTest(t)
 
 	dbModel := repo.Database{
-		Name:        "reconcile_db",
-		ContentType: "file",
+		Name:   "reconcile_db",
+		Config: repo.DefaultDatabaseConfig(),
 	}
 	createdDB, err := r.CreateDatabase(ctx, dbModel)
 	if err != nil {
@@ -266,23 +267,22 @@ func TestEntryStatusCorrection_RequeueNeedingConversionOrMetadata(t *testing.T) 
 	ctx := context.Background()
 	r, localStorage, service := setupRecoveryTest(t)
 
-	// Image database
 	dbModel := repo.Database{
-		Name:        "image_db",
-		ContentType: "image",
+		Name:   "image_db",
+		Config: repo.DefaultDatabaseConfig(),
 	}
 	createdDB, err := r.CreateDatabase(ctx, dbModel)
 	if err != nil {
 		t.Fatalf("failed to create database: %v", err)
 	}
 
-	// Processing entry without extracted media metadata (width: 0, height: 0)
+	// Processing entry without extracted media metadata (nil width/height)
 	entry, err := r.CreateEntry(ctx, createdDB, repo.Entry{
-		FileName:    "image.jpg",
-		MimeType:    "image/jpeg",
-		Size:        0,
-		Status:      repo.EntryStatusProcessing,
-		MediaFields: map[string]any{"width": 0, "height": 0},
+		FileName:  "image.jpg",
+		MimeType:  "image/jpeg",
+		Size:      0,
+		Status:    repo.EntryStatusProcessing,
+		MediaType: repo.MediaTypeImage,
 	})
 	if err != nil {
 		t.Fatalf("failed to create entry: %v", err)
@@ -314,11 +314,13 @@ func TestEntryStatusCorrection_NormalizesMimeType(t *testing.T) {
 	r, localStorage, service := setupRecoveryTest(t)
 
 	createdDB, err := r.CreateDatabase(ctx, repo.Database{
-		Name:        "mime_norm_db",
-		ContentType: "image",
+		Name: "mime_norm_db",
 		Config: repo.DatabaseConfig{
-			AutoConversion: "image/jpeg",
-			CreatePreview:  false,
+			Image: repo.MediaTypeConfig{
+				Allowed:        true,
+				CreatePreview:  false,
+				AutoConversion: "image/jpeg",
+			},
 		},
 	})
 	if err != nil {
@@ -331,7 +333,8 @@ func TestEntryStatusCorrection_NormalizesMimeType(t *testing.T) {
 		MimeType:    "image/jpg",
 		Size:        0,
 		Status:      repo.EntryStatusProcessing,
-		MediaFields: map[string]any{"width": 640, "height": 480},
+		MediaType:   repo.MediaTypeImage,
+		MediaFields: repo.MediaFields{Width: 640, Height: 480},
 	})
 	if err != nil {
 		t.Fatalf("failed to create entry: %v", err)
@@ -361,10 +364,12 @@ func TestEntryStatusCorrection_PreviewChecks(t *testing.T) {
 		r, localStorage, service := setupRecoveryTest(t)
 
 		createdDB, err := r.CreateDatabase(ctx, repo.Database{
-			Name:        "missing_preview_db",
-			ContentType: "image",
+			Name: "missing_preview_db",
 			Config: repo.DatabaseConfig{
-				CreatePreview: true,
+				Image: repo.MediaTypeConfig{
+					Allowed:       true,
+					CreatePreview: true,
+				},
 			},
 		})
 		if err != nil {
@@ -377,7 +382,8 @@ func TestEntryStatusCorrection_PreviewChecks(t *testing.T) {
 			Size:        10,
 			PreviewSize: 999,
 			Status:      repo.EntryStatusProcessing,
-			MediaFields: map[string]any{"width": 800, "height": 600},
+			MediaType:   repo.MediaTypeImage,
+			MediaFields: repo.MediaFields{Width: 800, Height: 600},
 		})
 		if err != nil {
 			t.Fatalf("failed to create entry: %v", err)
@@ -407,10 +413,12 @@ func TestEntryStatusCorrection_PreviewChecks(t *testing.T) {
 		r, localStorage, service := setupRecoveryTest(t)
 
 		createdDB, err := r.CreateDatabase(ctx, repo.Database{
-			Name:        "has_preview_db",
-			ContentType: "image",
+			Name: "has_preview_db",
 			Config: repo.DatabaseConfig{
-				CreatePreview: true,
+				Image: repo.MediaTypeConfig{
+					Allowed:       true,
+					CreatePreview: true,
+				},
 			},
 		})
 		if err != nil {
@@ -423,7 +431,8 @@ func TestEntryStatusCorrection_PreviewChecks(t *testing.T) {
 			Size:        10,
 			PreviewSize: 0,
 			Status:      repo.EntryStatusProcessing,
-			MediaFields: map[string]any{"width": 800, "height": 600},
+			MediaType:   repo.MediaTypeImage,
+			MediaFields: repo.MediaFields{Width: 800, Height: 600},
 		})
 		if err != nil {
 			t.Fatalf("failed to create entry: %v", err)
@@ -456,10 +465,12 @@ func TestEntryStatusCorrection_PreviewChecks(t *testing.T) {
 		r, localStorage, _ := setupRecoveryTest(t)
 
 		createdDB, err := r.CreateDatabase(ctx, repo.Database{
-			Name:        "preview_err_db",
-			ContentType: "image",
+			Name: "preview_err_db",
 			Config: repo.DatabaseConfig{
-				CreatePreview: true,
+				Image: repo.MediaTypeConfig{
+					Allowed:       true,
+					CreatePreview: true,
+				},
 			},
 		})
 		if err != nil {
@@ -471,7 +482,8 @@ func TestEntryStatusCorrection_PreviewChecks(t *testing.T) {
 			MimeType:    "image/jpeg",
 			Size:        10,
 			Status:      repo.EntryStatusProcessing,
-			MediaFields: map[string]any{"width": 800, "height": 600},
+			MediaType:   repo.MediaTypeImage,
+			MediaFields: repo.MediaFields{Width: 800, Height: 600},
 		})
 		if err != nil {
 			t.Fatalf("failed to create entry: %v", err)
@@ -529,14 +541,27 @@ func (m *mockRecoveryRepo) GetDatabaseStats(ctx context.Context, dbID repo.ULID)
 }
 
 func (m *mockRecoveryRepo) GetEntries(ctx context.Context, dbID repo.ULID, opts repo.QueryOptions) ([]repo.Entry, error) {
-	if opts.Offset >= len(m.entries) {
+	filtered := make([]repo.Entry, 0, len(m.entries))
+	for _, e := range m.entries {
+		if opts.IDStart > 0 && e.ID < opts.IDStart {
+			continue
+		}
+		if opts.IDEnd > 0 && e.ID > opts.IDEnd {
+			continue
+		}
+		if len(opts.Statuses) > 0 && !slices.Contains(opts.Statuses, e.Status) {
+			continue
+		}
+		filtered = append(filtered, e)
+	}
+	if opts.Offset >= len(filtered) {
 		return nil, nil
 	}
-	end := len(m.entries)
+	end := len(filtered)
 	if opts.Limit > 0 && opts.Offset+opts.Limit < end {
 		end = opts.Offset + opts.Limit
 	}
-	return m.entries[opts.Offset:end], nil
+	return filtered[opts.Offset:end], nil
 }
 
 func (m *mockRecoveryRepo) DeleteEntries(ctx context.Context, dbID repo.ULID, ids []int64) ([]repo.DeletedEntryMeta, error) {
@@ -801,5 +826,53 @@ func TestRecovery_DeleteEntriesErrorPropagationAndStatsSkip(t *testing.T) {
 			t.Fatalf("expected EntryStatusCorrection to return wrapped dbErr, got %v", err)
 		}
 	})
+}
+
+func TestEntryStatusCorrection_AudioPreviewAndDisabledPreviewSizeReset(t *testing.T) {
+	ctx := context.Background()
+	r, localStorage, service := setupRecoveryTest(t)
+
+	cfg := repo.DefaultDatabaseConfig()
+	cfg.Audio.CreatePreview = true
+	db, err := r.CreateDatabase(ctx, repo.Database{Name: "audio_prev_db", Config: cfg})
+	if err != nil {
+		t.Fatalf("CreateDatabase: %v", err)
+	}
+
+	audioEntry, err := r.CreateEntry(ctx, db, repo.Entry{
+		FileName: "song.mp3", MimeType: "audio/mpeg", MediaType: repo.MediaTypeAudio,
+		Size: 10, PreviewSize: 99, Status: repo.EntryStatusProcessing,
+		MediaFields: repo.MediaFields{Duration: 12.5, Channels: 2},
+	})
+	if err != nil {
+		t.Fatalf("CreateEntry audio: %v", err)
+	}
+	if _, err := localStorage.Write(ctx, db.ID, audioEntry.ID, bytes.NewReader([]byte("mp3-bytes!"))); err != nil {
+		t.Fatalf("Write audio: %v", err)
+	}
+
+	genericEntry, err := r.CreateEntry(ctx, db, repo.Entry{
+		FileName: "doc.pdf", MimeType: "application/pdf", MediaType: repo.MediaTypeGeneric,
+		Size: 10, PreviewSize: 777, Status: repo.EntryStatusProcessing,
+	})
+	if err != nil {
+		t.Fatalf("CreateEntry generic: %v", err)
+	}
+	if _, err := localStorage.Write(ctx, db.ID, genericEntry.ID, bytes.NewReader([]byte("pdf-bytes!"))); err != nil {
+		t.Fatalf("Write generic: %v", err)
+	}
+
+	if err := service.EntryStatusCorrection(ctx); err != nil {
+		t.Fatalf("EntryStatusCorrection failed: %v", err)
+	}
+
+	gotAudio, _ := r.GetEntry(ctx, db.ID, audioEntry.ID)
+	if gotAudio.Status != repo.EntryStatusQueued || gotAudio.PreviewSize != 0 {
+		t.Fatalf("expected missing audio preview to requeue with PreviewSize=0, got status=%v prevSize=%d", gotAudio.Status, gotAudio.PreviewSize)
+	}
+	gotGen, _ := r.GetEntry(ctx, db.ID, genericEntry.ID)
+	if gotGen.Status != repo.EntryStatusReady || gotGen.PreviewSize != 0 {
+		t.Fatalf("expected generic with missing preview to mark ready with PreviewSize=0, got status=%v prevSize=%d", gotGen.Status, gotGen.PreviewSize)
+	}
 }
 

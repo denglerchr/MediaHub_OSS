@@ -336,7 +336,7 @@ func (p *Processor) runClaimedEntry(ctx context.Context, dbID repo.ULID, entry r
 	cleanupTemp = false // ownership handed over to the finalization pipeline
 	// Whether the entry was processed successfully or marked erroneous, it will
 	// not be claimed again — drop any backoff state.
-	_ = p.finalizeEntryFile(ctx, db, entry, tempFilePath, plan)
+	_ = p.finalizeEntryFileWithCancelMode(ctx, db, entry, tempFilePath, plan, true)
 	p.retries.clearClaimRetry(dbID, entry.ID)
 }
 

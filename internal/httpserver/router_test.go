@@ -73,8 +73,8 @@ func setupPreviewRouterTest(t *testing.T) (http.Handler, *sqlite.SQLiteRepositor
 	store := &localstorage.LocalStorage{RootPath: storageRoot}
 
 	db, err := r.CreateDatabase(ctx, repo.Database{
-		Name:        "rbac_preview_db",
-		ContentType: "file",
+		Name:   "rbac_preview_db",
+		Config: repo.DefaultDatabaseConfig(),
 	})
 	if err != nil {
 		t.Fatalf("failed to create db: %v", err)

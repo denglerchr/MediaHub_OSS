@@ -234,18 +234,25 @@ func (h *EntryHandler) indexZipContents(zr *zip.ReadCloser) (map[string]*zip.Fil
 	return zipFiles, csvZipFile, nil
 }
 
-// validateCSVHeaders ensures the standard headers exist in the correct order.
+// validateCSVHeaders ensures the standard headers exist in either the unified v4.0
+// layout (with media_type) or the legacy v3.4 layout (without media_type).
 func (h *EntryHandler) validateCSVHeaders(headers []string) error {
-	expectedHeaders := []string{"id", "filename", "timestamp", "filesize", "previewsize", "mime_type", "status"}
-	if len(headers) < len(expectedHeaders) {
+	prefix := []string{"id", "filename", "timestamp", "filesize", "previewsize", "mime_type"}
+	if len(headers) < len(prefix)+1 {
 		return errors.New("CSV has missing standard headers")
 	}
-	for i, expected := range expectedHeaders {
+	for i, expected := range prefix {
 		if headers[i] != expected {
 			return fmt.Errorf("invalid standard header format. Expected '%s', got '%s'", expected, headers[i])
 		}
 	}
-	return nil
+	if len(headers) >= 8 && headers[6] == "media_type" && headers[7] == "status" {
+		return nil
+	}
+	if headers[6] == "status" {
+		return nil
+	}
+	return fmt.Errorf("invalid standard header format. Expected 'media_type' or 'status', got '%s'", headers[6])
 }
 
 // processImportRow coordinates the database and storage insertions for a single CSV row.
@@ -259,10 +266,15 @@ func (h *EntryHandler) processImportRowWithLimits(ctx context.Context, db repo.D
 		return false, err
 	}
 
+	hasMediaTypeCol := len(headers) >= 8 && headers[6] == "media_type" && headers[7] == "status"
+
 	// 1. Parse Standard Fields
-	entry, err := h.parseStandardFields(row)
+	entry, err := h.parseStandardFields(row, hasMediaTypeCol)
 	if err != nil {
 		return false, fmt.Errorf("invalid standard field format: %w", err)
+	}
+	if !db.Config.IsAllowed(entry.MediaType) {
+		return false, fmt.Errorf("%w: media type %s is disallowed by database config", customerrors.ErrBadMimeType, entry.MediaType.String())
 	}
 	originalCSVId := entry.ID
 
@@ -279,17 +291,25 @@ func (h *EntryHandler) processImportRowWithLimits(ctx context.Context, db repo.D
 	}
 
 	// 3. Map Custom Fields
-	customFields, err := h.mapCustomFields(row, headers, db, config)
+	customFields, err := h.mapCustomFields(row, headers, hasMediaTypeCol, db, config)
 	if err != nil {
 		return false, err
 	}
 	entry.CustomFields = customFields
 
-	// 4. Locate Files in ZIP
+	// 4. Locate Files in ZIP (preferring sanitized export filename fallback if entry name had path separators)
 	mainZipPath := fmt.Sprintf("files/%d_%s", originalCSVId, entry.FileName)
 	previewZipPath := fmt.Sprintf("previews/%d.webp", originalCSVId)
 
 	mainFileZipped, ok := zipFiles[mainZipPath]
+	if !ok {
+		sanitizedPath := fmt.Sprintf("files/%d_%s", originalCSVId, sanitizeZipEntryName(entry.FileName))
+		if fallback, fallbackOk := zipFiles[sanitizedPath]; fallbackOk {
+			mainFileZipped = fallback
+			mainZipPath = sanitizedPath
+			ok = true
+		}
+	}
 	if !ok {
 		return false, fmt.Errorf("main media file missing in archive: %s", mainZipPath)
 	}
@@ -338,13 +358,14 @@ func (h *EntryHandler) processImportRowWithLimits(ctx context.Context, db repo.D
 	// Sync to disk to ensure ffprobe can read it properly
 	tempMediaFile.Sync()
 
-	// Extract Metadata using the fast disk-based method
-	mediaFields, err := h.MediaConverter.ReadMediaFieldsFromFile(ctx, tempFilePath, db.ContentType)
-	if err != nil {
-		h.Logger.Warn("Import warning: Failed to extract metadata", "file", entry.FileName, "error", err)
-		// We log the warning but proceed; the database constraints will reject it if required fields are missing
-	} else {
-		entry.MediaFields = mediaFields
+	// Extract Metadata using the fast disk-based method when applicable to entry's media type
+	if h.MediaConverter != nil && entry.MediaType.SupportsAutoProcessing() {
+		mediaFields, err := h.MediaConverter.ReadMediaFieldsFromFile(ctx, tempFilePath, entry.MediaType)
+		if err != nil {
+			h.Logger.Warn("Import warning: Failed to extract metadata", "file", entry.FileName, "error", err)
+		} else {
+			entry.MediaFields = mediaFields
+		}
 	}
 
 	// 6. Write to Database initially in processing state with zero sizes
@@ -427,10 +448,18 @@ func (h *EntryHandler) processImportRowWithLimits(ctx context.Context, db repo.D
 	return false, nil // Success, not skipped
 }
 
-// parseStandardFields extracts and types the first 7 standard columns from the CSV.
-func (h *EntryHandler) parseStandardFields(row []string) (repo.Entry, error) {
+// parseStandardFields extracts and types the standard columns from the CSV.
+func (h *EntryHandler) parseStandardFields(row []string, hasMediaTypeCol bool) (repo.Entry, error) {
 	var entry repo.Entry
 	var err error
+
+	minCols := 7
+	if hasMediaTypeCol {
+		minCols = 8
+	}
+	if len(row) < minCols {
+		return entry, fmt.Errorf("expected at least %d columns, got %d", minCols, len(row))
+	}
 
 	if entry.ID, err = strconv.ParseInt(row[0], 10, 64); err != nil {
 		return entry, fmt.Errorf("invalid ID: %s", row[0])
@@ -447,11 +476,32 @@ func (h *EntryHandler) parseStandardFields(row []string) (repo.Entry, error) {
 	entry.Size = 0
 	entry.PreviewSize = 0
 
-	entry.MimeType = row[5]
+	entry.MimeType = media.NormalizeMimeType(row[5])
+	classified := media.ClassifyMimeType(entry.MimeType)
 
-	statusVal, err := strconv.ParseUint(row[6], 10, 8)
+	statusIdx := 6
+	if hasMediaTypeCol {
+		statusIdx = 7
+		rawMT := strings.TrimSpace(row[6])
+		if rawMT == "" {
+			entry.MediaType = classified
+		} else {
+			parsedMT, ok := repo.ParseMediaType(rawMT)
+			if !ok {
+				return entry, fmt.Errorf("invalid media_type: %s", row[6])
+			}
+			if parsedMT != classified {
+				return entry, fmt.Errorf("media_type %q does not match classified mime_type %q (%s)", rawMT, entry.MimeType, classified.String())
+			}
+			entry.MediaType = parsedMT
+		}
+	} else {
+		entry.MediaType = classified
+	}
+
+	statusVal, err := strconv.ParseUint(row[statusIdx], 10, 8)
 	if err != nil {
-		return entry, fmt.Errorf("invalid status: %s", row[6])
+		return entry, fmt.Errorf("invalid status: %s", row[statusIdx])
 	}
 	status := repo.EntryStatus(statusVal)
 	switch status {
@@ -467,27 +517,22 @@ func (h *EntryHandler) parseStandardFields(row []string) (repo.Entry, error) {
 }
 
 // mapCustomFields extracts dynamic columns, applies user mapping, and validates against the DB schema.
-func (h *EntryHandler) mapCustomFields(row []string, headers []string, db repo.Database, config ImportConfigPayload) (map[string]any, error) {
+func (h *EntryHandler) mapCustomFields(row []string, headers []string, hasMediaTypeCol bool, db repo.Database, config ImportConfigPayload) (map[string]any, error) {
 	mappedCustomFields := make(map[string]any)
 
-	// Fetch media fields for the content type to ignore them in custom fields mapping
-	mediaFieldDefs, _ := media.GetMetadataFields(db.ContentType)
-	isMediaField := func(name string) bool {
-		for _, mf := range mediaFieldDefs {
-			if mf.Name == name {
-				return true
-			}
-		}
-		return false
+	startIdx := 7
+	if hasMediaTypeCol {
+		startIdx = 8
 	}
 
-	for i := 7; i < len(headers); i++ {
+	for i := startIdx; i < len(headers); i++ {
 		if i >= len(row) {
 			break
 		}
 
 		csvHeader := headers[i]
-		if isMediaField(csvHeader) {
+		switch csvHeader {
+		case "width", "height", "duration", "channels", "media_type":
 			continue
 		}
 

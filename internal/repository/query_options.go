@@ -18,9 +18,10 @@ type QueryOptions struct {
 	TimeField string        // e.g., "timestamp", "created_at", "updated_at"
 	TStart    time.Time
 	TEnd      time.Time
-	Statuses  []EntryStatus // Optional status filter (e.g. ready, error)
-	IDStart   int64         // Inclusive lower ID bound (id >= IDStart); 0 means unset
-	IDEnd     int64         // Inclusive upper ID bound (id <= IDEnd); 0 means unset
+	Statuses   []EntryStatus // Optional status filter (e.g. ready, error)
+	MediaTypes []MediaType   // Optional media type filter (image, audio, video, generic)
+	IDStart    int64         // Inclusive lower ID bound (id >= IDStart); 0 means unset
+	IDEnd      int64         // Inclusive upper ID bound (id <= IDEnd); 0 means unset
 }
 
 // Validate checks query options, assigns defaults for missing values, and returns an error if any parameter is invalid.
@@ -67,6 +68,12 @@ func (o *QueryOptions) Validate() error {
 		o.TimeField = strings.ToLower(o.TimeField)
 		if o.TimeField != "timestamp" && o.TimeField != "created_at" && o.TimeField != "updated_at" {
 			return fmt.Errorf("invalid time_field: %q (must be timestamp, created_at, or updated_at)", o.TimeField)
+		}
+	}
+
+	for _, mt := range o.MediaTypes {
+		if !mt.IsValid() {
+			return fmt.Errorf("invalid media_type filter: %d", mt)
 		}
 	}
 

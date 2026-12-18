@@ -10,11 +10,12 @@ import (
 	"time"
 
 	"mediahub_oss/internal/media"
+	repo "mediahub_oss/internal/repository"
 )
 
 // ConversionProfile defines the FFmpeg arguments required for a specific output format.
 type ConversionProfile struct {
-	ContentType   string
+	MediaType     repo.MediaType
 	Args          []string
 	IsRecommended bool
 }
@@ -61,10 +62,10 @@ func BuildImageFilter(width, height int, fit string) (string, error) {
 // prepareConversion validates the conversion options and returns the normalized target MIME type
 // and the combined processing arguments (filters and format/codec flags).
 func (c *FfmpegConverter) prepareConversion(inputMimeType string, opts media.ConversionOptions) (string, []string, error) {
-	contentType := media.GetContentType(inputMimeType)
+	mt := media.ClassifyMimeType(inputMimeType)
 
-	if contentType != "image" && (opts.Width > 0 || opts.Height > 0 || opts.Fit != "") {
-		return "", nil, fmt.Errorf("resolution and fit options are only supported for images, got content type: %s", contentType)
+	if mt != repo.MediaTypeImage && (opts.Width > 0 || opts.Height > 0 || opts.Fit != "") {
+		return "", nil, fmt.Errorf("resolution and fit options are only supported for images, got media type: %s", mt)
 	}
 
 	targetMimeType := opts.TargetMimeType
@@ -74,7 +75,7 @@ func (c *FfmpegConverter) prepareConversion(inputMimeType string, opts media.Con
 	normTarget := media.NormalizeMimeType(targetMimeType)
 
 	var filterArgs []string
-	if contentType == "image" && (opts.Width > 0 || opts.Height > 0) {
+	if mt == repo.MediaTypeImage && (opts.Width > 0 || opts.Height > 0) {
 		filter, err := BuildImageFilter(opts.Width, opts.Height, opts.Fit)
 		if err != nil {
 			return "", nil, err
@@ -253,17 +254,17 @@ func (c *FfmpegConverter) initConversions() {
 
 	// 1. Image and Audio Profiles
 	c.supportedConversions["image/jpeg"] = ConversionProfile{
-		ContentType:   "image",
+		MediaType:     repo.MediaTypeImage,
 		Args:          []string{"-c:v", "mjpeg", "-vframes", "1", "-f", "image2"},
 		IsRecommended: true,
 	}
 	c.supportedConversions["image/webp"] = ConversionProfile{
-		ContentType:   "image",
+		MediaType:     repo.MediaTypeImage,
 		Args:          []string{"-c:v", "libwebp", "-vframes", "1", "-f", "webp"},
 		IsRecommended: true,
 	}
 	c.supportedConversions["image/avif"] = ConversionProfile{
-		ContentType: "image",
+		MediaType: repo.MediaTypeImage,
 		Args: []string{
 			"-c:v", "libaom-av1",
 			"-still-picture", "1", // Tells the AV1 encoder it's a static image, not a 1-frame video
@@ -276,38 +277,38 @@ func (c *FfmpegConverter) initConversions() {
 		IsRecommended: true,
 	}
 	c.supportedConversions["image/png"] = ConversionProfile{
-		ContentType:   "image",
+		MediaType:     repo.MediaTypeImage,
 		Args:          []string{"-c:v", "png", "-vframes", "1", "-f", "image2"},
 		IsRecommended: false,
 	}
 	c.supportedConversions["image/gif"] = ConversionProfile{
-		ContentType:   "image",
+		MediaType:     repo.MediaTypeImage,
 		Args:          []string{"-c:v", "gif", "-f", "gif"},
 		IsRecommended: false,
 	}
 
 	c.supportedConversions["audio/flac"] = ConversionProfile{
-		ContentType:   "audio",
+		MediaType:     repo.MediaTypeAudio,
 		Args:          []string{"-c:a", "flac", "-f", "flac"},
 		IsRecommended: true,
 	}
 	c.supportedConversions["audio/opus"] = ConversionProfile{
-		ContentType:   "audio",
+		MediaType:     repo.MediaTypeAudio,
 		Args:          []string{"-c:a", "libopus", "-f", "opus"},
 		IsRecommended: true,
 	}
 	c.supportedConversions["audio/mpeg"] = ConversionProfile{
-		ContentType:   "audio",
+		MediaType:     repo.MediaTypeAudio,
 		Args:          []string{"-c:a", "libmp3lame", "-b:a", "192k", "-f", "mp3"},
 		IsRecommended: false,
 	}
 	c.supportedConversions["audio/wav"] = ConversionProfile{
-		ContentType:   "audio",
+		MediaType:     repo.MediaTypeAudio,
 		Args:          []string{"-c:a", "pcm_s16le", "-f", "wav"},
 		IsRecommended: false,
 	}
 	c.supportedConversions["audio/ogg"] = ConversionProfile{
-		ContentType:   "audio",
+		MediaType:     repo.MediaTypeAudio,
 		Args:          []string{"-c:a", "libvorbis", "-q:a", "4", "-f", "ogg"},
 		IsRecommended: false,
 	}
@@ -328,7 +329,7 @@ func (c *FfmpegConverter) initConversions() {
 	mp4Args = append(mp4Args, "-f", "mp4", "-movflags", "+faststart") // Add file/muxer flags
 
 	c.supportedConversions["video/mp4"] = ConversionProfile{
-		ContentType:   "video",
+		MediaType:     repo.MediaTypeVideo,
 		Args:          mp4Args,
 		IsRecommended: true,
 	}
@@ -349,7 +350,7 @@ func (c *FfmpegConverter) initConversions() {
 	av1Args = append(av1Args, "-f", "webm")                       // Add file/muxer flags
 
 	c.supportedConversions["video/webm"] = ConversionProfile{
-		ContentType:   "video",
+		MediaType:     repo.MediaTypeVideo,
 		Args:          av1Args,
 		IsRecommended: true,
 	}

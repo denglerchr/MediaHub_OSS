@@ -74,7 +74,7 @@ func (h *WebhookHandler) CreateWebhook(w http.ResponseWriter, r *http.Request) {
 		utils.RespondWithError(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	if err := outbound.ValidateFilterGroup(payload.Filter, db.ContentType, db.CustomFields); err != nil {
+	if err := outbound.ValidateFilterGroup(payload.Filter, db.CustomFields); err != nil {
 		utils.RespondWithError(w, http.StatusBadRequest, fmt.Sprintf("invalid filter: %v", err))
 		return
 	}
@@ -198,7 +198,7 @@ func (h *WebhookHandler) PatchWebhook(w http.ResponseWriter, r *http.Request) {
 		existing.Headers = payload.Headers.Value
 	}
 	if payload.Filter.Set {
-		if err := outbound.ValidateFilterGroup(payload.Filter.Value, db.ContentType, db.CustomFields); err != nil {
+		if err := outbound.ValidateFilterGroup(payload.Filter.Value, db.CustomFields); err != nil {
 			utils.RespondWithError(w, http.StatusBadRequest, fmt.Sprintf("invalid filter: %v", err))
 			return
 		}

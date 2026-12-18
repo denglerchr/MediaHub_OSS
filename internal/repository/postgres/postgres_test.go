@@ -33,12 +33,6 @@ func TestBuildDynamicTableSchema(t *testing.T) {
 	r := &PostgresRepository{
 		Builder:         squirrel.StatementBuilder.PlaceholderFormat(squirrel.Dollar),
 		AllowedStatuses: repo.GetAllEntryStatuses(),
-		MediaFields: map[string][]MediaField{
-			"image": {
-				{Name: "width", PostgresType: "INTEGER"},
-				{Name: "height", PostgresType: "INTEGER"},
-			},
-		},
 	}
 
 	customFields := []repo.CustomFieldDef{
@@ -51,9 +45,15 @@ func TestBuildDynamicTableSchema(t *testing.T) {
 		{ID: 6, Name: "location", Type: repo.CustomFieldTypeCoordinate, IsIndexed: true},
 	}
 
-	sql, err := r.BuildDynamicTableSchema(ulid.MustParse("01HGFB9Z5W7ABCDEFGHJKMNPQR"), "image", customFields)
+	sql, err := r.BuildDynamicTableSchema(ulid.MustParse("01HGFB9Z5W7ABCDEFGHJKMNPQR"), customFields)
 	if err != nil {
 		t.Fatalf("expected no error, got: %v", err)
+	}
+	if !strings.Contains(sql, `media_type SMALLINT NOT NULL CHECK`) {
+		t.Errorf("expected media_type column in SQL, got: %s", sql)
+	}
+	if !strings.Contains(sql, `duration DOUBLE PRECISION`) || !strings.Contains(sql, `channels SMALLINT`) {
+		t.Errorf("expected nullable unified media columns in SQL, got: %s", sql)
 	}
 
 	if !strings.Contains(sql, `"entries_01HGFB9Z5W7ABCDEFGHJKMNPQR"`) {
@@ -188,11 +188,32 @@ func TestMapToPostgresType(t *testing.T) {
 }
 
 func TestAllMediaTypesConfigured(t *testing.T) {
-	for _, contentType := range media.GetContentTypes() {
-		_, err := media.GetMetadataFields(contentType)
-		if err != nil {
-			t.Errorf("failed to get metadata fields for content type %s: %v", contentType, err)
+	for _, mt := range repo.AllMediaTypes() {
+		if !mt.IsValid() || mt.String() == "" {
+			t.Errorf("invalid media type in AllMediaTypes(): %v", mt)
 		}
+	}
+	if got := media.ClassifyMimeType("image/jpeg"); got != repo.MediaTypeImage {
+		t.Errorf("ClassifyMimeType(image/jpeg) = %v, want image", got)
+	}
+	if got := media.ClassifyMimeType("image/svg+xml"); got != repo.MediaTypeGeneric {
+		t.Errorf("ClassifyMimeType(image/svg+xml) = %v, want generic", got)
+	}
+}
+
+func TestPostgresBuilder_MediaTypesINClause(t *testing.T) {
+	r := &PostgresRepository{
+		Builder: squirrel.StatementBuilder.PlaceholderFormat(squirrel.Dollar),
+	}
+	query, args, err := r.Builder.Select("*").
+		From(`"entries_01HGFB9Z5W7ABCDEFGHJKMNPQR"`).
+		Where(squirrel.Eq{"media_type": []repo.MediaType{repo.MediaTypeImage, repo.MediaTypeVideo}}).
+		ToSql()
+	if err != nil {
+		t.Fatalf("ToSql failed: %v", err)
+	}
+	if !strings.Contains(query, `media_type IN ($1,$2)`) || len(args) != 2 {
+		t.Fatalf("expected IN ($1,$2) with 2 args, got query=%q args=%#v", query, args)
 	}
 }
 
@@ -534,7 +555,7 @@ func TestPostgresRepository_InvalidULIDValidation(t *testing.T) {
 	}
 	ctx := t.Context()
 
-	if _, err := r.BuildDynamicTableSchema(repo.ULID{}, "image", nil); !errors.Is(err, customerrors.ErrValidation) {
+	if _, err := r.BuildDynamicTableSchema(repo.ULID{}, nil); !errors.Is(err, customerrors.ErrValidation) {
 		t.Errorf("expected ErrValidation from BuildDynamicTableSchema, got: %v", err)
 	}
 

@@ -92,10 +92,11 @@ func (d *Dispatcher) SendTest(ctx context.Context, wh repo.DatabaseWebhook) (Tes
 			UpdatedAt:    nowMs,
 			Filesize:     0,
 			PreviewSize:  0,
+			MediaType:    repo.MediaTypeGeneric.String(),
 			MimeType:     "application/octet-stream",
 			FileName:     "webhook_test_sample",
 			Status:       "ready",
-			MediaFields:  map[string]any{},
+			MediaFields:  repo.MediaFields{},
 			CustomFields: map[string]any{},
 		},
 	})

@@ -332,16 +332,35 @@ func (h *EntryHandler) QueryEntries(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	var mediaTypes []repo.MediaType
+	if rawMediaTypes, hasMT := r.URL.Query()["media_type"]; hasMT {
+		var seen [5]bool
+		for _, raw := range rawMediaTypes {
+			parsed, parseErr := repo.ParseMediaTypeList(raw)
+			if parseErr != nil {
+				utils.RespondWithError(w, http.StatusBadRequest, parseErr.Error())
+				return
+			}
+			for _, mt := range parsed {
+				if !seen[mt] {
+					seen[mt] = true
+					mediaTypes = append(mediaTypes, mt)
+				}
+			}
+		}
+	}
+
 	opts := repo.QueryOptions{
-		Limit:     limit,
-		Offset:    offset,
-		Order:     order,
-		SortBy:    sortBy,
-		TimeField: timeField,
-		TStart:    tStart,
-		TEnd:      tEnd,
-		IDStart:   idStart,
-		IDEnd:     idEnd,
+		Limit:      limit,
+		Offset:     offset,
+		Order:      order,
+		SortBy:     sortBy,
+		TimeField:  timeField,
+		TStart:     tStart,
+		TEnd:       tEnd,
+		IDStart:    idStart,
+		IDEnd:      idEnd,
+		MediaTypes: mediaTypes,
 	}
 
 	if err := opts.Validate(); err != nil {
