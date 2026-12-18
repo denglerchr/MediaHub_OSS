@@ -18,7 +18,7 @@ import { DatabaseService } from '../../../core/services/database.service';
 import { EntryService } from '../../../core/services/entry.service';
 import { NotificationService } from '../../../core/services/notification.service';
 import { extractEntriesCsvHeaderLine } from '../../../shared/utils/zip-csv-header';
-import { getMediaFieldsForContentType } from '../../../shared/utils/entry-domain';
+import { ALL_MEDIA_FIELDS } from '../../../shared/utils/entry-domain';
 import { extractHttpErrorMessage } from '../../../shared/utils/http-error';
 import { PageHeaderComponent } from '../../../shared/components/page-header/page-header.component';
 import { FileDragDropDirective } from '../../../shared/directives/file-drag-drop.directive';
@@ -66,14 +66,13 @@ export class ImportPageComponent implements OnInit, OnDestroy {
   // toast on archives carrying those columns. They are now visible in the mapping
   // step (map them to a custom field or let the config decide). Standard header
   // order matches validateCSVHeaders (utils_import.go:126).
-  private readonly STANDARD_HEADERS = [
+  private readonly STANDARD_PREFIX_HEADERS = [
     'id',
     'filename',
     'timestamp',
     'filesize',
     'previewsize',
     'mime_type',
-    'status',
   ];
 
   // Upload State
@@ -261,12 +260,17 @@ export class ImportPageComponent implements OnInit, OnDestroy {
         const allHeaders = results.meta.fields || [];
         const lowerHeaders = allHeaders.map((h) => h.toLowerCase());
 
-        const hasValidStandardOrder =
-          allHeaders.length >= this.STANDARD_HEADERS.length &&
-          this.STANDARD_HEADERS.every((expected, idx) => lowerHeaders[idx] === expected);
+        const prefixLen = this.STANDARD_PREFIX_HEADERS.length;
+        const hasValidPrefix =
+          lowerHeaders.length >= prefixLen + 1 &&
+          this.STANDARD_PREFIX_HEADERS.every((expected, idx) => lowerHeaders[idx] === expected);
+        const hasV4Trailer =
+          lowerHeaders[prefixLen] === 'media_type' && lowerHeaders[prefixLen + 1] === 'status';
+        const hasLegacyTrailer = lowerHeaders[prefixLen] === 'status';
+        const hasValidStandardOrder = hasValidPrefix && (hasV4Trailer || hasLegacyTrailer);
         if (!hasValidStandardOrder) {
           this.notificationService.showError(
-            `Invalid entries.csv header format. Expected first columns: ${this.STANDARD_HEADERS.join(', ')}.`,
+            `Invalid entries.csv header format. Expected first columns: ${this.STANDARD_PREFIX_HEADERS.join(', ')}, [media_type], status.`,
           );
           this.resetFile();
           return;
@@ -315,13 +319,16 @@ export class ImportPageComponent implements OnInit, OnDestroy {
   }
 
   /**
-   * FE-050/N-D7: the CSV columns that can never become custom fields — the seven
-   * standard fields plus the media fields of this database's content type
-   * (mirror of Go's mapCustomFields, utils_import.go:282).
+   * FE-050/N-D7: the CSV columns that can never become custom fields — the standard
+   * entry fields (including optional v4.0 media_type) plus all unified media fields.
    */
   private hiddenCsvHeaders(): ReadonlySet<string> {
-    const mediaHeaders = getMediaFieldsForContentType(this.currentDatabase?.content_type);
-    return new Set([...this.STANDARD_HEADERS, ...mediaHeaders]);
+    return new Set([
+      ...this.STANDARD_PREFIX_HEADERS,
+      'media_type',
+      'status',
+      ...ALL_MEDIA_FIELDS,
+    ]);
   }
 
   private buildMappingForm(): void {

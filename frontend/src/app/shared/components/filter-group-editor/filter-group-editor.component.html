@@ -96,6 +96,17 @@
                     }
                   </select>
                 }
+                @case ('MEDIA_TYPE') {
+                  <select
+                    formControlName="value"
+                    class="form-control form-control-sm"
+                    aria-label="Media type value"
+                  >
+                    @for (mt of mediaTypeOptions; track mt.value) {
+                      <option [value]="mt.value">{{ mt.label }}</option>
+                    }
+                  </select>
+                }
                 @case ('TIMESTAMP') {
                   <input
                     type="datetime-local"

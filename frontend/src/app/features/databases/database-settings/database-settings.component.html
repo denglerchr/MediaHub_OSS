@@ -94,23 +94,10 @@
 
           <div class="section-divider"></div>
 
-          <div class="form-group">
-            <label for="dbContentType" class="form-label">Content Type</label>
-            <input
-              id="dbContentType"
-              type="text"
-              class="form-control"
-              [value]="db.content_type | titlecase"
-              readonly
-            />
-          </div>
-
           <app-database-media-config
-            [formGroup]="settingsForm"
-            [contentType]="db.content_type"
-            layout="stacked"
+            [formGroup]="configGroup"
             headingStyle="sub-heading"
-            headingSuffix="Settings"
+            headingText="Media Types & Processing"
           ></app-database-media-config>
 
           <h4 class="sub-heading">Housekeeping Rules</h4>

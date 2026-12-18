@@ -1,4 +1,4 @@
-import { DecimalPipe, TitleCasePipe } from '@angular/common';
+import { DecimalPipe } from '@angular/common';
 import {
   ChangeDetectionStrategy,
   Component,
@@ -19,13 +19,18 @@ import {
 } from '@angular/forms';
 import { EMPTY, of } from 'rxjs';
 import { catchError, filter, finalize, switchMap } from 'rxjs/operators';
-import { ConfirmationModalData, Database, DatabaseConfig } from '../../../core/models';
+import { ConfirmationModalData, Database, normalizeDatabaseConfig } from '../../../core/models';
 import { AppInfoService } from '../../../core/services/app-info.service';
 import { AuthService } from '../../../core/services/auth.service';
 import { DatabaseService, DatabaseUpdatePayload } from '../../../core/services/database.service';
 import { ModalService } from '../../../core/services/modal.service';
 import { NotificationService } from '../../../core/services/notification.service';
-import { supportsAutoPreview } from '../../../shared/utils/entry-domain';
+import {
+  DatabaseConfigFormGroup,
+  DatabaseMediaConfigComponent,
+  buildDatabaseConfigFormGroup,
+  extractDatabaseConfig,
+} from '../database-media-config/database-media-config.component';
 import {
   HOUSEKEEPING_INTEGER_PATTERN,
   formatHousekeeping,
@@ -40,7 +45,6 @@ import {
 import { PageHeaderComponent } from '../../../shared/components/page-header/page-header.component';
 import { FormatBytesPipe } from '../../../shared/pipes/format-bytes.pipe';
 import { DatabaseCustomFieldsEditorComponent } from '../database-custom-fields-editor/database-custom-fields-editor.component';
-import { DatabaseMediaConfigComponent } from '../database-media-config/database-media-config.component';
 import {
   DatabaseSyncsSectionComponent,
   SyncsSummary,
@@ -63,8 +67,7 @@ const NON_NEGATIVE_INT_VALIDATORS = [
 type SettingsFormGroup = FormGroup<{
   name: FormControl<string>;
   n_max_queued: FormControl<number>;
-  create_preview: FormControl<boolean>;
-  auto_conversion: FormControl<string>;
+  config: DatabaseConfigFormGroup;
   housekeeping: FormGroup<{
     interval_value: FormControl<number>;
     interval_unit: FormControl<string>;
@@ -83,7 +86,6 @@ type SettingsFormGroup = FormGroup<{
   changeDetection: ChangeDetectionStrategy.OnPush,
   imports: [
     DecimalPipe,
-    TitleCasePipe,
     ReactiveFormsModule,
     RouterLink,
     FormatBytesPipe,
@@ -120,8 +122,7 @@ export class DatabaseSettingsComponent implements OnInit {
       ],
     ],
     n_max_queued: [0, NON_NEGATIVE_INT_VALIDATORS],
-    create_preview: [true],
-    auto_conversion: [''],
+    config: buildDatabaseConfigFormGroup(),
     housekeeping: this.fb.group({
       interval_value: [0, NON_NEGATIVE_INT_VALIDATORS],
       interval_unit: ['h'],
@@ -477,7 +478,7 @@ export class DatabaseSettingsComponent implements OnInit {
       this.settingsForm.patchValue({
         name: db.name,
         n_max_queued: db.n_max_queued,
-        ...db.config,
+        config: normalizeDatabaseConfig(db.config),
         housekeeping: {
           interval_value: interval ? interval.value : 0,
           interval_unit: interval ? interval.unit : 'h',
@@ -507,6 +508,10 @@ export class DatabaseSettingsComponent implements OnInit {
     } finally {
       this.isApplyingServerValue = false;
     }
+  }
+
+  get configGroup(): DatabaseConfigFormGroup {
+    return this.settingsForm.controls.config;
   }
 
   get housekeepingGroup(): FormGroup {
@@ -608,12 +613,7 @@ export class DatabaseSettingsComponent implements OnInit {
     this._isSavingSettings.set(true);
 
     const formValue = this.settingsForm.getRawValue();
-    const config: DatabaseConfig = {};
-
-    if (supportsAutoPreview(db.content_type)) {
-      config.create_preview = formValue.create_preview;
-      config.auto_conversion = formValue.auto_conversion;
-    }
+    const config = extractDatabaseConfig(this.configGroup);
 
     // Reconstruct the strings (e.g. {value: 100, unit: "G"} => "100G").
     // If the value is 0, we send "0" to disable it as per concept spec.

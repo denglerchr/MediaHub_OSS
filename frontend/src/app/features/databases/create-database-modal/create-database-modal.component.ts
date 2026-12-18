@@ -10,10 +10,10 @@ import {
   ValidationErrors,
   Validators,
 } from '@angular/forms';
+import { finalize } from 'rxjs/operators';
 import { DatabaseService } from '../../../core/services/database.service';
 import { ModalService } from '../../../core/services/modal.service';
-import { finalize } from 'rxjs/operators';
-import { DatabaseConfig } from '../../../core/models';
+import { createDefaultDatabaseConfig } from '../../../core/models';
 import {
   CUSTOM_FIELD_NAME_MAX_LENGTH,
   CUSTOM_FIELD_NAME_PATTERN,
@@ -25,9 +25,14 @@ import {
   HOUSEKEEPING_INTEGER_PATTERN,
   formatHousekeeping,
 } from '../../../shared/utils/housekeeping';
-import { supportsAutoPreview } from '../../../shared/utils/entry-domain';
 import { ModalComponent } from '../../../shared/components/modal/modal.component';
-import { DatabaseMediaConfigComponent } from '../database-media-config/database-media-config.component';
+import {
+  DatabaseConfigFormGroup,
+  DatabaseMediaConfigComponent,
+  buildDatabaseConfigFormGroup,
+  extractDatabaseConfig,
+  patchDatabaseConfigFormGroup,
+} from '../database-media-config/database-media-config.component';
 import { HousekeepingFieldsComponent } from '../housekeeping-fields/housekeeping-fields.component';
 
 @Component({
@@ -63,13 +68,11 @@ export class CreateDatabaseModalComponent implements OnInit, OnDestroy {
           Validators.pattern(DATABASE_NAME_PATTERN),
         ],
       ],
-      content_type: ['image', Validators.required],
       n_max_queued: [
         0,
         [Validators.required, Validators.min(0), Validators.pattern(HOUSEKEEPING_INTEGER_PATTERN)],
       ],
-      create_preview: [true],
-      auto_conversion: [''],
+      config: buildDatabaseConfigFormGroup(),
 
       housekeeping: this.fb.group({
         interval_value: [
@@ -114,13 +117,6 @@ export class CreateDatabaseModalComponent implements OnInit, OnDestroy {
         }
       });
 
-    this.createDbForm
-      .get('content_type')
-      ?.valueChanges.pipe(takeUntilDestroyed(this.destroyRef))
-      .subscribe(() => {
-        this.createDbForm.get('auto_conversion')?.setValue('');
-      });
-
     this.customFields.valueChanges.pipe(takeUntilDestroyed(this.destroyRef)).subscribe(() => {
       this.customFields.controls.forEach((ctrl) => {
         ctrl.get('name')?.updateValueAndValidity({ emitEvent: false });
@@ -138,10 +134,7 @@ export class CreateDatabaseModalComponent implements OnInit, OnDestroy {
     this.createDbForm.reset(
       {
         name: '',
-        content_type: 'image',
         n_max_queued: 0,
-        create_preview: true,
-        auto_conversion: '',
         housekeeping: {
           interval_value: 1,
           interval_unit: 'h',
@@ -153,6 +146,7 @@ export class CreateDatabaseModalComponent implements OnInit, OnDestroy {
       },
       { emitEvent: false },
     );
+    patchDatabaseConfigFormGroup(this.configGroup, createDefaultDatabaseConfig());
     this.customFields.clear();
   }
 
@@ -180,6 +174,10 @@ export class CreateDatabaseModalComponent implements OnInit, OnDestroy {
 
   trackByIndex(index: number): number {
     return index;
+  }
+
+  get configGroup(): DatabaseConfigFormGroup {
+    return this.createDbForm.get('config') as DatabaseConfigFormGroup;
   }
 
   get housekeepingGroup(): FormGroup {
@@ -224,12 +222,7 @@ export class CreateDatabaseModalComponent implements OnInit, OnDestroy {
 
     this.isLoading = true;
     const formValue = this.createDbForm.value;
-
-    const config: DatabaseConfig = {};
-    if (supportsAutoPreview(formValue.content_type)) {
-      config.create_preview = formValue.create_preview;
-      config.auto_conversion = formValue.auto_conversion;
-    }
+    const config = extractDatabaseConfig(this.configGroup);
 
     const hkForm = formValue.housekeeping;
     const reconstructedHousekeeping = {
@@ -241,9 +234,8 @@ export class CreateDatabaseModalComponent implements OnInit, OnDestroy {
 
     const payload = {
       name: formValue.name,
-      content_type: formValue.content_type,
       n_max_queued: formValue.n_max_queued,
-      config: config,
+      config,
       housekeeping: reconstructedHousekeeping,
       custom_fields: formValue.custom_fields,
     };

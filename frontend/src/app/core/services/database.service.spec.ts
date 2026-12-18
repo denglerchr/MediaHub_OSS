@@ -5,7 +5,7 @@ import { Subject } from 'rxjs';
 import { DatabaseService } from './database.service';
 import { NotificationService } from './notification.service';
 import { AuthService } from './auth.service';
-import { ContentType, Database } from '../models';
+import { createDefaultDatabaseConfig, Database } from '../models';
 
 describe('DatabaseService', () => {
   let service: DatabaseService;
@@ -17,9 +17,8 @@ describe('DatabaseService', () => {
   const makeDb = (id: string, name: string): Database => ({
     id,
     name,
-    content_type: ContentType.Image,
     n_max_queued: 10,
-    config: { create_preview: true, auto_conversion: '' },
+    config: createDefaultDatabaseConfig(),
     housekeeping: {
       interval: '24h',
       disk_space: '',

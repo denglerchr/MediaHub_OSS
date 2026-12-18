@@ -11,8 +11,7 @@ import { DatabaseService } from '../../../core/services/database.service';
 import { AuthService } from '../../../core/services/auth.service';
 import { ModalService } from '../../../core/services/modal.service';
 import { NotificationService } from '../../../core/services/notification.service';
-import { Database, User } from '../../../core/models';
-import { ContentType } from '../../../core/models/enums';
+import { createDefaultDatabaseConfig, Database, User } from '../../../core/models';
 
 describe('UploadEntryModalComponent — N3 background-upload auto-close', () => {
   let fixture: ComponentFixture<UploadEntryModalComponent>;
@@ -23,10 +22,20 @@ describe('UploadEntryModalComponent — N3 background-upload auto-close', () => 
   let upload$: Subject<void>;
   let uploadEntrySpy: jasmine.Spy;
 
+  const imageOnlyConfig = (() => {
+    const cfg = createDefaultDatabaseConfig();
+    cfg.audio.allowed = false;
+    cfg.video.allowed = false;
+    cfg.generic.allowed = false;
+    return cfg;
+  })();
+
   const db = {
     id: 'db1',
     name: 'DB One',
-    content_type: ContentType.Image,
+    n_max_queued: 0,
+    config: imageOnlyConfig,
+    housekeeping: { interval: '0', disk_space: '0', max_age: '0' },
     custom_fields: [],
   } as unknown as Database;
 
@@ -238,7 +247,9 @@ describe('UploadEntryModalComponent — N3 background-upload auto-close', () => 
     const dbWithCollidingField = {
       id: 'db-cf',
       name: 'DB Custom File',
-      content_type: ContentType.Image,
+      n_max_queued: 0,
+      config: imageOnlyConfig,
+      housekeeping: { interval: '0', disk_space: '0', max_age: '0' },
       custom_fields: [
         { id: 1, name: 'file', type: 'TEXT' },
         { id: 2, name: 'verified', type: 'BOOLEAN' },
@@ -336,7 +347,9 @@ describe('UploadEntryModalComponent — N3 background-upload auto-close', () => 
     const schemaDb = {
       id: 'db-schema',
       name: 'Schema DB',
-      content_type: ContentType.Image,
+      n_max_queued: 0,
+      config: imageOnlyConfig,
+      housekeeping: { interval: '0', disk_space: '0', max_age: '0' },
       custom_fields: [
         { id: 1, name: 'count', type: 'INTEGER' },
         { id: 2, name: 'score', type: 'REAL' },
@@ -510,5 +523,17 @@ describe('UploadEntryModalComponent — N3 background-upload auto-close', () => 
 
     expect(handleFileSpy).not.toHaveBeenCalled();
     expect(handleMultiSpy).not.toHaveBeenCalled();
+  });
+
+  it('allows multi-type file selection when database config permits multiple media types', () => {
+    selectedDatabase$.next({
+      ...db,
+      config: createDefaultDatabaseConfig(),
+    });
+    const img = new File(['a'], 'a.jpg', { type: 'image/jpeg' });
+    const doc = new File(['b'], 'doc.pdf', { type: 'application/pdf' });
+
+    component.handleMultipleFiles([img, doc]);
+    expect(component.selectedFiles).toEqual([img, doc]);
   });
 });

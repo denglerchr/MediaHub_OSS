@@ -25,7 +25,7 @@ import {
 import { Subject } from 'rxjs';
 import { takeUntil } from 'rxjs/operators';
 import { SearchFilter, SearchCondition, CustomFieldType } from '../../../core/models';
-import { EntryStatus } from '../../../core/models/enums';
+import { EntryStatus, MediaType } from '../../../core/models/enums';
 import { DatetimeDefaultDirective } from '../../../shared/directives/datetime-default.directive';
 import { coordinateBoxValidator } from '../../../shared/utils/coordinates';
 import { parseDatetimeLocalToMs } from '../../../shared/utils/datetime';
@@ -37,7 +37,7 @@ export interface FilterChangedEvent {
 
 export interface AvailableFilter {
   name: string;
-  type: CustomFieldType | 'STATUS';
+  type: CustomFieldType | 'STATUS' | 'MEDIA_TYPE';
 }
 
 /**
@@ -76,6 +76,8 @@ export class EntryFilterComponent implements OnInit, OnChanges, OnDestroy {
   // FE-027: precomputed active-filter count (was a per-cycle getter).
   public activeFiltersCount = 0;
 
+  public readonly MediaType = MediaType;
+
   private readonly destroyRef = inject(DestroyRef);
 
   constructor(
@@ -83,6 +85,7 @@ export class EntryFilterComponent implements OnInit, OnChanges, OnDestroy {
     private cdr: ChangeDetectorRef,
   ) {
     this.filterForm = this.fb.group({
+      mediaTypeFilter: [''],
       limitPerPage: [
         200,
         [Validators.required, Validators.min(1), Validators.max(999), Validators.pattern(/^\d+$/)],
@@ -114,6 +117,7 @@ export class EntryFilterComponent implements OnInit, OnChanges, OnDestroy {
     let count = 0;
     const formValue = this.filterForm.value;
 
+    if (formValue.mediaTypeFilter) count++;
     if (formValue.tstart) count++;
     if (formValue.tend) count++;
 
@@ -198,6 +202,8 @@ export class EntryFilterComponent implements OnInit, OnChanges, OnDestroy {
             valueControl?.setValue('true');
           } else if (fieldType === 'STATUS') {
             valueControl?.setValue(EntryStatus.Ready);
+          } else if (fieldType === 'MEDIA_TYPE') {
+            valueControl?.setValue(MediaType.Image);
           } else {
             valueControl?.setValue('');
           }
@@ -237,7 +243,7 @@ export class EntryFilterComponent implements OnInit, OnChanges, OnDestroy {
     });
     this.filterRows = [];
     this.customFilters.clear();
-    this.filterForm.patchValue({ limitPerPage: 200, tstart: '', tend: '' });
+    this.filterForm.patchValue({ mediaTypeFilter: '', limitPerPage: 200, tstart: '', tend: '' });
     this.recomputeActiveFilters();
   }
 
@@ -260,7 +266,10 @@ export class EntryFilterComponent implements OnInit, OnChanges, OnDestroy {
     const formValue = this.filterForm.value;
     const conditions: SearchCondition[] = [];
 
-    // 1. Time Filters
+    // 1. Media Type & Time Filters
+    if (formValue.mediaTypeFilter) {
+      conditions.push({ field: 'media_type', operator: '=', value: formValue.mediaTypeFilter });
+    }
     if (formValue.tstart) {
       const tstartUnix = parseDatetimeLocalToMs(formValue.tstart);
       if (tstartUnix !== null) {
@@ -377,6 +386,7 @@ export class EntryFilterComponent implements OnInit, OnChanges, OnDestroy {
         return ['=', '!=', '>', '>=', '<', '<='];
       case 'BOOLEAN':
       case 'STATUS':
+      case 'MEDIA_TYPE':
         return ['=', '!='];
       case 'TEXT':
         return ['=', '!=', 'LIKE'];

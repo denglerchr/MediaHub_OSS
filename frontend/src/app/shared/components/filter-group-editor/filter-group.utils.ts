@@ -1,13 +1,7 @@
-import {
-  ContentType,
-  CustomField,
-  CustomFieldType,
-  SearchCondition,
-  SearchFilter,
-} from '../../../core/models';
-import { getMediaFieldsForContentType } from '../../utils/entry-domain';
+import { CustomField, CustomFieldType, SearchCondition, SearchFilter } from '../../../core/models';
+import { ALL_MEDIA_FIELDS } from '../../utils/entry-domain';
 
-export type FilterFieldType = CustomFieldType | 'STATUS' | 'TIMESTAMP';
+export type FilterFieldType = CustomFieldType | 'STATUS' | 'TIMESTAMP' | 'MEDIA_TYPE';
 
 export interface FilterFieldOption {
   name: string;
@@ -18,6 +12,7 @@ export interface FilterFieldOption {
 
 const STANDARD_FILTER_FIELDS: ReadonlyArray<FilterFieldOption> = [
   { name: 'status', label: 'status', type: 'STATUS', group: 'Standard Fields' },
+  { name: 'media_type', label: 'media_type', type: 'MEDIA_TYPE', group: 'Standard Fields' },
   { name: 'filename', label: 'filename', type: 'TEXT', group: 'Standard Fields' },
   { name: 'mime_type', label: 'mime_type', type: 'TEXT', group: 'Standard Fields' },
   { name: 'filesize', label: 'filesize (bytes)', type: 'INTEGER', group: 'Standard Fields' },
@@ -34,7 +29,6 @@ const STANDARD_FILTER_FIELDS: ReadonlyArray<FilterFieldOption> = [
 ];
 
 export function buildFilterFieldCatalog(
-  contentType: ContentType | string | undefined,
   customFields: readonly CustomField[] = [],
 ): FilterFieldOption[] {
   const custom: FilterFieldOption[] = customFields.map((cf) => ({
@@ -44,7 +38,7 @@ export function buildFilterFieldCatalog(
     group: 'Custom Fields',
   }));
 
-  const media: FilterFieldOption[] = getMediaFieldsForContentType(contentType).map((name) => ({
+  const media: FilterFieldOption[] = ALL_MEDIA_FIELDS.map((name) => ({
     name,
     label: name === 'duration' ? 'duration (s)' : name,
     type: name === 'duration' ? 'REAL' : 'INTEGER',
@@ -62,6 +56,7 @@ export function getOperatorsForFilterFieldType(type: FilterFieldType | string | 
       return ['=', '!=', '>', '>=', '<', '<='];
     case 'BOOLEAN':
     case 'STATUS':
+    case 'MEDIA_TYPE':
       return ['=', '!='];
     case 'TEXT':
       return ['=', '!=', 'LIKE', 'ILIKE'];

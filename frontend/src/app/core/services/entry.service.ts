@@ -255,6 +255,7 @@ export class EntryService {
                   database_id: dbId,
                   filename: file.name,
                   filesize: file.size,
+                  media_type: partialEntry.media_type,
                   mime_type: partialEntry.mime_type || file.type,
                   custom_fields: partialEntry.custom_fields ?? metadata.custom_fields,
                   status,

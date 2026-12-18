@@ -37,7 +37,7 @@
 
         <div class="view-mode-toggle">
           <button
-            *ngIf="canView && currentDb?.content_type !== 'file'"
+            *ngIf="canView && hasPlayableMediaTypes"
             class="toggle-btn"
             style="margin-right: 12px"
             (click)="openFullscreenSettingsModal()"
@@ -266,7 +266,6 @@
     <app-fullscreen-player
       [settings]="fullscreenSettings!"
       [dbId]="dbId!"
-      [contentType]="currentDb!.content_type"
       (exit)="closeFullscreenPlayer()"
     >
     </app-fullscreen-player>

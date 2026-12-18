@@ -1,11 +1,6 @@
 // frontend/src/app/pages/import-page/import-page.component.spec.ts
-// Regression spec for FE-050/N-D7: the CSV columns hidden from the mapping step
-// must follow the *database's content type* (mirror of Go's
-// media.GetMetadataFields(db.ContentType), entryhandler/utils_import.go:282).
-// Hiding width/height/duration/channels for every database made e.g. a `width`
-// column invisible in the mapping step on an audio DB while the backend still
-// counted it as an unmapped custom column — aborting the import under
-// unmapped_fields:'fail'.
+// Unified databases (v4.0) hide standard columns (`media_type` optional for v3.4 archives)
+// plus all unified media fields (`width`, `height`, `duration`, `channels`) from custom mapping.
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { NO_ERRORS_SCHEMA } from '@angular/core';
 import { ActivatedRoute, convertToParamMap, ParamMap, Router, RouterLink } from '@angular/router';
@@ -18,9 +13,9 @@ import { FileDragDropDirective } from '../../../shared/directives/file-drag-drop
 import { DatabaseService } from '../../../core/services/database.service';
 import { EntryService } from '../../../core/services/entry.service';
 import { NotificationService } from '../../../core/services/notification.service';
-import { ContentType, Database } from '../../../core/models';
+import { createDefaultDatabaseConfig, Database } from '../../../core/models';
 
-describe('ImportPageComponent — FE-050/N-D7 content-type-aware hidden columns', () => {
+describe('ImportPageComponent — v4.0/v3.4 CSV header validation & hidden columns', () => {
   let fixture: ComponentFixture<ImportPageComponent>;
   let component: ImportPageComponent;
   let paramMapSubject: BehaviorSubject<ParamMap>;
@@ -28,15 +23,28 @@ describe('ImportPageComponent — FE-050/N-D7 content-type-aware hidden columns'
   let importEntriesSpy: jasmine.Spy;
   let notificationSpy: jasmine.SpyObj<NotificationService>;
 
-  const makeDb = (contentType: ContentType): Database =>
+  const makeDb = (): Database =>
     ({
       id: 'db1',
       name: 'DB One',
-      content_type: contentType,
+      config: createDefaultDatabaseConfig(),
       custom_fields: [{ id: 1, name: 'tag', type: 'TEXT' }],
     }) as unknown as Database;
 
   const csvWith = (extraHeaders: string[]): string =>
+    [
+      'id',
+      'filename',
+      'timestamp',
+      'filesize',
+      'previewsize',
+      'mime_type',
+      'media_type',
+      'status',
+      ...extraHeaders,
+    ].join(',') + '\n';
+
+  const legacyCsvWith = (extraHeaders: string[]): string =>
     [
       'id',
       'filename',
@@ -59,9 +67,7 @@ describe('ImportPageComponent — FE-050/N-D7 content-type-aware hidden columns'
 
   beforeEach(async () => {
     paramMapSubject = new BehaviorSubject<ParamMap>(convertToParamMap({ id: 'db1' }));
-    selectDatabaseSpy = jasmine
-      .createSpy('selectDatabase')
-      .and.returnValue(of(makeDb(ContentType.Image)));
+    selectDatabaseSpy = jasmine.createSpy('selectDatabase').and.returnValue(of(makeDb()));
     importEntriesSpy = jasmine.createSpy('importEntries');
     notificationSpy = jasmine.createSpyObj('NotificationService', [
       'showError',
@@ -96,26 +102,18 @@ describe('ImportPageComponent — FE-050/N-D7 content-type-aware hidden columns'
     component = fixture.componentInstance;
   });
 
-  it('FE-050/N-D7: on an audio DB a `width` column stays mappable (only duration/channels are media fields)', async () => {
-    component.currentDatabase = makeDb(ContentType.Audio);
+  it('hides all unified media fields (width, height, duration, channels) and media_type from custom mapping', async () => {
+    component.currentDatabase = makeDb();
 
-    await parseHeaders(csvWith(['width', 'channels', 'note']));
+    await parseHeaders(csvWith(['width', 'height', 'duration', 'channels', 'note']));
 
-    expect(component.customCsvHeaders).toEqual(['width', 'note']);
+    expect(component.customCsvHeaders).toEqual(['note']);
   });
 
-  it('FE-050/N-D7: on an image DB width/height are hidden but `channels` stays mappable', async () => {
-    component.currentDatabase = makeDb(ContentType.Image);
+  it('also accepts legacy v3.4 headers without media_type and keeps standard columns visible when unreserved', async () => {
+    component.currentDatabase = makeDb();
 
-    await parseHeaders(csvWith(['width', 'height', 'channels', 'note']));
-
-    expect(component.customCsvHeaders).toEqual(['channels', 'note']);
-  });
-
-  it('FE-050: standard field columns are always hidden (created_at & co. stay mappable)', async () => {
-    component.currentDatabase = makeDb(ContentType.File);
-
-    await parseHeaders(csvWith(['created_at', 'updated_at', 'preview_filesize', 'note']));
+    await parseHeaders(legacyCsvWith(['created_at', 'updated_at', 'preview_filesize', 'note']));
 
     expect(component.customCsvHeaders).toEqual([
       'created_at',
@@ -126,13 +124,13 @@ describe('ImportPageComponent — FE-050/N-D7 content-type-aware hidden columns'
   });
 
   it('extracts CSV headers from a real ZIP archive via extractEntriesCsvHeaderLine', async () => {
-    component.currentDatabase = makeDb(ContentType.Image);
+    component.currentDatabase = makeDb();
 
     const zip = new JSZip();
     zip.file(
       'entries.csv',
       csvWith(['width', 'height', 'custom_tag']) +
-        '1,img.jpg,1700000000000,100,20,image/jpeg,ready,800,600,nature\n',
+        '1,img.jpg,1700000000000,100,20,image/jpeg,image,ready,800,600,nature\n',
     );
     zip.file('media/img.jpg', new Uint8Array([1, 2, 3, 4]));
     const blob = await zip.generateAsync({ type: 'blob', compression: 'DEFLATE' });
@@ -147,7 +145,7 @@ describe('ImportPageComponent — FE-050/N-D7 content-type-aware hidden columns'
   });
 
   it('shows an error and resets when a real ZIP archive lacks entries.csv', async () => {
-    component.currentDatabase = makeDb(ContentType.Image);
+    component.currentDatabase = makeDb();
 
     const zip = new JSZip();
     zip.file('media/img.jpg', new Uint8Array([1, 2, 3]));
@@ -175,7 +173,7 @@ describe('ImportPageComponent — FE-050/N-D7 content-type-aware hidden columns'
   });
 
   it('strips UTF-8 BOM from entries.csv headers before parsing', async () => {
-    component.currentDatabase = makeDb(ContentType.Image);
+    component.currentDatabase = makeDb();
 
     await parseHeaders('\uFEFF' + csvWith(['note']));
 
@@ -184,7 +182,7 @@ describe('ImportPageComponent — FE-050/N-D7 content-type-aware hidden columns'
   });
 
   it('rejects entries.csv with invalid or out-of-order standard headers', async () => {
-    component.currentDatabase = makeDb(ContentType.Image);
+    component.currentDatabase = makeDb();
     component.selectedFile = new File(['x'], 'bad.zip', { type: 'application/zip' });
 
     await parseHeaders('filename,id,timestamp,filesize,previewsize,mime_type,status\n');
@@ -194,7 +192,7 @@ describe('ImportPageComponent — FE-050/N-D7 content-type-aware hidden columns'
   });
 
   it('rejects entries.csv with duplicate headers (exact or case-insensitive)', async () => {
-    component.currentDatabase = makeDb(ContentType.Image);
+    component.currentDatabase = makeDb();
     component.selectedFile = new File(['x'], 'dup1.zip', { type: 'application/zip' });
 
     await parseHeaders(csvWith(['note', 'note']));
@@ -209,7 +207,7 @@ describe('ImportPageComponent — FE-050/N-D7 content-type-aware hidden columns'
   });
 
   it('blocks startImport when two CSV columns map to the same custom field', async () => {
-    component.currentDatabase = makeDb(ContentType.Image);
+    component.currentDatabase = makeDb();
     component.selectedFile = new File(['x'], 'ok.zip', { type: 'application/zip' });
 
     await parseHeaders(csvWith(['col_a', 'col_b']));
@@ -223,7 +221,7 @@ describe('ImportPageComponent — FE-050/N-D7 content-type-aware hidden columns'
   });
 
   it('cancels an in-flight import upload and resets upload state', () => {
-    component.currentDatabase = makeDb(ContentType.Image);
+    component.currentDatabase = makeDb();
     component.selectedFile = new File(['x'], 'ok.zip', { type: 'application/zip' });
     component.currentStep = 4;
 
@@ -253,10 +251,8 @@ describe('ImportPageComponent — FE-050/N-D7 content-type-aware hidden columns'
   });
 
   it('resets stepper/file state and cancels in-flight upload when route id changes', () => {
-    const db2 = { ...makeDb(ContentType.Audio), id: 'db2', name: 'DB Two' };
-    selectDatabaseSpy.and.callFake((id: string) =>
-      of(id === 'db2' ? db2 : makeDb(ContentType.Image)),
-    );
+    const db2 = { ...makeDb(), id: 'db2', name: 'DB Two' };
+    selectDatabaseSpy.and.callFake((id: string) => of(id === 'db2' ? db2 : makeDb()));
 
     fixture.detectChanges();
     expect(component.currentDatabase?.id).toBe('db1');

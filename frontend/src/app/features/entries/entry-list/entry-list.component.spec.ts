@@ -18,7 +18,7 @@ import { AuthService } from '../../../core/services/auth.service';
 import { ModalService } from '../../../core/services/modal.service';
 import { NotificationService } from '../../../core/services/notification.service';
 import { UploadEntryModalComponent } from '../upload-entry-modal/upload-entry-modal.component';
-import { Database, Entry, User } from '../../../core/models';
+import { createDefaultDatabaseConfig, Database, Entry, User } from '../../../core/models';
 
 describe('EntryListComponent — FE-012/FE-015/FE-021 regressions', () => {
   let fixture: ComponentFixture<EntryListComponent>;
@@ -34,10 +34,20 @@ describe('EntryListComponent — FE-012/FE-015/FE-021 regressions', () => {
   let paramMapSubject: Subject<ReturnType<typeof convertToParamMap>>;
   let user: User;
 
+  const imageOnlyConfig = (() => {
+    const cfg = createDefaultDatabaseConfig();
+    cfg.audio.allowed = false;
+    cfg.video.allowed = false;
+    cfg.generic.allowed = false;
+    return cfg;
+  })();
+
   const db = {
     id: 'db1',
     name: 'DB One',
-    content_type: 'image',
+    n_max_queued: 0,
+    config: imageOnlyConfig,
+    housekeeping: { interval: '0', disk_space: '0', max_age: '0' },
     custom_fields: [],
   } as unknown as Database;
 
@@ -472,5 +482,26 @@ describe('EntryListComponent — FE-012/FE-015/FE-021 regressions', () => {
     expect(component.dbId).toBeNull();
     expect(component.currentDb).toBeNull();
     expect(fixture.nativeElement.querySelector('app-fullscreen-player')).toBeNull();
+  });
+
+  it('includes media_type and dynamic media columns in tableColumns', () => {
+    component.ngOnInit();
+    expect(component.tableColumns).toContain('media_type');
+    expect(component.tableColumns).toContain('width');
+    expect(component.tableColumns).toContain('height');
+    expect(component.tableColumns).not.toContain('duration');
+
+    searchSpy.and.returnValue(
+      of([
+        {
+          ...makeEntry(10),
+          media_type: 'video',
+          mime_type: 'video/mp4',
+          media_fields: { width: 1920, height: 1080, duration: 15 },
+        },
+      ]),
+    );
+    refreshRequiredSubject.next();
+    expect(component.tableColumns).toContain('duration');
   });
 });

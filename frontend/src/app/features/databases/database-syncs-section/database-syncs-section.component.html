@@ -146,9 +146,7 @@
                   @if (res.remote_version) {
                     &bull; Version: <strong class="mono">{{ res.remote_version }}</strong>
                   }
-                  &bull; Can Create: <strong>{{ res.can_create ? 'Yes' : 'No' }}</strong> &bull;
-                  Content Type Match:
-                  <strong>{{ res.content_type_match ? 'Yes' : 'No' }}</strong>
+                  &bull; Can Create: <strong>{{ res.can_create ? 'Yes' : 'No' }}</strong>
                 </div>
               }
               @if (res.error) {

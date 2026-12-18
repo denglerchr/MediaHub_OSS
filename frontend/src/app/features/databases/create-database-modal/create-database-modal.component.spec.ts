@@ -27,7 +27,6 @@ describe('CreateDatabaseModalComponent', () => {
   function fillValidBaseForm(): void {
     component.createDbForm.patchValue({
       name: 'vacation_photos',
-      content_type: 'image',
       n_max_queued: 0,
     });
   }

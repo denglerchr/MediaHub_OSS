@@ -9,7 +9,12 @@ import {
 import { CommonModule } from '@angular/common';
 import { SecureImageDirective } from '../../../shared/directives/secure-image.directive';
 import { Entry } from '../../../core/models/entry.model';
-import { EntryStatus } from '../../../core/models/enums';
+import { EntryStatus, MediaType } from '../../../core/models/enums';
+import {
+  formatMediaDuration,
+  getGenericFileBadgeLabel,
+  resolveEntryMediaType,
+} from '../../../shared/utils/entry-domain';
 
 /**
  * Renders the 4-state entry thumbnail preview (queued, processing, error, or ready/fallback image)
@@ -34,6 +39,27 @@ export class EntryThumbnailComponent {
   @Output() thumbnailClick = new EventEmitter<void>();
 
   public readonly EntryStatus = EntryStatus;
+  public readonly MediaType = MediaType;
+
+  get resolvedMediaType(): MediaType {
+    return resolveEntryMediaType(this.entry);
+  }
+
+  get showMediaOverlay(): boolean {
+    return this.variant === 'grid' && this.resolvedMediaType !== MediaType.Image;
+  }
+
+  get overlayText(): string {
+    switch (this.resolvedMediaType) {
+      case MediaType.Video:
+      case MediaType.Audio:
+        return formatMediaDuration(this.entry.media_fields?.duration);
+      case MediaType.Generic:
+        return getGenericFileBadgeLabel(this.entry);
+      default:
+        return '';
+    }
+  }
 
   @HostBinding('class.variant-grid')
   get isGridVariant(): boolean {

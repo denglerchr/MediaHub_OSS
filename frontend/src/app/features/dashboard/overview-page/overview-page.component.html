@@ -14,7 +14,6 @@
           (change)="onSortModeChange($event)"
         >
           <option value="name">Sort by: Name</option>
-          <option value="type">Sort by: Type</option>
           <option value="latest">Sort by: Latest</option>
         </select>
         <svg
@@ -81,13 +80,13 @@
         </ng-container>
 
         <ng-template #fallbackPlaceholder>
-          <div class="db-card-placeholder {{ db.content_type }}-placeholder">
+          <div class="db-card-placeholder" [ngClass]="dbPlaceholderClassById[db.id]">
             <img [src]="dbIconsById[db.id]" class="db-card-placeholder-icon" alt="Database type" />
-            <span class="db-type-badge">{{ db.content_type | uppercase }}</span>
+            <span class="db-type-badge">{{ dbBadgeById[db.id] }}</span>
           </div>
         </ng-template>
 
-        <span class="db-card-badge">{{ db.content_type | uppercase }}</span>
+        <span class="db-card-badge">{{ dbBadgeById[db.id] }}</span>
       </div>
 
       <div class="db-card-info">

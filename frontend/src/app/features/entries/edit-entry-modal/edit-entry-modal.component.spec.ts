@@ -17,7 +17,7 @@ import { ModalComponent } from '../../../shared/components/modal/modal.component
 import { EntryService } from '../../../core/services/entry.service';
 import { DatabaseService } from '../../../core/services/database.service';
 import { ModalService } from '../../../core/services/modal.service';
-import { ContentType, Database, Entry } from '../../../core/models';
+import { createDefaultDatabaseConfig, Database, Entry } from '../../../core/models';
 
 describe('EditEntryModalComponent — FE-003/FE-004/FE-005 regressions', () => {
   let fixture: ComponentFixture<EditEntryModalComponent>;
@@ -32,9 +32,8 @@ describe('EditEntryModalComponent — FE-003/FE-004/FE-005 regressions', () => {
   const musicDb: Database = {
     id: 'db1',
     name: 'Music',
-    content_type: ContentType.Audio,
     n_max_queued: 0,
-    config: { create_preview: true, auto_conversion: '' },
+    config: createDefaultDatabaseConfig(),
     housekeeping: { interval: '1h', disk_space: '100G', max_age: '0' },
     custom_fields: [
       { id: 0, name: 'artist', type: 'TEXT' },
@@ -285,7 +284,6 @@ describe('EditEntryModalComponent — FE-003/FE-004/FE-005 regressions', () => {
       ...musicDb,
       id: 'db2',
       name: 'Photos',
-      content_type: ContentType.Image,
       custom_fields: [{ id: 10, name: 'camera', type: 'TEXT' }],
     };
     dbSubject.next(otherDb);
@@ -370,9 +368,8 @@ describe('EditEntryModalComponent — M6 close guard & session generation', () =
   const db: Database = {
     id: 'db1',
     name: 'Music',
-    content_type: ContentType.Audio,
     n_max_queued: 0,
-    config: { create_preview: true, auto_conversion: '' },
+    config: createDefaultDatabaseConfig(),
     housekeeping: { interval: '1h', disk_space: '100G', max_age: '0' },
     custom_fields: [],
   };

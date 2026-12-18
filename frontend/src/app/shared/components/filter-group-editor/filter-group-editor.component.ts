@@ -25,8 +25,8 @@ import {
 } from '@angular/forms';
 import { Subject } from 'rxjs';
 import { takeUntil } from 'rxjs/operators';
-import { ContentType, CustomField, SearchCondition, SearchFilter } from '../../../core/models';
-import { EntryStatus } from '../../../core/models/enums';
+import { CustomField, SearchCondition, SearchFilter } from '../../../core/models';
+import { EntryStatus, MediaType } from '../../../core/models/enums';
 import { coordinateBoxValidator, sanitizeCoordinateBox } from '../../utils/coordinates';
 import { CUSTOM_FIELD_INTEGER_PATTERN } from '../../utils/custom-fields';
 import { parseDatetimeLocalToMs, toDatetimeLocal } from '../../utils/datetime';
@@ -83,7 +83,6 @@ function validDatetimeLocalValidator(control: AbstractControl): ValidationErrors
 export class FilterGroupEditorComponent implements OnInit, OnChanges, OnDestroy {
   private static nextEditorId = 0;
 
-  @Input() contentType: ContentType | string | undefined;
   @Input() customFields: readonly CustomField[] = [];
   @Input() initialFilter: SearchFilter | null | undefined = null;
   @Input() emptyHint = 'No filter rules set — all matching entry events will trigger this target.';
@@ -97,6 +96,12 @@ export class FilterGroupEditorComponent implements OnInit, OnChanges, OnDestroy 
   public readonly opSelectId = `filterGroupOp-${FilterGroupEditorComponent.nextEditorId++}`;
   protected readonly defaultOperators = DEFAULT_OPERATORS;
   protected readonly statusOptions = Object.values(EntryStatus);
+  protected readonly mediaTypeOptions: ReadonlyArray<{ value: MediaType; label: string }> = [
+    { value: MediaType.Image, label: 'Image' },
+    { value: MediaType.Audio, label: 'Audio' },
+    { value: MediaType.Video, label: 'Video' },
+    { value: MediaType.Generic, label: 'Other files' },
+  ];
   protected readonly bboxInputs: ReadonlyArray<{
     key: BboxCoordKey;
     min: number;
@@ -143,7 +148,7 @@ export class FilterGroupEditorComponent implements OnInit, OnChanges, OnDestroy 
     const initialFilterChanged =
       Boolean(changes['initialFilter']) && !changes['initialFilter'].firstChange;
 
-    if (changes['contentType'] || changes['customFields']) {
+    if (changes['customFields']) {
       this.rebuildCatalog();
       if (this.initialized && !initialFilterChanged) {
         this.refreshRowCatalogMetadata();
@@ -261,7 +266,7 @@ export class FilterGroupEditorComponent implements OnInit, OnChanges, OnDestroy 
   }
 
   private rebuildCatalog(): void {
-    this.fieldCatalog = buildFilterFieldCatalog(this.contentType, this.customFields);
+    this.fieldCatalog = buildFilterFieldCatalog(this.customFields);
     this.customFieldOptions = this.fieldCatalog.filter((f) => f.group === 'Custom Fields');
     this.mediaFieldOptions = this.fieldCatalog.filter((f) => f.group === 'Media Fields');
     this.standardFieldOptions = this.fieldCatalog.filter((f) => f.group === 'Standard Fields');
@@ -362,6 +367,8 @@ export class FilterGroupEditorComponent implements OnInit, OnChanges, OnDestroy 
           valCtrl.setValue('true', { emitEvent: false });
         } else if (row.fieldType === 'STATUS') {
           valCtrl.setValue(EntryStatus.Ready, { emitEvent: false });
+        } else if (row.fieldType === 'MEDIA_TYPE') {
+          valCtrl.setValue(MediaType.Image, { emitEvent: false });
         } else {
           valCtrl.setValue('', { emitEvent: false });
         }

@@ -21,7 +21,6 @@ export interface DatabaseUpdatePayload {
 
 export interface DatabaseCreatePayload {
   name: string;
-  content_type: string;
   n_max_queued?: number;
   config?: DatabaseConfig;
   housekeeping?: Housekeeping;

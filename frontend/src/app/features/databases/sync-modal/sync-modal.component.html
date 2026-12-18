@@ -183,7 +183,6 @@
       <div class="form-group">
         <span class="form-label">Entry Selection Filter (Optional)</span>
         <app-filter-group-editor
-          [contentType]="db.content_type"
           [customFields]="db.custom_fields"
           [initialFilter]="initialFilter()"
           emptyHint="No filter set — all ready entries are queued for replication to Central."

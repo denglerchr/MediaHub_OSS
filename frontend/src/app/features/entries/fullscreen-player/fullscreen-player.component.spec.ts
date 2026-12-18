@@ -10,7 +10,7 @@ import { FullscreenSettings } from '../fullscreen-settings-modal/fullscreen-sett
 import { EntryService } from '../../../core/services/entry.service';
 import { AuthService } from '../../../core/services/auth.service';
 import { NotificationService } from '../../../core/services/notification.service';
-import { Entry } from '../../../core/models';
+import { Entry, MediaType } from '../../../core/models';
 
 describe('FullscreenPlayerComponent — FE-011/N-D1 media URL regeneration', () => {
   let fixture: ComponentFixture<FullscreenPlayerComponent>;
@@ -76,7 +76,6 @@ describe('FullscreenPlayerComponent — FE-011/N-D1 media URL regeneration', () 
     spyOn(internals, 'requestNativeFullscreen');
     component.settings = settings;
     component.dbId = 'db1';
-    component.contentType = 'audio';
     component.currentEntry = makeEntry(7);
     component.mediaUrl = '/api/database/db1/entry/7/file';
   });
@@ -178,13 +177,13 @@ describe('FullscreenPlayerComponent — FE-011/N-D1 media URL regeneration', () 
       'startDelayTimer',
     );
 
-    component.contentType = 'image';
     const imageEntry = {
       id: 11,
       timestamp: 1000,
       created_at: 1000,
       updated_at: 1000,
       status: 'ready',
+      media_type: 'image',
       mime_type: 'image/jpeg',
       filename: 'photo.jpg',
     } as Entry;
@@ -208,13 +207,13 @@ describe('FullscreenPlayerComponent — FE-011/N-D1 media URL regeneration', () 
       'startDelayTimer',
     );
 
-    component.contentType = 'image';
     const imageEntry = {
       id: 12,
       timestamp: 1000,
       created_at: 1000,
       updated_at: 1000,
       status: 'ready',
+      media_type: 'image',
       mime_type: 'image/jpeg',
       filename: 'photo.jpg',
     } as Entry;
@@ -352,13 +351,13 @@ describe('FullscreenPlayerComponent — FE-011/N-D1 media URL regeneration', () 
     );
 
     component.settings = { ...settings, repeat: true };
-    component.contentType = 'image';
     const imageEntry = {
       id: 21,
       timestamp: 1000,
       created_at: 1000,
       updated_at: 1000,
       status: 'ready',
+      media_type: 'image',
       mime_type: 'image/jpeg',
       filename: 'repeat.jpg',
     } as Entry;
@@ -386,5 +385,53 @@ describe('FullscreenPlayerComponent — FE-011/N-D1 media URL regeneration', () 
     expect(revokeSpy).not.toHaveBeenCalled();
     expect(component.mediaUrl as string | null).toBe('blob:repeat-img-1');
     expect(startTimerSpy).toHaveBeenCalledTimes(2);
+  });
+
+  it('skips generic entries and switches media type dynamically across mixed playlist entries', () => {
+    const startTimerSpy = spyOn(
+      component as unknown as { startDelayTimer(): void },
+      'startDelayTimer',
+    );
+    spyOn(URL, 'createObjectURL').and.returnValue('blob:mixed-img');
+    const internals = component as unknown as {
+      handleFetchedEntries(entries: Entry[]): void;
+      playlist: Entry[];
+    };
+
+    const imgEntry: Entry = {
+      id: 101,
+      timestamp: 1000,
+      created_at: 1000,
+      updated_at: 1000,
+      status: 'ready',
+      media_type: 'image',
+      mime_type: 'image/png',
+      filename: 'pic.png',
+    };
+    const genericEntry: Entry = {
+      id: 102,
+      timestamp: 1001,
+      created_at: 1001,
+      updated_at: 1001,
+      status: 'ready',
+      media_type: 'generic',
+      mime_type: 'application/pdf',
+      filename: 'doc.pdf',
+    };
+    const videoEntry: Entry = {
+      id: 103,
+      timestamp: 1002,
+      created_at: 1002,
+      updated_at: 1002,
+      status: 'ready',
+      media_type: 'video',
+      mime_type: 'video/mp4',
+      filename: 'clip.mp4',
+    };
+
+    internals.handleFetchedEntries([genericEntry, imgEntry, videoEntry]);
+    expect(internals.playlist.map((e) => e.id)).toEqual([101, 103]);
+    expect(component.currentMediaType).toBe(MediaType.Image);
+    expect(startTimerSpy).toHaveBeenCalled();
   });
 });

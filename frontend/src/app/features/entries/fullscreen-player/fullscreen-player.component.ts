@@ -17,13 +17,13 @@ import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { Subscription, of, timer } from 'rxjs';
 import { switchMap, catchError, filter } from 'rxjs/operators';
 import { Entry, SearchRequest } from '../../../core/models';
-import { ContentType } from '../../../core/models/enums';
+import { MediaType } from '../../../core/models/enums';
 import { EntryService } from '../../../core/services/entry.service';
 import { AuthService } from '../../../core/services/auth.service';
 import { NotificationService } from '../../../core/services/notification.service';
 import { FullscreenSettings } from '../fullscreen-settings-modal/fullscreen-settings-modal.component';
 import { isMimeTypeStreamable } from '../../../shared/utils/mime-types';
-import { isEntryReady } from '../../../shared/utils/entry-domain';
+import { isEntryReady, resolveEntryMediaType } from '../../../shared/utils/entry-domain';
 import { MediaPlaybackController } from '../../../shared/utils/media-playback.controller';
 
 @Component({
@@ -36,7 +36,6 @@ import { MediaPlaybackController } from '../../../shared/utils/media-playback.co
 export class FullscreenPlayerComponent implements OnInit, OnDestroy {
   @Input() settings!: FullscreenSettings;
   @Input() dbId!: string; // UPDATED: Changed from dbName to dbId
-  @Input() contentType!: ContentType | string;
 
   @Output() exit = new EventEmitter<void>();
 
@@ -137,6 +136,10 @@ export class FullscreenPlayerComponent implements OnInit, OnDestroy {
       });
   }
 
+  public get currentMediaType(): MediaType | null {
+    return this.currentEntry ? resolveEntryMediaType(this.currentEntry) : null;
+  }
+
   /**
    * Compares newly fetched entries against the current queue and updates if necessary.
    */
@@ -145,8 +148,10 @@ export class FullscreenPlayerComponent implements OnInit, OnDestroy {
     // stopped being `ready` (failed / re-processed) mid-presentation.
     this.prunePlaylist(entries);
 
-    // Filter out entries that aren't fully processed yet to prevent broken media
-    const readyEntries = entries.filter((e) => isEntryReady(e));
+    // Filter out entries that aren't fully processed yet or have no playable media type
+    const readyEntries = entries.filter(
+      (e) => isEntryReady(e) && resolveEntryMediaType(e) !== MediaType.Generic,
+    );
 
     if (readyEntries.length === 0) {
       this.isLoading = false;
@@ -246,7 +251,7 @@ export class FullscreenPlayerComponent implements OnInit, OnDestroy {
     const kept = this.playlist.filter((item) => {
       const fetched = fetchedById.get(item.id);
       if (fetched) {
-        return isEntryReady(fetched);
+        return isEntryReady(fetched) && resolveEntryMediaType(fetched) !== MediaType.Generic;
       }
       return (item.timestamp || 0) < windowFloor;
     });
@@ -303,7 +308,8 @@ export class FullscreenPlayerComponent implements OnInit, OnDestroy {
       } else {
         if (this.settings.entryLimit === 1) {
           this.currentIndex = 0;
-          if (this.contentType !== ContentType.Image) {
+          const firstEntry = this.playlist[0];
+          if (!firstEntry || resolveEntryMediaType(firstEntry) !== MediaType.Image) {
             return;
           }
         } else {
@@ -319,13 +325,14 @@ export class FullscreenPlayerComponent implements OnInit, OnDestroy {
   }
 
   private loadMedia(entry: Entry): void {
+    const entryMediaType = resolveEntryMediaType(entry);
     const mime = entry.mime_type || 'file';
     const isStreamable = isMimeTypeStreamable(mime);
 
     if (
       this.playlist.length === 1 &&
       this.settings.repeat &&
-      this.contentType === ContentType.Image &&
+      entryMediaType === MediaType.Image &&
       !isStreamable &&
       this.mediaUrl &&
       this.currentEntry?.id === entry.id
@@ -337,7 +344,7 @@ export class FullscreenPlayerComponent implements OnInit, OnDestroy {
     // FE-011: fresh entry → fresh media-URL retry budget.
     this.mediaController.resetForNewEntry();
 
-    if (this.contentType === ContentType.Image && !isStreamable) {
+    if (entryMediaType === MediaType.Image && !isStreamable) {
       this.mediaController.detachMediaElements(this.mediaElement?.nativeElement);
       this.mediaUrl = null;
       this.cdr.detectChanges();
@@ -385,7 +392,7 @@ export class FullscreenPlayerComponent implements OnInit, OnDestroy {
     // Force the screen to redraw with the new URL!
     this.cdr.detectChanges();
 
-    if (this.contentType === ContentType.Image || !this.mediaUrl) {
+    if (entryMediaType === MediaType.Image || !this.mediaUrl) {
       this.startDelayTimer();
     }
   }

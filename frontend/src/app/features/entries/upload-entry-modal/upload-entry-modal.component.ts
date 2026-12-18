@@ -12,7 +12,12 @@ import { ModalComponent } from '../../../shared/components/modal/modal.component
 import { CustomFieldsFormComponent } from '../custom-fields-form/custom-fields-form.component';
 import { FileDragDropDirective } from '../../../shared/directives/file-drag-drop.directive';
 import { FormatBytesPipe } from '../../../shared/pipes/format-bytes.pipe';
-import { isMimeTypeAllowed, getFileAcceptString } from '../../../shared/utils/mime-types';
+import {
+  getAllowedMediaTypes,
+  getFileAcceptStringForConfig,
+  isFileAllowedForConfig,
+} from '../../../shared/utils/mime-types';
+import { formatMediaTypeLabel } from '../../../shared/utils/entry-domain';
 import { NotificationService } from '../../../core/services/notification.service';
 import { AuthService } from '../../../core/services/auth.service';
 import { extractMetadata } from '../../../shared/utils/metadata-extractor';
@@ -90,7 +95,7 @@ export class UploadEntryModalComponent implements OnInit, OnDestroy {
       .subscribe((db: Database) => {
         this.currentDatabase = db;
         this.initializeForm();
-        this.fileAcceptString = getFileAcceptString(db.content_type);
+        this.fileAcceptString = getFileAcceptStringForConfig(db.config);
       });
 
     this.modalService
@@ -190,9 +195,12 @@ export class UploadEntryModalComponent implements OnInit, OnDestroy {
       return;
     }
 
-    if (this.currentDatabase && !isMimeTypeAllowed(this.currentDatabase.content_type, file.type)) {
+    if (this.currentDatabase && !isFileAllowedForConfig(this.currentDatabase.config, file)) {
+      const allowedLabels = getAllowedMediaTypes(this.currentDatabase.config).map(
+        formatMediaTypeLabel,
+      );
       this.notificationService.showError(
-        `Invalid file type (${file.type}). Allowed: ${this.currentDatabase.content_type}`,
+        `Invalid file type (${file.type || 'unknown'}). Allowed: ${allowedLabels.length > 0 ? allowedLabels.join(', ') : 'none (read-only)'}`,
       );
       return;
     }
@@ -257,12 +265,15 @@ export class UploadEntryModalComponent implements OnInit, OnDestroy {
     // invalid types to the backend, which answered 415 and (via the
     // abort-on-first-error bug) discarded the rest of the queue.
     const validFiles = this.currentDatabase
-      ? files.filter((f) => isMimeTypeAllowed(this.currentDatabase!.content_type, f.type))
+      ? files.filter((f) => isFileAllowedForConfig(this.currentDatabase!.config, f))
       : files;
 
     if (validFiles.length === 0) {
+      const allowedLabels = this.currentDatabase
+        ? getAllowedMediaTypes(this.currentDatabase.config).map(formatMediaTypeLabel)
+        : [];
       this.notificationService.showError(
-        `No valid files selected. Allowed types: ${this.currentDatabase?.content_type ?? 'any'}`,
+        `No valid files selected. Allowed types: ${this.currentDatabase ? (allowedLabels.length > 0 ? allowedLabels.join(', ') : 'none (read-only)') : 'any'}`,
       );
       this.resetFileState();
       return;

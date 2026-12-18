@@ -21,7 +21,7 @@
     </svg>
   </button>
 
-  <div *ngIf="!isLoading && currentEntry" class="media-container" [ngSwitch]="contentType">
+  <div *ngIf="!isLoading && currentEntry" class="media-container" [ngSwitch]="currentMediaType">
     <ng-container *ngSwitchCase="'image'">
       <img
         *ngIf="mediaUrl"

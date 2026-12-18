@@ -3,6 +3,16 @@
     <form [formGroup]="filterForm" (ngSubmit)="applyFilters()">
       <div class="filter-controls">
         <div class="form-group">
+          <label for="mediaTypeFilter" class="form-label">Media Type</label>
+          <select id="mediaTypeFilter" formControlName="mediaTypeFilter" class="form-control">
+            <option value="">All Types</option>
+            <option [value]="MediaType.Image">Images</option>
+            <option [value]="MediaType.Audio">Audio</option>
+            <option [value]="MediaType.Video">Video</option>
+            <option [value]="MediaType.Generic">Other files</option>
+          </select>
+        </div>
+        <div class="form-group">
           <label for="tstart" class="form-label">Start Date</label>
           <input
             id="tstart"
@@ -89,6 +99,13 @@
                 <option value="queued">queued</option>
                 <option value="error">error</option>
                 <option value="deleting">deleting</option>
+              </select>
+
+              <select *ngSwitchCase="'MEDIA_TYPE'" formControlName="value" class="form-control">
+                <option [value]="MediaType.Image">Image</option>
+                <option [value]="MediaType.Audio">Audio</option>
+                <option [value]="MediaType.Video">Video</option>
+                <option [value]="MediaType.Generic">Other files</option>
               </select>
 
               <div

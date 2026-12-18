@@ -1,6 +1,6 @@
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { of } from 'rxjs';
-import { ContentType, Database, DatabaseSync } from '../../../core/models';
+import { createDefaultDatabaseConfig, Database, DatabaseSync } from '../../../core/models';
 import { ModalService } from '../../../core/services/modal.service';
 import { NotificationService } from '../../../core/services/notification.service';
 import { SyncService } from '../../../core/services/sync.service';
@@ -16,9 +16,8 @@ describe('DatabaseSyncsSectionComponent', () => {
   const db: Database = {
     id: 'db1',
     name: 'EdgeDB',
-    content_type: ContentType.Image,
     n_max_queued: 0,
-    config: {},
+    config: createDefaultDatabaseConfig(),
     housekeeping: { interval: '0', disk_space: '0', max_age: '0' },
     custom_fields: [],
   };
@@ -87,7 +86,6 @@ describe('DatabaseSyncsSectionComponent', () => {
         remote_database_name: 'CentralDB',
         remote_version: '2.5.0',
         can_create: true,
-        content_type_match: true,
         warnings: [
           'static_fields site not on Central',
           'Target MediaHub major version (2.5.0) differs from this instance (3.4.0); API incompatibilities may occur.',

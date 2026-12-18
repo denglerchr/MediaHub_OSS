@@ -110,6 +110,10 @@
               </td>
             </tr>
             <tr>
+              <th>Media Type</th>
+              <td>{{ mediaTypeLabel }}</td>
+            </tr>
+            <tr>
               <th>Status</th>
               <td>
                 <span
@@ -139,54 +143,31 @@
       </div>
 
       <div class="metadata-block">
-        <ng-container [ngSwitch]="currentDatabase.content_type">
-          <ng-container *ngSwitchCase="'image'">
-            <h3>Image Properties</h3>
-            <table class="metadata-table" *ngIf="entryForMetadata.media_fields">
-              <tr>
+        <ng-container *ngIf="hasAnyMediaProperties">
+          <h3>Media Properties</h3>
+          <table class="metadata-table">
+            <tbody>
+              <tr *ngIf="hasMediaDimensions">
                 <th>Dimensions</th>
                 <td>
-                  {{ entryForMetadata.media_fields.width }} x
-                  {{ entryForMetadata.media_fields.height }} px
+                  {{ entryForMetadata.media_fields?.width }} x
+                  {{ entryForMetadata.media_fields?.height }} px
                 </td>
               </tr>
-            </table>
-          </ng-container>
-
-          <ng-container *ngSwitchCase="'audio'">
-            <h3>Audio Properties</h3>
-            <table class="metadata-table" *ngIf="entryForMetadata.media_fields">
-              <tr>
+              <tr *ngIf="hasMediaDuration">
                 <th>Duration</th>
-                <td>{{ entryForMetadata.media_fields.duration | number: '1.1-2' }} sec</td>
+                <td>{{ entryForMetadata.media_fields?.duration | number: '1.1-2' }} sec</td>
               </tr>
-              <tr>
+              <tr *ngIf="hasMediaChannels">
                 <th>Channels</th>
-                <td>{{ entryForMetadata.media_fields.channels }}</td>
+                <td>{{ entryForMetadata.media_fields?.channels }}</td>
               </tr>
-            </table>
-          </ng-container>
-
-          <ng-container *ngSwitchCase="'video'">
-            <h3>Video Properties</h3>
-            <table class="metadata-table" *ngIf="entryForMetadata.media_fields">
-              <tr>
-                <th>Dimensions</th>
-                <td>
-                  {{ entryForMetadata.media_fields.width }} x
-                  {{ entryForMetadata.media_fields.height }} px
-                </td>
-              </tr>
-              <tr>
-                <th>Duration</th>
-                <td>{{ entryForMetadata.media_fields.duration | number: '1.1-2' }} sec</td>
-              </tr>
-            </table>
-          </ng-container>
+            </tbody>
+          </table>
         </ng-container>
 
         <ng-container *ngIf="currentDatabase.custom_fields.length > 0">
-          <h3 class="mt-4">Custom Metadata</h3>
+          <h3 [class.mt-4]="hasAnyMediaProperties">Custom Metadata</h3>
           <table class="metadata-table">
             <tbody>
               <tr *ngFor="let field of currentDatabase.custom_fields; trackBy: trackByFieldId">

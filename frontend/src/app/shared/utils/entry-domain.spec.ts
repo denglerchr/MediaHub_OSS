@@ -1,53 +1,104 @@
-import { ContentType, EntryStatus } from '../../core/models/enums';
+import { createDefaultDatabaseConfig } from '../../core/models/database.model';
+import { EntryStatus, MediaType } from '../../core/models/enums';
 import {
-  CONTENT_TYPE_MEDIA_FIELDS,
+  MEDIA_TYPE_MEDIA_FIELDS,
   canDeleteEntry,
   canEditEntry,
+  formatMediaDuration,
   getAutoConversionOptions,
+  getGenericFileBadgeLabel,
   getMediaConfigHint,
-  getMediaFieldsForContentType,
+  getMediaFieldsForMediaType,
+  getVisibleMediaFields,
   isEntryBusy,
   isEntryDeleting,
   isEntryError,
   isEntryProcessing,
   isEntryQueued,
   isEntryReady,
+  resolveEntryMediaType,
   supportsAutoPreview,
 } from './entry-domain';
 
 describe('entry-domain utilities', () => {
-  describe('CONTENT_TYPE_MEDIA_FIELDS & getMediaFieldsForContentType', () => {
-    it('maps every ContentType to its media metadata fields', () => {
-      expect(CONTENT_TYPE_MEDIA_FIELDS).toEqual({
-        [ContentType.Image]: ['width', 'height'],
-        [ContentType.Audio]: ['duration', 'channels'],
-        [ContentType.Video]: ['width', 'height', 'duration'],
-        [ContentType.File]: [],
+  describe('MEDIA_TYPE_MEDIA_FIELDS & getMediaFieldsForMediaType', () => {
+    it('maps every MediaType to its media metadata fields', () => {
+      expect(MEDIA_TYPE_MEDIA_FIELDS).toEqual({
+        [MediaType.Image]: ['width', 'height'],
+        [MediaType.Audio]: ['duration', 'channels'],
+        [MediaType.Video]: ['width', 'height', 'duration'],
+        [MediaType.Generic]: [],
       });
 
-      expect(getMediaFieldsForContentType(ContentType.Image)).toEqual(['width', 'height']);
-      expect(getMediaFieldsForContentType('audio')).toEqual(['duration', 'channels']);
-      expect(getMediaFieldsForContentType('video')).toEqual(['width', 'height', 'duration']);
-      expect(getMediaFieldsForContentType('file')).toEqual([]);
-      expect(getMediaFieldsForContentType(undefined)).toEqual([]);
-      expect(getMediaFieldsForContentType('toString')).toEqual([]);
+      expect(getMediaFieldsForMediaType(MediaType.Image)).toEqual(['width', 'height']);
+      expect(getMediaFieldsForMediaType('audio')).toEqual(['duration', 'channels']);
+      expect(getMediaFieldsForMediaType('video')).toEqual(['width', 'height', 'duration']);
+      expect(getMediaFieldsForMediaType('generic')).toEqual([]);
+      expect(getMediaFieldsForMediaType(undefined)).toEqual([]);
+      expect(getMediaFieldsForMediaType('toString')).toEqual([]);
+    });
+
+    it('computes visible media fields from allowed types and present entries', () => {
+      const cfg = createDefaultDatabaseConfig();
+      cfg.audio.allowed = false;
+      cfg.video.allowed = false;
+
+      expect(getVisibleMediaFields(cfg, [])).toEqual(['width', 'height']);
+      expect(
+        getVisibleMediaFields(cfg, [
+          { media_type: MediaType.Audio, media_fields: { duration: 12, channels: 2 } },
+        ]),
+      ).toEqual(['width', 'height', 'duration', 'channels']);
+    });
+  });
+
+  describe('resolveEntryMediaType, formatMediaDuration, and getGenericFileBadgeLabel', () => {
+    it('resolves explicit media_type or falls back cleanly to MIME classification', () => {
+      expect(resolveEntryMediaType({ media_type: 'video', mime_type: 'application/pdf' })).toBe(
+        MediaType.Video,
+      );
+      expect(resolveEntryMediaType({ mime_type: 'image/png' })).toBe(MediaType.Image);
+      expect(resolveEntryMediaType({ mime_type: 'image/svg+xml' })).toBe(MediaType.Generic);
+      expect(resolveEntryMediaType({ mime_type: 'audio/mpeg' })).toBe(MediaType.Audio);
+      expect(resolveEntryMediaType({ mime_type: 'application/pdf' })).toBe(MediaType.Generic);
+    });
+
+    it('formats durations into M:SS (< 60 min) or H:MM:SS (>= 60 min) truncated to seconds', () => {
+      expect(formatMediaDuration(undefined)).toBe('');
+      expect(formatMediaDuration(null)).toBe('');
+      expect(formatMediaDuration(0)).toBe('');
+      expect(formatMediaDuration(5)).toBe('0:05');
+      expect(formatMediaDuration(142.9)).toBe('2:22');
+      expect(formatMediaDuration(3599.9)).toBe('59:59');
+      expect(formatMediaDuration(7920)).toBe('2:12:00');
+    });
+
+    it('derives uppercase generic file labels from filename, MIME map, or fallback', () => {
+      expect(getGenericFileBadgeLabel({ filename: 'archive.zip', mime_type: '' })).toBe('ZIP');
+      expect(getGenericFileBadgeLabel({ filename: 'report.pdf', mime_type: 'application/pdf' })).toBe(
+        'PDF',
+      );
+      expect(getGenericFileBadgeLabel({ filename: '', mime_type: 'application/pdf' })).toBe('PDF');
+      expect(
+        getGenericFileBadgeLabel({ filename: 'noext', mime_type: 'application/octet-stream' }),
+      ).toBe('FILE');
     });
   });
 
   describe('supportsAutoPreview', () => {
-    it('returns true for image, audio, and video, and false for file/unknown', () => {
-      expect(supportsAutoPreview(ContentType.Image)).toBeTrue();
+    it('returns true for image, audio, and video, and false for generic/unknown', () => {
+      expect(supportsAutoPreview(MediaType.Image)).toBeTrue();
       expect(supportsAutoPreview('audio')).toBeTrue();
       expect(supportsAutoPreview('video')).toBeTrue();
-      expect(supportsAutoPreview(ContentType.File)).toBeFalse();
+      expect(supportsAutoPreview(MediaType.Generic)).toBeFalse();
       expect(supportsAutoPreview(undefined)).toBeFalse();
       expect(supportsAutoPreview('other')).toBeFalse();
     });
   });
 
   describe('getAutoConversionOptions & getMediaConfigHint', () => {
-    it('returns expected conversion options per content type', () => {
-      expect(getAutoConversionOptions(ContentType.Image)).toEqual([
+    it('returns expected conversion options per media type', () => {
+      expect(getAutoConversionOptions(MediaType.Image)).toEqual([
         { value: '', label: 'None' },
         { value: 'image/jpeg', label: 'JPEG' },
         { value: 'image/webp', label: 'WebP' },
@@ -63,20 +114,20 @@ describe('entry-domain utilities', () => {
         { value: 'video/mp4', label: 'MP4 (H.264 codec)' },
         { value: 'video/webm', label: 'WebM (AV1 codec)' },
       ]);
-      expect(getAutoConversionOptions(ContentType.File)).toEqual([]);
+      expect(getAutoConversionOptions(MediaType.Generic)).toEqual([]);
       expect(getAutoConversionOptions(null)).toEqual([]);
       expect(getAutoConversionOptions(undefined)).toEqual([]);
       expect(getAutoConversionOptions('toString')).toEqual([]);
     });
 
     it('returns video-specific hint for video and generic hint otherwise', () => {
-      expect(getMediaConfigHint(ContentType.Video)).toBe(
+      expect(getMediaConfigHint(MediaType.Video)).toBe(
         'Converts uploads to the selected format. Transcoding video files can take significant time.',
       );
       expect(getMediaConfigHint('video')).toBe(
         'Converts uploads to the selected format. Transcoding video files can take significant time.',
       );
-      expect(getMediaConfigHint(ContentType.Image)).toBe(
+      expect(getMediaConfigHint(MediaType.Image)).toBe(
         'Converts uploads to the selected format.',
       );
       expect(getMediaConfigHint('audio')).toBe('Converts uploads to the selected format.');

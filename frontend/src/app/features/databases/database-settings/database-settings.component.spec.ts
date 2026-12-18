@@ -26,7 +26,12 @@ import { ModalService } from '../../../core/services/modal.service';
 import { NotificationService } from '../../../core/services/notification.service';
 import { SyncService } from '../../../core/services/sync.service';
 import { WebhookService } from '../../../core/services/webhook.service';
-import { AppInfo, ContentType, Database, User } from '../../../core/models';
+import {
+  AppInfo,
+  createDefaultDatabaseConfig,
+  Database,
+  User,
+} from '../../../core/models';
 
 /** Spec-local parser: sums "number + unit" tokens, mirroring the backend emitters' output. */
 function parseDurationToSeconds(str: string): number {
@@ -79,9 +84,8 @@ describe('DatabaseSettingsComponent — FE-002 regression', () => {
   const musicDb: Database = {
     id: 'db1',
     name: 'Music',
-    content_type: ContentType.Audio,
     n_max_queued: 0,
-    config: { create_preview: true, auto_conversion: '' },
+    config: createDefaultDatabaseConfig(),
     housekeeping: serverHousekeeping,
     custom_fields: [],
   };
@@ -324,7 +328,7 @@ describe('DatabaseSettingsComponent — FE-002 regression', () => {
     expect(component.settingsForm.dirty).toBeTrue();
   });
 
-  it('enforces whole-integer validation on n_max_queued and housekeeping values and omits preview config for file DBs', () => {
+  it('enforces whole-integer validation on n_max_queued and housekeeping values and sends nested 4-type config', () => {
     component.settingsForm.get('n_max_queued')?.setValue(1.5);
     expect(component.settingsForm.get('n_max_queued')?.hasError('pattern')).toBeTrue();
 
@@ -333,9 +337,15 @@ describe('DatabaseSettingsComponent — FE-002 regression', () => {
       component.settingsForm.get('housekeeping.interval_value')?.hasError('pattern'),
     ).toBeTrue();
 
+    const genericOnlyConfig = createDefaultDatabaseConfig();
+    genericOnlyConfig.image.allowed = false;
+    genericOnlyConfig.audio.allowed = false;
+    genericOnlyConfig.video.allowed = false;
+    genericOnlyConfig.generic.allowed = true;
+
     const fileDb: Database = {
       ...musicDb,
-      content_type: ContentType.File,
+      config: genericOnlyConfig,
     };
     dbSubject.next(fileDb);
     fixture.detectChanges();
@@ -344,7 +354,7 @@ describe('DatabaseSettingsComponent — FE-002 regression', () => {
     component.onSaveSettings();
     expect(updateDatabaseSpy).toHaveBeenCalledTimes(1);
     const payload = updateDatabaseSpy.calls.mostRecent().args[1] as DatabaseUpdatePayload;
-    expect(payload.config).toEqual({});
+    expect(payload.config).toEqual(genericOnlyConfig);
   });
 
   it('C2: destroying DatabaseSettingsComponent while selectDatabase is in flight unsubscribes it', () => {
@@ -365,12 +375,13 @@ describe('DatabaseSettingsComponent — FE-002 regression', () => {
   });
 
   it('H6: switching from DB A to DB B while updateDatabase(A) is in flight prevents stale PUT A from overwriting or unlocking DB B', () => {
+    const dbBConfig = createDefaultDatabaseConfig();
+    dbBConfig.image.create_preview = false;
     const dbB: Database = {
       id: 'db2',
       name: 'Photos',
-      content_type: ContentType.Image,
       n_max_queued: 5,
-      config: { create_preview: false, auto_conversion: '' },
+      config: dbBConfig,
       housekeeping: { interval: '2h', disk_space: '50G', max_age: '7d' },
       custom_fields: [],
     };

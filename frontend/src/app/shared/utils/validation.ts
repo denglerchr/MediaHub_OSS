@@ -26,6 +26,7 @@ export const RESERVED_CUSTOM_FIELD_NAMES: ReadonlySet<string> = new Set([
   'filename',
   'filesize',
   'mime_type',
+  'media_type',
   'width',
   'height',
   'duration',

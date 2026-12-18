@@ -22,7 +22,7 @@ import {
   distinctUntilChanged,
 } from 'rxjs/operators';
 import { CustomField, Database, Entry, User } from '../../../core/models';
-import { EntryStatus } from '../../../core/models/enums';
+import { EntryStatus, MediaType } from '../../../core/models/enums';
 import { EntryService } from '../../../core/services/entry.service';
 import { DatabaseService } from '../../../core/services/database.service';
 import { ModalService } from '../../../core/services/modal.service';
@@ -41,10 +41,12 @@ import { MediaPlaybackController } from '../../../shared/utils/media-playback.co
 import {
   canDeleteEntry,
   canEditEntry,
+  formatMediaTypeLabel,
   isEntryBusy,
   isEntryError,
   isEntryProcessing,
   isEntryQueued,
+  resolveEntryMediaType,
 } from '../../../shared/utils/entry-domain';
 import { resolveDatabasePermissions } from '../../../shared/utils/permissions';
 
@@ -197,7 +199,7 @@ export class EntryDetailModalComponent implements OnInit, OnDestroy {
                           this.isLoadingFile = false;
 
                           return of('streaming_ready');
-                        } else if (mime.startsWith('image/')) {
+                        } else if (resolveEntryMediaType(metaEntry) === MediaType.Image) {
                           // IMAGES: Fall back to Blob download
                           return this.mediaController.loadImageBlob(currentDb.id, entry.id).pipe(
                             map((objectUrl) => {
@@ -430,21 +432,45 @@ export class EntryDetailModalComponent implements OnInit, OnDestroy {
       return 'fallback';
     }
     if (this.fileUrl) {
-      const mime = this.entryForMetadata.mime_type || '';
-      if (mime.startsWith('image/')) {
-        return 'image';
-      }
-      if (mime.startsWith('video/')) {
-        return 'video';
-      }
-      if (mime.startsWith('audio/') || mime === 'application/ogg') {
-        return 'audio';
+      switch (resolveEntryMediaType(this.entryForMetadata)) {
+        case MediaType.Image:
+          return 'image';
+        case MediaType.Video:
+          return 'video';
+        case MediaType.Audio:
+          return 'audio';
       }
     }
     if (this.showAudioWaveform) {
       return 'preview';
     }
     return 'fallback';
+  }
+
+  public get mediaTypeLabel(): string {
+    if (!this.entryForMetadata) {
+      return 'N/A';
+    }
+    return formatMediaTypeLabel(resolveEntryMediaType(this.entryForMetadata));
+  }
+
+  public get hasMediaDimensions(): boolean {
+    const mf = this.entryForMetadata?.media_fields;
+    return (mf?.width ?? 0) > 0 && (mf?.height ?? 0) > 0;
+  }
+
+  public get hasMediaDuration(): boolean {
+    const mf = this.entryForMetadata?.media_fields;
+    return (mf?.duration ?? 0) > 0;
+  }
+
+  public get hasMediaChannels(): boolean {
+    const mf = this.entryForMetadata?.media_fields;
+    return (mf?.channels ?? 0) > 0;
+  }
+
+  public get hasAnyMediaProperties(): boolean {
+    return this.hasMediaDimensions || this.hasMediaDuration || this.hasMediaChannels;
   }
 
   public onDownload(): void {

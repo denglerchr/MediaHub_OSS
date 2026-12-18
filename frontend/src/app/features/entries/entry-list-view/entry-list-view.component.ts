@@ -15,7 +15,13 @@ import { EntryThumbnailComponent } from '../entry-thumbnail/entry-thumbnail.comp
 import { CoordinateLinkComponent } from '../../../shared/components/coordinate-link/coordinate-link.component';
 import { FormatBytesPipe } from '../../../shared/pipes/format-bytes.pipe';
 import { isCoordinate } from '../../../shared/utils/coordinates';
-import { canDeleteEntry, canEditEntry, isEntryQueued } from '../../../shared/utils/entry-domain';
+import {
+  canDeleteEntry,
+  canEditEntry,
+  formatMediaTypeLabel,
+  isEntryQueued,
+  resolveEntryMediaType,
+} from '../../../shared/utils/entry-domain';
 import { resolveDatabasePermissions } from '../../../shared/utils/permissions';
 
 @Component({
@@ -50,6 +56,8 @@ export class EntryListViewComponent implements OnChanges {
   public readonly canDeleteEntry = canDeleteEntry;
   public readonly isEntryQueued = isEntryQueued;
   public readonly isCoordinate = isCoordinate;
+  public readonly resolveMediaType = resolveEntryMediaType;
+  public readonly formatMediaTypeLabel = formatMediaTypeLabel;
 
   public failedImageIds = new Set<number>();
 

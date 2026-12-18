@@ -81,6 +81,12 @@
               {{ entry.filename || 'N/A' }}
             </ng-container>
 
+            <ng-container *ngSwitchCase="'media_type'">
+              <span class="media-type-badge" [ngClass]="'media-type-' + resolveMediaType(entry)">
+                {{ formatMediaTypeLabel(resolveMediaType(entry)) }}
+              </span>
+            </ng-container>
+
             <ng-container *ngSwitchCase="'mime_type'">
               {{ entry.mime_type || (isEntryQueued(entry) ? 'Queued...' : 'Processing...') }}
             </ng-container>
@@ -96,19 +102,25 @@
             </ng-container>
 
             <ng-container *ngSwitchCase="'width'">
-              {{ entry.media_fields?.width }}
+              <ng-container *ngIf="(entry.media_fields?.width ?? 0) > 0">
+                {{ entry.media_fields?.width }}
+              </ng-container>
             </ng-container>
 
             <ng-container *ngSwitchCase="'height'">
-              {{ entry.media_fields?.height }}
+              <ng-container *ngIf="(entry.media_fields?.height ?? 0) > 0">
+                {{ entry.media_fields?.height }}
+              </ng-container>
             </ng-container>
 
             <ng-container *ngSwitchCase="'channels'">
-              {{ entry.media_fields?.channels }}
+              <ng-container *ngIf="(entry.media_fields?.channels ?? 0) > 0">
+                {{ entry.media_fields?.channels }}
+              </ng-container>
             </ng-container>
 
             <ng-container *ngSwitchCase="'duration'">
-              <ng-container *ngIf="entry.media_fields?.duration !== undefined">
+              <ng-container *ngIf="(entry.media_fields?.duration ?? 0) > 0">
                 {{ entry.media_fields?.duration | number: '1.1-2' }}s
               </ng-container>
             </ng-container>

@@ -21,6 +21,7 @@ import {
   Entry,
   ConfirmationModalData,
 } from '../../../core/models';
+import { MediaType } from '../../../core/models/enums';
 import { DatabaseService } from '../../../core/services/database.service';
 import { EntryService } from '../../../core/services/entry.service';
 import { AuthService } from '../../../core/services/auth.service';
@@ -38,14 +39,21 @@ import { EntryGridComponent } from '../entry-grid/entry-grid.component';
 import { EntryListViewComponent } from '../entry-list-view/entry-list-view.component';
 import { FullscreenPlayerComponent } from '../fullscreen-player/fullscreen-player.component';
 import { FileDragDropDirective } from '../../../shared/directives/file-drag-drop.directive';
-import { isMimeTypeAllowed, getFileAcceptString } from '../../../shared/utils/mime-types';
+import {
+  getAllowedMediaTypes,
+  getFileAcceptStringForConfig,
+  isFileAllowedForConfig,
+} from '../../../shared/utils/mime-types';
 import { isReservedCustomFieldName } from '../../../shared/utils/validation';
 import { resolveDatabasePermissions } from '../../../shared/utils/permissions';
 import {
+  ALL_MEDIA_FIELDS,
   canDeleteEntry,
   canEditEntry,
-  getMediaFieldsForContentType,
+  formatMediaTypeLabel,
+  getVisibleMediaFields,
   isEntryProcessing,
+  resolveEntryMediaType,
 } from '../../../shared/utils/entry-domain';
 import { downloadBlob } from '../../../shared/utils/download';
 import {
@@ -191,7 +199,7 @@ export class EntryListComponent implements OnInit {
             tap((db) => {
               if (db) {
                 this.currentDb = db;
-                this.fileAcceptString = getFileAcceptString(db.content_type);
+                this.fileAcceptString = getFileAcceptStringForConfig(db.config);
                 this.updatePermissions();
                 this.setupTableColumns(db);
                 this.setupAvailableFilters(db);
@@ -268,6 +276,9 @@ export class EntryListComponent implements OnInit {
           }
           this.loadError = false;
           this.isLoading = false;
+          if (this.currentDb) {
+            this.setupTableColumns(this.currentDb);
+          }
           this.cdr.markForCheck();
         },
         error: (err) => {
@@ -305,6 +316,7 @@ export class EntryListComponent implements OnInit {
           } else {
             this.entriesToShow = updated;
           }
+          this.setupTableColumns(this.currentDb);
           this.cdr.markForCheck();
         }
       });
@@ -322,6 +334,7 @@ export class EntryListComponent implements OnInit {
         if (index !== -1) {
           this.entriesToShow[index] = { ...this.entriesToShow[index], ...updatedEntry };
           this.entriesToShow = [...this.entriesToShow];
+          this.setupTableColumns(this.currentDb);
           this.cdr.markForCheck();
         }
       });
@@ -381,12 +394,13 @@ export class EntryListComponent implements OnInit {
     const filters: AvailableFilter[] = [
       { name: 'timestamp', type: 'INTEGER' },
       { name: 'filesize', type: 'INTEGER' },
+      { name: 'media_type', type: 'MEDIA_TYPE' },
       { name: 'mime_type', type: 'TEXT' },
       { name: 'filename', type: 'TEXT' },
       { name: 'status', type: 'STATUS' },
     ];
 
-    for (const fieldName of getMediaFieldsForContentType(db.content_type)) {
+    for (const fieldName of ALL_MEDIA_FIELDS) {
       filters.push({
         name: fieldName,
         type: fieldName === 'duration' ? 'REAL' : 'INTEGER',
@@ -514,10 +528,11 @@ export class EntryListComponent implements OnInit {
       'id',
       'timestamp',
       'filename',
+      'media_type',
       'mime_type',
       'filesize',
       'status',
-      ...getMediaFieldsForContentType(db.content_type),
+      ...getVisibleMediaFields(db.config, this.entriesToShow),
     ];
 
     // FE-049: a custom field colliding with a standard/media column would render the
@@ -643,13 +658,22 @@ export class EntryListComponent implements OnInit {
     this.handleIncomingFiles(files, 'dropped');
   }
 
+  public get hasPlayableMediaTypes(): boolean {
+    const cfg = this.currentDb?.config;
+    if (cfg && (cfg.image.allowed || cfg.audio.allowed || cfg.video.allowed)) {
+      return true;
+    }
+    return this.entriesToShow.some((e) => resolveEntryMediaType(e) !== MediaType.Generic);
+  }
+
   private handleIncomingFiles(files: File[], source: 'selected' | 'dropped'): void {
     if (!this.currentDb) return;
 
-    const validFiles = files.filter((f) => isMimeTypeAllowed(this.currentDb!.content_type, f.type));
+    const validFiles = files.filter((f) => isFileAllowedForConfig(this.currentDb!.config, f));
     if (validFiles.length === 0) {
+      const allowedLabels = getAllowedMediaTypes(this.currentDb.config).map(formatMediaTypeLabel);
       this.notificationService.showError(
-        `No valid files ${source}. Allowed types: ${this.currentDb.content_type}`,
+        `No valid files ${source}. Allowed types: ${allowedLabels.length > 0 ? allowedLabels.join(', ') : 'none (read-only)'}`,
       );
       return;
     }

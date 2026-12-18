@@ -1,4 +1,4 @@
-import { EntryStatus } from './enums';
+import { EntryStatus, MediaType } from './enums';
 
 export interface MediaFields {
   width?: number;
@@ -30,6 +30,7 @@ export interface Entry {
   database_id?: string;
 
   // These might be undefined if the entry is still 'processing' (Async upload)
+  media_type?: MediaType | string;
   mime_type?: string;
   filesize?: number;
   preview_filesize?: number;
@@ -46,6 +47,7 @@ export interface PartialEntryResponse {
   created_at: number;
   updated_at: number;
   database_id: string;
+  media_type?: MediaType | string;
   mime_type?: string;
   status: EntryStatus | string;
   custom_fields?: Record<string, any>;
