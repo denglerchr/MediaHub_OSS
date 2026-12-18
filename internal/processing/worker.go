@@ -370,11 +370,12 @@ func (p *Processor) failProcessedEntry(ctx context.Context, db repo.Database, en
 	entry.PreviewSize = 0
 	entry.Status = repo.EntryStatusError
 	p.retries.clearClaimRetry(db.ID, entry.ID)
-	if failedEntry, err := p.Repo.UpdateEntry(cleanupCtx, db.ID, entry); err != nil {
+	failedEntry, err := p.Repo.UpdateEntry(cleanupCtx, db.ID, entry)
+	if err != nil {
 		if !errors.Is(err, customerrors.ErrNotFound) {
 			p.Logger.Error("Worker: CRITICAL: Failed to set status error", "entry", entry.ID, "error", err)
 		}
-	} else {
-		p.notifyFailed(cleanupCtx, db, failedEntry)
+		return
 	}
+	p.notifyFailed(cleanupCtx, db, failedEntry)
 }

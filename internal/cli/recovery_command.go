@@ -21,8 +21,9 @@ func NewRecoveryCommand(globalOptions *GlobalOptions) *cobra.Command {
 	recoveryCommand := &cobra.Command{
 		Use:   "recovery",
 		Short: "Run maintenance tasks to fix database inconsistencies",
-		Long: `Scans the database for entries stuck in 'processing' or 'deleting' state. 
-		Also checks for orphan files or database entries and cleans them up.
+		Long: `Scans the database for entries stuck in 'processing' or 'deleting' state,
+		checks for orphan files or database entries (Phase 2), and reconciles
+		outbound sync and idempotency tables (Phase 3).
 		This does not start the HTTP server.`,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			return runRecovery(globalOptions, recoveryOptions)

@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"strings"
 
+	"mediahub_oss/internal/logging/audit"
 	repo "mediahub_oss/internal/repository"
 	"mediahub_oss/internal/shared/customerrors"
 	"mediahub_oss/internal/shared/ulid"
@@ -28,6 +29,28 @@ func ParseULIDParam(w http.ResponseWriter, r *http.Request, paramName string) (r
 		return repo.ULID{}, false
 	}
 	return parsed, true
+}
+
+// ParseRuleIDs extracts and parses "database_id" and a second rule ULID path parameter.
+func ParseRuleIDs(w http.ResponseWriter, r *http.Request, ruleParam string) (dbID, ruleID repo.ULID, ok bool) {
+	dbID, ok = ParseULIDParam(w, r, "database_id")
+	if !ok {
+		return repo.ULID{}, repo.ULID{}, false
+	}
+	ruleID, ok = ParseULIDParam(w, r, ruleParam)
+	if !ok {
+		return repo.ULID{}, repo.ULID{}, false
+	}
+	return dbID, ruleID, true
+}
+
+// LogRuleAudit records a database-scoped rule audit entry with composite "<database_id>:<rule_id>".
+func LogRuleAudit(auditor audit.AuditLogger, r *http.Request, action string, dbID, ruleID repo.ULID, details map[string]any) {
+	if auditor == nil {
+		return
+	}
+	user := GetUserFromContext(r.Context())
+	auditor.Log(r.Context(), action, user.Username, fmt.Sprintf("%s:%s", dbID.String(), ruleID.String()), details)
 }
 
 // ValidateRuleName checks that a webhook or sync rule name is 1..64 non-empty characters.
@@ -63,56 +86,59 @@ func (o *OptionalFilter) UnmarshalJSON(data []byte) error {
 	return nil
 }
 
-// OptionalStringMap distinguishes an omitted map field from an explicit null or JSON object.
-type OptionalStringMap struct {
+// OptionalMap distinguishes an omitted map field from an explicit null or JSON object.
+type OptionalMap[V any] struct {
 	Set   bool
-	Value map[string]string
+	Value map[string]V
 }
 
-// UnmarshalJSON implements json.Unmarshaler for tri-state map updates.
-func (o *OptionalStringMap) UnmarshalJSON(data []byte) error {
+// OptionalStringMap distinguishes an omitted map[string]string field in PATCH requests.
+type OptionalStringMap = OptionalMap[string]
+
+// OptionalAnyMap distinguishes an omitted map[string]any field in PATCH requests.
+type OptionalAnyMap = OptionalMap[any]
+
+// OptionalStringSlice distinguishes an omitted []string field from an explicit null or JSON array.
+type OptionalStringSlice struct {
+	Set   bool
+	Value []string
+}
+
+// UnmarshalJSON implements json.Unmarshaler for tri-state PATCH handling.
+func (o *OptionalStringSlice) UnmarshalJSON(data []byte) error {
 	o.Set = true
 	if bytes.Equal(bytes.TrimSpace(data), []byte("null")) {
-		o.Value = map[string]string{}
+		o.Value = nil
 		return nil
 	}
-	var m map[string]string
-	if err := json.Unmarshal(data, &m); err != nil {
+	var vals []string
+	if err := json.Unmarshal(data, &vals); err != nil {
 		return err
 	}
-	if m == nil {
-		m = map[string]string{}
-	}
-	o.Value = m
+	o.Value = vals
 	return nil
 }
 
-// OptionalAnyMap distinguishes an omitted map[string]any field from an explicit null or JSON object.
-type OptionalAnyMap struct {
-	Set   bool
-	Value map[string]any
-}
-
 // UnmarshalJSON implements json.Unmarshaler for tri-state map updates.
-func (o *OptionalAnyMap) UnmarshalJSON(data []byte) error {
+func (o *OptionalMap[V]) UnmarshalJSON(data []byte) error {
 	o.Set = true
 	if bytes.Equal(bytes.TrimSpace(data), []byte("null")) {
-		o.Value = map[string]any{}
+		o.Value = map[string]V{}
 		return nil
 	}
-	var m map[string]any
+	var m map[string]V
 	if err := json.Unmarshal(data, &m); err != nil {
 		return err
 	}
 	if m == nil {
-		m = map[string]any{}
+		m = map[string]V{}
 	}
 	o.Value = m
 	return nil
 }
 
 // GetDatabaseForRule fetches a database by ID or writes an HTTP 404/500 error response.
-func GetDatabaseForRule(ctx context.Context, w http.ResponseWriter, r *http.Request, repository repo.Repository, logger *slog.Logger, dbID repo.ULID) (repo.Database, bool) {
+func GetDatabaseForRule(ctx context.Context, w http.ResponseWriter, repository repo.Repository, logger *slog.Logger, dbID repo.ULID) (repo.Database, bool) {
 	db, err := repository.GetDatabase(ctx, dbID)
 	if err != nil {
 		if errors.Is(err, customerrors.ErrNotFound) {

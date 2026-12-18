@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -177,14 +178,10 @@ func TestWorker_StreamsUploadPreviewStaticFieldsAndRetries(t *testing.T) {
 		t.Fatal("timed out waiting for sync upload")
 	}
 
-	deadline := time.Now().Add(time.Second)
-	for time.Now().Before(deadline) {
+	waitUntil(t, time.Second, func() bool {
 		st, _ := r.GetSyncQueueStats(ctx, syncID)
-		if st.SyncedCount == 1 && st.PendingCount == 0 {
-			break
-		}
-		time.Sleep(10 * time.Millisecond)
-	}
+		return st.SyncedCount == 1 && st.PendingCount == 0
+	})
 
 	mu.Lock()
 	defer mu.Unlock()
@@ -243,13 +240,15 @@ func TestWorker_TestConnectionChecksMeAndDatabase(t *testing.T) {
 		Timeout:      2 * time.Second,
 	})
 
-	// Same major version (3.4.0 vs 3.1.0) -> no version warning
-	res, err := worker.TestConnection(context.Background(), localDB, repo.DatabaseSync{
+	rule := repo.DatabaseSync{
 		RemoteURL:        srv.URL,
 		RemoteDatabaseID: remoteDBID,
 		APIKey:           "srv_testkey1234",
 		StaticFields:     map[string]any{"extra_tag": "plant-9"}, // missing on remote -> warning!
-	})
+	}
+
+	// Same major version (3.4.0 vs 3.1.0) -> no version warning
+	res, err := worker.TestConnection(context.Background(), localDB, rule)
 	if err != nil {
 		t.Fatalf("TestConnection returned unexpected error: %v", err)
 	}
@@ -263,12 +262,7 @@ func TestWorker_TestConnectionChecksMeAndDatabase(t *testing.T) {
 
 	// Different major version (3.4.0 vs 2.5.1) -> includes major version mismatch warning
 	remoteVersion.Store("2.5.1")
-	resMismatch, err := worker.TestConnection(context.Background(), localDB, repo.DatabaseSync{
-		RemoteURL:        srv.URL,
-		RemoteDatabaseID: remoteDBID,
-		APIKey:           "srv_testkey1234",
-		StaticFields:     map[string]any{"extra_tag": "plant-9"},
-	})
+	resMismatch, err := worker.TestConnection(context.Background(), localDB, rule)
 	if err != nil {
 		t.Fatalf("TestConnection mismatch returned unexpected error: %v", err)
 	}
@@ -281,17 +275,20 @@ func TestWorker_TestConnectionChecksMeAndDatabase(t *testing.T) {
 
 	// Missing /api/info (404) -> still succeeds with empty RemoteVersion and no error
 	remoteVersion.Store("")
-	resNoInfo, err := worker.TestConnection(context.Background(), localDB, repo.DatabaseSync{
-		RemoteURL:        srv.URL,
-		RemoteDatabaseID: remoteDBID,
-		APIKey:           "srv_testkey1234",
-		StaticFields:     map[string]any{"extra_tag": "plant-9"},
-	})
+	resNoInfo, err := worker.TestConnection(context.Background(), localDB, rule)
 	if err != nil {
 		t.Fatalf("TestConnection without /api/info returned unexpected error: %v", err)
 	}
 	if !resNoInfo.Success || resNoInfo.RemoteVersion != "" || len(resNoInfo.Warnings) != 2 {
 		t.Fatalf("unexpected result without /api/info: %+v", resNoInfo)
+	}
+
+	// Verify nil and coordinate alias compatibility helpers
+	if !isStaticValueCompatible(nil, "TEXT") {
+		t.Fatal("expected nil static_field value to be compatible")
+	}
+	if !isStaticValueCompatible(map[string]any{"lat": 48.1, "lng": 11.5}, "COORDINATE") {
+		t.Fatal("expected lat/lng coordinate alias to be compatible with COORDINATE")
 	}
 }
 
@@ -328,7 +325,7 @@ func TestWorker_AutomaticMultiChunkCursorBackfillAndPauseResume(t *testing.T) {
 
 		id := remoteSeq.Add(1)
 		w.WriteHeader(http.StatusCreated)
-		_, _ = w.Write([]byte(`{"id":` + jsonNumber(id) + `,"status":"ready","created_at":1780713699000}`))
+		_, _ = w.Write([]byte(`{"id":` + strconv.FormatInt(id, 10) + `,"status":"ready","created_at":1780713699000}`))
 	}))
 	defer srv.Close()
 
@@ -337,7 +334,7 @@ func TestWorker_AutomaticMultiChunkCursorBackfillAndPauseResume(t *testing.T) {
 	for i := 1; i <= 5; i++ {
 		anomaly := i != 2
 		e, err := r.CreateEntry(ctx, db, repo.Entry{
-			FileName:     "img_" + jsonNumber(int64(i)) + ".bin",
+			FileName:     "img_" + strconv.Itoa(i) + ".bin",
 			Size:         4,
 			MimeType:     "application/octet-stream",
 			Status:       repo.EntryStatusReady,
@@ -402,15 +399,11 @@ func TestWorker_AutomaticMultiChunkCursorBackfillAndPauseResume(t *testing.T) {
 	})
 
 	// Wait until cursor reaches entry #5 and all 4 matching entries (#1, #3 already, #4, #5) are synced.
-	deadline := time.Now().Add(4 * time.Second)
-	for time.Now().Before(deadline) {
+	waitUntil(t, 4*time.Second, func() bool {
 		fresh, _ := r.GetDatabaseSync(ctx, db.ID, syncID)
 		stats, _ := r.GetSyncQueueStats(ctx, syncID)
-		if fresh.SyncCursorID == createdEntries[4].ID && stats.SyncedCount == 4 && stats.PendingCount == 0 && stats.InProgressCount == 0 {
-			break
-		}
-		time.Sleep(15 * time.Millisecond)
-	}
+		return fresh.SyncCursorID == createdEntries[4].ID && stats.SyncedCount == 4 && stats.PendingCount == 0 && stats.InProgressCount == 0
+	})
 	fresh, _ := r.GetDatabaseSync(ctx, db.ID, syncID)
 	stats, _ := r.GetSyncQueueStats(ctx, syncID)
 	if fresh.SyncCursorID != createdEntries[4].ID || stats.SyncedCount != 4 {
@@ -450,15 +443,11 @@ func TestWorker_AutomaticMultiChunkCursorBackfillAndPauseResume(t *testing.T) {
 	worker.Notify()
 
 	// Wait for #6 to land as 'failed' (HTTP 400 permanent) and cursor to reach e6.ID
-	deadline = time.Now().Add(3 * time.Second)
-	for time.Now().Before(deadline) {
+	waitUntil(t, 3*time.Second, func() bool {
 		fresh, _ = r.GetDatabaseSync(ctx, db.ID, syncID)
 		st, _ := r.GetSyncQueueStats(ctx, syncID)
-		if fresh.SyncCursorID == e6.ID && st.FailedCount == 1 {
-			break
-		}
-		time.Sleep(15 * time.Millisecond)
-	}
+		return fresh.SyncCursorID == e6.ID && st.FailedCount == 1
+	})
 	st, _ := r.GetSyncQueueStats(ctx, syncID)
 	if st.FailedCount != 1 {
 		t.Fatalf("expected 1 failed entry (#6) before ResetSyncCursor retry, got %+v", st)
@@ -471,14 +460,10 @@ func TestWorker_AutomaticMultiChunkCursorBackfillAndPauseResume(t *testing.T) {
 	}
 	worker.Notify()
 
-	deadline = time.Now().Add(3 * time.Second)
-	for time.Now().Before(deadline) {
+	waitUntil(t, 3*time.Second, func() bool {
 		st, _ = r.GetSyncQueueStats(ctx, syncID)
-		if st.SyncedCount == 5 && st.FailedCount == 0 && st.PendingCount == 0 {
-			break
-		}
-		time.Sleep(15 * time.Millisecond)
-	}
+		return st.SyncedCount == 5 && st.FailedCount == 0 && st.PendingCount == 0
+	})
 	if st.SyncedCount != 5 || st.FailedCount != 0 {
 		t.Fatalf("expected 5 synced entries after ResetSyncCursor retry, got %+v", st)
 	}
@@ -491,7 +476,13 @@ func TestWorker_AutomaticMultiChunkCursorBackfillAndPauseResume(t *testing.T) {
 	}
 }
 
-func jsonNumber(n int64) string {
-	b, _ := json.Marshal(n)
-	return string(b)
+func waitUntil(t *testing.T, timeout time.Duration, cond func() bool) {
+	t.Helper()
+	deadline := time.Now().Add(timeout)
+	for time.Now().Before(deadline) {
+		if cond() {
+			return
+		}
+		time.Sleep(15 * time.Millisecond)
+	}
 }

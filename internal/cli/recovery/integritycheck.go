@@ -88,6 +88,7 @@ func (s *RecoveryService) applyIntegrityFixes(
 	var actionErrs []error
 	var deletedDBCount uint64
 	hasDBDeleteErr := false
+	var totalUnsyncedRemoved int
 
 	// Delete the database entries for files that no longer exist on disk in bounded batches.
 	for _, batch := range chunkIDs(missingFileIDs, recoveryDeleteBatchSize) {
@@ -97,11 +98,18 @@ func (s *RecoveryService) applyIntegrityFixes(
 		}
 		deletedMeta, err := s.repo.DeleteEntries(ctx, db.ID, batch)
 		deletedDBCount += uint64(len(deletedMeta))
+		for _, m := range deletedMeta {
+			totalUnsyncedRemoved += m.UnsyncedSyncDeleted
+		}
 		if err != nil {
 			hasDBDeleteErr = true
 			s.logger.Error("Failed to delete missing file entries from DB", "database_id", db.ID.String(), "database_name", db.Name, "batch_size", len(batch), "error", err)
 			actionErrs = append(actionErrs, fmt.Errorf("delete missing entries (%s): %w", db.Name, err))
 		}
+	}
+	if totalUnsyncedRemoved > 0 {
+		s.logger.Warn("Recovery removed unsynced outbound sync rows for missing local entries",
+			"database_id", db.ID.String(), "database_name", db.Name, "unsynced_sync_rows_removed", totalUnsyncedRemoved)
 	}
 
 	// Delete physical files that have no database record in bounded batches.

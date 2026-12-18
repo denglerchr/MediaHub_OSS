@@ -18,11 +18,13 @@ import (
 	"mediahub_oss/internal/storage"
 	"mediahub_oss/internal/syncer"
 	"mediahub_oss/internal/webhooks"
+	"sync"
 	"time"
 )
 
 // backgroundServices holds the initialized instances of all running background components.
 type backgroundServices struct {
+	logger            *slog.Logger
 	houseKeeper       *housekeeping.HouseKeeper
 	mediaConverter    *ffmpeg.FfmpegConverter
 	auditLogger       audit.AuditLogger
@@ -52,19 +54,13 @@ func initServices(ctx context.Context, cfg *config.Config, repo repository.Repos
 	if err != nil {
 		return nil, fmt.Errorf("failed to parse webhooks config: %w", err)
 	}
-	webhookPolicy, err := outbound.NewHostPolicy(whCfg.AllowedHosts)
-	if err != nil {
-		return nil, fmt.Errorf("failed to initialize webhooks host policy: %w", err)
-	}
+	webhookPolicy := whCfg.HostPolicy
 
 	syncCfg, err := cfg.GetSyncConfig()
 	if err != nil {
 		return nil, fmt.Errorf("failed to parse sync config: %w", err)
 	}
-	syncPolicy, err := outbound.NewHostPolicy(syncCfg.AllowedHosts)
-	if err != nil {
-		return nil, fmt.Errorf("failed to initialize sync host policy: %w", err)
-	}
+	syncPolicy := syncCfg.HostPolicy
 	instanceID, err := outbound.ResolveInstanceID(syncCfg.InstanceID, cfg.Database.Driver, syncPolicy.IsEnabled(), logger)
 	if err != nil {
 		return nil, fmt.Errorf("failed to resolve sync instance_id: %w", err)
@@ -81,27 +77,40 @@ func initServices(ctx context.Context, cfg *config.Config, repo repository.Repos
 	auditLogger := audit.NewAuditLogger(cfg.Logging.Audit.Enabled, cfg.Logging.Audit.Type, logger, repo)
 	authMiddleware := auth.NewAuthMiddleware(repo, cfg.Auth.JWT.Secret)
 
-	webhookDispatcher := webhooks.NewDispatcher(repo, logger, webhooks.Config{
-		HostPolicy:     webhookPolicy,
-		Timeout:        whCfg.Timeout,
-		MaxConcurrency: whCfg.MaxConcurrency,
-		QueueSize:      whCfg.QueueSize,
-	})
 	// Start workers with a non-SIGTERM context so HTTP requests and Processor.Shutdown
 	// can finish draining and emitting events before closeServices shuts them down.
-	webhookDispatcher.Start(context.Background())
+	var listeners []outbound.EntryEventListener
 
-	syncWorker := syncer.NewWorker(repo, storageProvider, logger, syncer.Config{
-		HostPolicy:              syncPolicy,
-		InstanceID:              instanceID,
-		LocalVersion:            docs.SwaggerInfo.Version,
-		Timeout:                 syncCfg.Timeout,
-		MaxConcurrencyPerTarget: syncCfg.MaxConcurrencyPerTarget,
-		PollInterval:            syncCfg.PollInterval,
-	})
-	syncWorker.Start(context.Background())
+	var webhookDispatcher *webhooks.Dispatcher
+	if webhookPolicy.IsEnabled() {
+		webhookDispatcher = webhooks.NewDispatcher(repo, logger, webhooks.Config{
+			HostPolicy:     webhookPolicy,
+			Timeout:        whCfg.Timeout,
+			MaxConcurrency: whCfg.MaxConcurrency,
+			QueueSize:      whCfg.QueueSize,
+		})
+		webhookDispatcher.Start(context.Background())
+		listeners = append(listeners, webhookDispatcher)
+	}
 
-	eventListener := outbound.NewCompositeListener(webhookDispatcher, syncWorker)
+	var syncWorker *syncer.Worker
+	if syncPolicy.IsEnabled() {
+		syncWorker = syncer.NewWorker(repo, storageProvider, logger, syncer.Config{
+			HostPolicy:              syncPolicy,
+			InstanceID:              instanceID,
+			LocalVersion:            docs.SwaggerInfo.Version,
+			Timeout:                 syncCfg.Timeout,
+			MaxConcurrencyPerTarget: syncCfg.MaxConcurrencyPerTarget,
+			PollInterval:            syncCfg.PollInterval,
+		})
+		syncWorker.Start(context.Background())
+		listeners = append(listeners, syncWorker)
+	}
+
+	var eventListener outbound.EntryEventListener
+	if len(listeners) > 0 {
+		eventListener = outbound.NewCompositeListener(listeners...)
+	}
 
 	proc := processing.NewProcessor(repo, storageProvider, converter, serverCfg.NFfmpegAsync, serverCfg.NFfmpegTotal, logger)
 	proc.EventListener = eventListener
@@ -110,6 +119,7 @@ func initServices(ctx context.Context, cfg *config.Config, repo repository.Repos
 	importManager := eh.NewImportManager(2)
 
 	return &backgroundServices{
+		logger:            logger,
 		houseKeeper:       hk,
 		mediaConverter:    converter,
 		auditLogger:       auditLogger,
@@ -132,23 +142,52 @@ func (s *backgroundServices) closeServices() {
 	shutdownCtx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
 
+	logShutdownErr := func(name string, err error) {
+		if err != nil && s.logger != nil {
+			s.logger.Warn("Background service shutdown error", "service", name, "error", err)
+		}
+	}
+
+	// Shut down producers sequentially before consumers so in-flight HTTP imports
+	// and processing jobs can finish emitting webhook/sync events cleanly.
 	if s.importManager != nil {
-		_ = s.importManager.Shutdown(shutdownCtx)
+		logShutdownErr("importManager", s.importManager.Shutdown(shutdownCtx))
 	}
 	if s.processor != nil {
-		_ = s.processor.Shutdown(shutdownCtx)
+		logShutdownErr("processor", s.processor.Shutdown(shutdownCtx))
+	}
+
+	// Ensure consumers and cleanup still get a bounded grace window even if
+	// producer draining consumed shutdownCtx, so houseKeeper waits for any
+	// active releaseLockDetached call before repo.Close() runs.
+	consumerCtx := shutdownCtx
+	if consumerCtx.Err() != nil {
+		var graceCancel context.CancelFunc
+		consumerCtx, graceCancel = context.WithTimeout(context.Background(), 5*time.Second)
+		defer graceCancel()
+	}
+
+	var wg sync.WaitGroup
+	shutdownAsync := func(name string, fn func(context.Context) error) {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			logShutdownErr(name, fn(consumerCtx))
+		}()
 	}
 	if s.webhookDispatcher != nil {
-		_ = s.webhookDispatcher.Shutdown(shutdownCtx)
+		shutdownAsync("webhookDispatcher", s.webhookDispatcher.Shutdown)
 	}
 	if s.syncWorker != nil {
-		_ = s.syncWorker.Shutdown(shutdownCtx)
+		shutdownAsync("syncWorker", s.syncWorker.Shutdown)
 	}
 	if s.houseKeeper != nil {
-		_ = s.houseKeeper.Shutdown(shutdownCtx)
+		shutdownAsync("houseKeeper", s.houseKeeper.Shutdown)
 	}
+	wg.Wait()
+
 	if s.mediaConverter != nil {
-		_ = s.mediaConverter.Shutdown(shutdownCtx)
+		logShutdownErr("mediaConverter", s.mediaConverter.Shutdown(consumerCtx))
 	}
 	if s.authMiddleware != nil {
 		s.authMiddleware.Close()

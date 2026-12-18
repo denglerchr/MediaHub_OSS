@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"math"
 	"net/http"
 	"strconv"
 	"strings"
@@ -55,33 +56,31 @@ type remoteDatabaseResponse struct {
 // TestConnection queries GET {remote_url}/api/me, GET {remote_url}/api/database/{remote_database_id},
 // and best-effort GET {remote_url}/api/info on Central to validate connectivity, can_create permissions,
 // schema alignment, and major version compatibility.
-func (w *Worker) TestConnection(ctx context.Context, localDB repo.Database, rule repo.DatabaseSync) (TestConnectionResult, error) {
+func (w *Worker) TestConnection(ctx context.Context, localDB repo.Database, rule repo.DatabaseSync) (result TestConnectionResult, err error) {
 	if err := w.hostPolicy.ValidateURL(rule.RemoteURL); err != nil {
 		return TestConnectionResult{}, err
 	}
 
-	result := TestConnectionResult{
-		Warnings: []string{},
-	}
+	result.Warnings = []string{}
 	started := time.Now()
+	defer func() {
+		result.LatencyMs = time.Since(started).Milliseconds()
+	}()
 	baseURL := strings.TrimRight(rule.RemoteURL, "/")
 
 	// 1. Verify authentication & effective can_create permission via GET /api/me.
 	meStatus, meBody, err := w.doCentralGet(ctx, baseURL+"/api/me", rule.APIKey)
 	if err != nil {
-		result.LatencyMs = time.Since(started).Milliseconds()
 		result.Error = fmt.Sprintf("failed to reach Central /api/me: %v", err)
 		return result, nil
 	}
 	if meStatus != http.StatusOK {
-		result.LatencyMs = time.Since(started).Milliseconds()
 		result.Error = fmt.Sprintf("Central /api/me rejected credentials with HTTP %d", meStatus)
 		return result, nil
 	}
 
 	var me remoteMeResponse
 	if err := json.Unmarshal(meBody, &me); err != nil {
-		result.LatencyMs = time.Since(started).Milliseconds()
 		result.Error = fmt.Sprintf("invalid JSON from Central /api/me: %v", err)
 		return result, nil
 	}
@@ -104,7 +103,6 @@ func (w *Worker) TestConnection(ctx context.Context, localDB repo.Database, rule
 	dbURL := fmt.Sprintf("%s/api/database/%s", baseURL, targetDBStr)
 	dbStatus, dbBody, err := w.doCentralGet(ctx, dbURL, rule.APIKey)
 	if err != nil {
-		result.LatencyMs = time.Since(started).Milliseconds()
 		result.Error = fmt.Sprintf("failed to inspect target database on Central: %v", err)
 		return result, nil
 	}
@@ -112,7 +110,6 @@ func (w *Worker) TestConnection(ctx context.Context, localDB repo.Database, rule
 	var remoteDB remoteDatabaseResponse
 	_ = json.Unmarshal(dbBody, &remoteDB)
 	if dbStatus != http.StatusOK {
-		result.LatencyMs = time.Since(started).Milliseconds()
 		msg := fmt.Sprintf("Central database inspection returned HTTP %d", dbStatus)
 		if remoteDB.Error != "" {
 			msg += ": " + remoteDB.Error
@@ -162,8 +159,12 @@ func (w *Worker) TestConnection(ctx context.Context, localDB repo.Database, rule
 	}
 
 	// 3. Best-effort check of Central MediaHub major version via GET /api/info.
-	w.checkRemoteVersion(ctx, baseURL, rule.APIKey, &result)
-	result.LatencyMs = time.Since(started).Milliseconds()
+	if remoteVer, versionWarn := w.checkRemoteVersion(ctx, baseURL, rule.APIKey); remoteVer != "" {
+		result.RemoteVersion = remoteVer
+		if versionWarn != "" {
+			result.Warnings = append(result.Warnings, versionWarn)
+		}
+	}
 
 	if !result.CanCreate {
 		result.Error = fmt.Sprintf("API key lacks effective can_create permission for target database %s.", targetDBStr)
@@ -178,28 +179,27 @@ func (w *Worker) TestConnection(ctx context.Context, localDB repo.Database, rule
 	return result, nil
 }
 
-func (w *Worker) checkRemoteVersion(ctx context.Context, baseURL, apiKey string, result *TestConnectionResult) {
+func (w *Worker) checkRemoteVersion(ctx context.Context, baseURL, apiKey string) (string, string) {
 	infoStatus, infoBody, err := w.doCentralGet(ctx, baseURL+"/api/info", apiKey)
 	if err != nil || infoStatus != http.StatusOK {
-		return
+		return "", ""
 	}
 	var info remoteInfoResponse
 	if err := json.Unmarshal(infoBody, &info); err != nil {
-		return
+		return "", ""
 	}
 	remoteVer := strings.TrimSpace(info.Version)
 	if remoteVer == "" {
-		return
+		return "", ""
 	}
-	result.RemoteVersion = remoteVer
 
 	localVer := strings.TrimSpace(w.localVersion)
 	localMajor, localOK := parseMajorVersion(localVer)
 	remoteMajor, remoteOK := parseMajorVersion(remoteVer)
 	if localOK && remoteOK && localMajor != remoteMajor {
-		result.Warnings = append(result.Warnings,
-			fmt.Sprintf("Target MediaHub major version (%s) differs from this instance (%s); API incompatibilities may occur.", remoteVer, localVer))
+		return remoteVer, fmt.Sprintf("Target MediaHub major version (%s) differs from this instance (%s); API incompatibilities may occur.", remoteVer, localVer)
 	}
+	return remoteVer, ""
 }
 
 func parseMajorVersion(raw string) (int, bool) {
@@ -224,6 +224,9 @@ func parseMajorVersion(raw string) (int, bool) {
 }
 
 func isStaticValueCompatible(val any, remoteType string) bool {
+	if val == nil {
+		return true
+	}
 	switch strings.ToUpper(remoteType) {
 	case "TEXT":
 		_, ok := val.(string)
@@ -233,44 +236,54 @@ func isStaticValueCompatible(val any, remoteType string) bool {
 		return ok
 	case "INTEGER":
 		switch v := val.(type) {
-		case int, int64, uint64:
+		case int, int32, int64, uint64:
 			return true
 		case float64:
-			return v == float64(int64(v))
+			return !math.IsNaN(v) && !math.IsInf(v, 0) && v == float64(int64(v))
+		case json.Number:
+			if _, err := v.Int64(); err == nil {
+				return true
+			}
+			f, err := v.Float64()
+			return err == nil && !math.IsNaN(f) && !math.IsInf(f, 0) && math.Trunc(f) == f
 		default:
 			return false
 		}
 	case "REAL":
-		switch val.(type) {
-		case float64, int, int64, uint64:
+		switch v := val.(type) {
+		case float64:
+			return !math.IsNaN(v) && !math.IsInf(v, 0)
+		case int, int32, int64, uint64:
 			return true
+		case json.Number:
+			f, err := v.Float64()
+			return err == nil && !math.IsNaN(f) && !math.IsInf(f, 0)
 		default:
 			return false
 		}
 	case "COORDINATE":
-		if _, ok := val.(repo.Coordinate); ok {
-			return true
-		}
-		if m, ok := val.(map[string]any); ok {
-			_, hasLat := m["latitude"]
-			_, hasLng := m["longitude"]
-			return hasLat && hasLng
-		}
-		return false
+		_, err := repo.ParseCoordinate(val)
+		return err == nil
 	default:
 		return true
 	}
 }
 
 func (w *Worker) doCentralGet(ctx context.Context, targetURL, apiKey string) (int, []byte, error) {
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, targetURL, nil)
+	reqCtx := ctx
+	if w.timeout > 0 {
+		var cancel context.CancelFunc
+		reqCtx, cancel = context.WithTimeout(ctx, w.timeout)
+		defer cancel()
+	}
+	req, err := http.NewRequestWithContext(reqCtx, http.MethodGet, targetURL, nil)
 	if err != nil {
 		return 0, nil, err
 	}
 	req.Header.Set("Authorization", "Bearer "+apiKey)
 	req.Header.Set("Accept", "application/json")
 
-	resp, err := w.testClient.Do(req)
+	resp, err := w.httpClient.Do(req)
 	if err != nil {
 		return 0, nil, err
 	}

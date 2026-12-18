@@ -494,6 +494,11 @@ func TestSyncCursorDenseBatchingAndEdgeCases(t *testing.T) {
 		t.Fatalf("expected ErrNotFound for missing rule ResetSyncCursor, got %v", err)
 	}
 
+	// ValidateStaticFields rejects leading/trailing whitespace keys
+	if err := repo.ValidateStaticFields(map[string]any{" site ": "plant-1"}); !errors.Is(err, customerrors.ErrValidation) {
+		t.Fatalf("expected ErrValidation for padded static field key, got %v", err)
+	}
+
 	// UpdateDatabaseSync returns authoritative SyncCursorID even if caller passed a stale struct value
 	staleRule := rule
 	staleRule.SyncCursorID = 1

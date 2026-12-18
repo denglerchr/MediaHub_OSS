@@ -20,18 +20,11 @@ func NextBackoff(attempt int, base, max time.Duration, jitterFraction float64) t
 
 	delay := base
 	for i := 0; i < attempt; i++ {
-		if delay >= max {
-			delay = max
-			break
-		}
 		if delay > max/2 {
 			delay = max
 			break
 		}
 		delay *= 2
-	}
-	if delay > max {
-		delay = max
 	}
 
 	if jitterFraction <= 0 {

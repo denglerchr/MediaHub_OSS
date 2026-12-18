@@ -12,39 +12,25 @@ import (
 func NewInfoHandler(
 	version string,
 	mc media.MediaConverter,
-	oidcEnabled bool,
-	loginPageDisabled bool,
-	oidcIssuerURL string,
-	oidcClientID string,
-	oidcRedirectURL string,
+	oidcCfg OIDCConfig,
 	oidcProvider AuthEndpointProvider,
-	auditLogsStored bool,
-	webhooksEnabled bool,
-	syncEnabled bool,
+	features FeaturesConfig,
 ) *InfoHandler {
 
 	convertTo := make(map[string][]string)
-	for _, contentType := range media.GetContentTypes() {
-		convertTo[contentType] = mc.GetOutputMimeTypes(contentType)
+	if mc != nil {
+		for _, contentType := range media.GetContentTypes() {
+			convertTo[contentType] = mc.GetOutputMimeTypes(contentType)
+		}
 	}
 
 	handler := &InfoHandler{
 		Version:      version,
 		StartTime:    time.Now(),
 		ConversionTo: convertTo,
-		OIDC: OIDCConfig{
-			Enabled:           oidcEnabled,
-			LoginPageDisabled: loginPageDisabled,
-			IssuerURL:         oidcIssuerURL,
-			ClientID:          oidcClientID,
-			RedirectURL:       oidcRedirectURL,
-		},
+		OIDC:         oidcCfg,
 		OIDCProvider: oidcProvider,
-		Features: FeaturesConfig{
-			AuditLogs: auditLogsStored,
-			Webhooks:  webhooksEnabled,
-			Sync:      syncEnabled,
-		},
+		Features:     features,
 	}
 	return handler
 }

@@ -19,6 +19,8 @@ import (
 	"mediahub_oss/internal/shared/outbound"
 )
 
+var multipartFilenameReplacer = strings.NewReplacer(`\`, "_", `"`, "_", "\r", "", "\n", "")
+
 type uploadMetadataPayload struct {
 	Timestamp    int64          `json:"timestamp"`
 	FileName     string         `json:"filename"`
@@ -32,6 +34,17 @@ type centralUploadResponse struct {
 	Error     string `json:"error"`
 }
 
+func (w *Worker) refreshEnabledRule(ctx context.Context, dbID, syncID repo.ULID) (repo.DatabaseSync, bool, error) {
+	freshRule, err := w.repo.GetDatabaseSync(ctx, dbID, syncID)
+	if err != nil {
+		if errors.Is(err, customerrors.ErrNotFound) {
+			return repo.DatabaseSync{}, false, nil
+		}
+		return repo.DatabaseSync{}, false, err
+	}
+	return freshRule, freshRule.Enabled, nil
+}
+
 func (w *Worker) processRule(ctx context.Context, rule repo.DatabaseSync) {
 	for {
 		if ctx.Err() != nil || w.shuttingDown.Load() {
@@ -39,14 +52,14 @@ func (w *Worker) processRule(ctx context.Context, rule repo.DatabaseSync) {
 		}
 
 		// Re-check rule state before claiming next item so disabling pauses promptly.
-		freshRule, err := w.repo.GetDatabaseSync(ctx, rule.DatabaseID, rule.ID)
+		freshRule, enabled, err := w.refreshEnabledRule(ctx, rule.DatabaseID, rule.ID)
 		if err != nil {
-			if !errors.Is(err, customerrors.ErrNotFound) && ctx.Err() == nil {
+			if ctx.Err() == nil {
 				w.logger.Warn("Failed to refresh sync rule state", "sync_id", rule.ID, "error", err)
 			}
 			return
 		}
-		if !freshRule.Enabled {
+		if !enabled {
 			return
 		}
 		rule = freshRule
@@ -99,14 +112,11 @@ func (w *Worker) advanceCursorUntilQueued(ctx context.Context, rule repo.Databas
 			return false, nil
 		}
 		if !firstIter {
-			freshRule, err := w.repo.GetDatabaseSync(ctx, rule.DatabaseID, rule.ID)
+			freshRule, enabled, err := w.refreshEnabledRule(ctx, rule.DatabaseID, rule.ID)
 			if err != nil {
-				if errors.Is(err, customerrors.ErrNotFound) {
-					return false, nil
-				}
 				return false, err
 			}
-			if !freshRule.Enabled {
+			if !enabled {
 				return false, nil
 			}
 			rule = freshRule
@@ -124,15 +134,8 @@ func (w *Worker) advanceCursorUntilQueued(ctx context.Context, rule repo.Databas
 			return false, nil
 		}
 
-		timer := time.NewTimer(defaultEmptyWindowYield)
-		select {
-		case <-ctx.Done():
-			timer.Stop()
+		if !outbound.SleepContext(ctx, defaultEmptyWindowYield, w.stopPollCh) {
 			return false, nil
-		case <-w.stopPollCh:
-			timer.Stop()
-			return false, nil
-		case <-timer.C:
 		}
 	}
 }
@@ -178,7 +181,8 @@ func (w *Worker) syncSingleEntry(ctx context.Context, rule repo.DatabaseSync, cl
 
 	statusCode, centralResp, reqErr := w.streamMultipartUpload(ctx, rule, entry, fileReader, previewReader)
 	if reqErr != nil {
-		w.recordFailure(ctx, rule.ID, claimed, reqErr.Error(), true)
+		retriable := !errors.Is(reqErr, outbound.ErrHostNotAllowed)
+		w.recordFailure(ctx, rule.ID, claimed, reqErr.Error(), retriable)
 		return
 	}
 
@@ -208,19 +212,15 @@ func (w *Worker) syncSingleEntry(ctx context.Context, rule repo.DatabaseSync, cl
 			w.logger.Warn("Failed to mark sync entry as synced", "sync_id", rule.ID, "entry_id", entry.ID, "error", err)
 		}
 
-	case http.StatusRequestTimeout, http.StatusConflict, http.StatusTooManyRequests:
-		msg := fmt.Sprintf("central responded with HTTP %d", statusCode)
-		if centralResp.Error != "" {
-			msg += ": " + centralResp.Error
-		}
-		w.recordFailure(ctx, rule.ID, claimed, msg, true)
-
 	default:
 		msg := fmt.Sprintf("central responded with HTTP %d", statusCode)
 		if centralResp.Error != "" {
 			msg += ": " + centralResp.Error
 		}
-		retriable := statusCode >= 500
+		retriable := statusCode >= 500 ||
+			statusCode == http.StatusRequestTimeout ||
+			statusCode == http.StatusConflict ||
+			statusCode == http.StatusTooManyRequests
 		w.recordFailure(ctx, rule.ID, claimed, msg, retriable)
 	}
 }
@@ -305,30 +305,12 @@ func (w *Worker) streamMultipartUpload(
 			mimeType = "application/octet-stream"
 		}
 		fileName := sanitizeMultipartFilename(entry.FileName, fmt.Sprintf("entry_%d", entry.ID))
-		fileHeader := make(textproto.MIMEHeader)
-		fileHeader.Set("Content-Disposition", fmt.Sprintf(`form-data; name="file"; filename="%s"`, fileName))
-		fileHeader.Set("Content-Type", mimeType)
-
-		filePart, err := mw.CreatePart(fileHeader)
-		if err != nil {
+		if err := writeMultipartPart(mw, "file", fileName, mimeType, fileReader); err != nil {
 			writeErr = err
 			return
 		}
-		if _, err := io.Copy(filePart, fileReader); err != nil {
-			writeErr = err
-			return
-		}
-
 		if previewReader != nil {
-			prevHeader := make(textproto.MIMEHeader)
-			prevHeader.Set("Content-Disposition", `form-data; name="preview"; filename="preview.webp"`)
-			prevHeader.Set("Content-Type", "image/webp")
-			prevPart, err := mw.CreatePart(prevHeader)
-			if err != nil {
-				writeErr = err
-				return
-			}
-			if _, err := io.Copy(prevPart, previewReader); err != nil {
+			if err := writeMultipartPart(mw, "preview", "preview.webp", "image/webp", previewReader); err != nil {
 				writeErr = err
 				return
 			}
@@ -376,13 +358,24 @@ func mergeStaticAndEntryFields(staticFields, entryFields map[string]any) map[str
 	return out
 }
 
+func writeMultipartPart(mw *multipart.Writer, fieldName, fileName, contentType string, r io.Reader) error {
+	hdr := make(textproto.MIMEHeader)
+	hdr.Set("Content-Disposition", fmt.Sprintf(`form-data; name="%s"; filename="%s"`, fieldName, fileName))
+	hdr.Set("Content-Type", contentType)
+	part, err := mw.CreatePart(hdr)
+	if err != nil {
+		return err
+	}
+	_, err = io.Copy(part, r)
+	return err
+}
+
 func sanitizeMultipartFilename(name, fallback string) string {
 	trimmed := strings.TrimSpace(name)
 	if trimmed == "" {
 		trimmed = fallback
 	}
-	replacer := strings.NewReplacer(`\`, "_", `"`, "_", "\r", "", "\n", "")
-	sanitized := replacer.Replace(trimmed)
+	sanitized := multipartFilenameReplacer.Replace(trimmed)
 	if sanitized == "" {
 		return fallback
 	}

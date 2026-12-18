@@ -16,7 +16,7 @@ func (s *RecoveryService) OutboundConsistency(ctx context.Context) error {
 			"unsynced_orphans", report.UnsyncedSyncOrphansLogged, "dryRun", s.dryRun)
 	}
 
-	s.logger.Info("Phase 3 (Sync & Idempotency Consistency) summary",
+	s.logger.Info("\tSummary: Phase 3 (Sync & Idempotency Consistency)",
 		"orphaned_sync_rows_removed", report.OrphanedSyncRowsRemoved,
 		"stuck_in_progress_reset", report.StuckInProgressReset,
 		"orphaned_idempotency_rows_removed", report.OrphanedIdempotencyRows,

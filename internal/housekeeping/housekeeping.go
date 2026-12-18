@@ -41,6 +41,9 @@ type HouseKeeper struct {
 
 // NewHouseKeeper creates a new Housekeeping Service.
 func NewHouseKeeper(repo repository.Repository, storage storage.StorageProvider, logger *slog.Logger, auditRetention time.Duration) *HouseKeeper {
+	if logger == nil {
+		logger = slog.Default()
+	}
 	// Use the hostname (Pod name in K8s) as the base instance ID.
 	hostname, err := os.Hostname()
 	if err != nil || hostname == "" {
@@ -337,6 +340,7 @@ func (s *HouseKeeper) RunDBHousekeeping(ctx context.Context, db repository.Datab
 	lockTTL, renewInterval := s.resolveLockTimings()
 	var totalDeleted int
 	var totalFreed uint64
+	var totalUnsyncedRemoved int
 	var runErr error
 
 	// 1. Acquire Distributed Lock
@@ -414,9 +418,10 @@ func (s *HouseKeeper) RunDBHousekeeping(ctx context.Context, db repository.Datab
 				break
 			}
 
-			delCount, freed, err := s.deleteEntriesBatch(sweepCtx, db.ID, deletable)
+			delCount, freed, unsyncedRemoved, err := s.deleteEntriesBatch(sweepCtx, db.ID, deletable)
 			totalDeleted += delCount
 			totalFreed += freed
+			totalUnsyncedRemoved += unsyncedRemoved
 
 			if err != nil {
 				s.Logger.Error("Housekeeper failed during MaxAge batch deletion", "error", err, "database_id", db.ID, "database_name", db.Name)
@@ -478,9 +483,10 @@ func (s *HouseKeeper) RunDBHousekeeping(ctx context.Context, db repository.Datab
 				}
 			}
 
-			delCount, freed, err := s.deleteEntriesBatch(sweepCtx, db.ID, deletable[:slideEnd])
+			delCount, freed, unsyncedRemoved, err := s.deleteEntriesBatch(sweepCtx, db.ID, deletable[:slideEnd])
 			totalDeleted += delCount
 			totalFreed += freed
+			totalUnsyncedRemoved += unsyncedRemoved
 			if currentSpace > freed {
 				currentSpace -= freed
 			} else {
@@ -501,6 +507,11 @@ func (s *HouseKeeper) RunDBHousekeeping(ctx context.Context, db repository.Datab
 				break
 			}
 		}
+	}
+
+	if totalUnsyncedRemoved > 0 {
+		s.Logger.Warn("Housekeeping deleted local entries before Edge->Central sync completed",
+			"database_id", db.ID, "database_name", db.Name, "unsynced_sync_rows_removed", totalUnsyncedRemoved)
 	}
 
 	if err := sweepCtx.Err(); err != nil {
@@ -553,10 +564,11 @@ func filterDeletableEntries(entries []repository.Entry) []repository.Entry {
 // returns
 // - number of files deleted
 // - disk space that was freed
+// - number of unsynced outbound sync rows deleted
 // - error if any
-func (s *HouseKeeper) deleteEntriesBatch(ctx context.Context, dbID repository.ULID, entries []repository.Entry) (int, uint64, error) {
+func (s *HouseKeeper) deleteEntriesBatch(ctx context.Context, dbID repository.ULID, entries []repository.Entry) (int, uint64, int, error) {
 	if len(entries) == 0 {
-		return 0, 0, nil
+		return 0, 0, 0, nil
 	}
 
 	// 1. Extract IDs
@@ -568,17 +580,13 @@ func (s *HouseKeeper) deleteEntriesBatch(ctx context.Context, dbID repository.UL
 	// 2. Delete the files and entries
 	deletedMeta, err := shared.DeleteMultipleSafe(ctx, s.Repo, s.Storage, dbID, ids)
 
-	// 3. Calculate disk space freed and warn if unsynced entries were removed
+	// 3. Calculate disk space freed and count unsynced outbound sync rows removed
 	var freed uint64 = 0
 	var unsyncedRemoved int
 	for _, e := range deletedMeta {
 		freed += e.Filesize + e.PreviewSize
 		unsyncedRemoved += e.UnsyncedSyncDeleted
 	}
-	if unsyncedRemoved > 0 {
-		s.Logger.Warn("Housekeeping deleted local entries before Edge->Central sync completed",
-			"database_id", dbID, "unsynced_sync_rows_removed", unsyncedRemoved)
-	}
 
-	return len(deletedMeta), freed, err
+	return len(deletedMeta), freed, unsyncedRemoved, err
 }

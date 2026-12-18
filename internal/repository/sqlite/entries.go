@@ -605,11 +605,11 @@ func (r *SQLiteRepository) DeleteEntry(ctx context.Context, dbID repo.ULID, id i
 	}
 
 	// 4. Immediately clean up entries_idempotency and database-scoped entries_sync_out rows.
-	unsyncedCounts, err := sqlutil.CleanupEntryOutboundTx(ctx, tx, r.Builder, dbID, []int64{meta.ID})
-	if err != nil {
+	metas := []repo.DeletedEntryMeta{meta}
+	if err := sqlutil.CleanupEntryOutboundTx(ctx, tx, r.Builder, dbID, metas); err != nil {
 		return repo.DeletedEntryMeta{}, err
 	}
-	meta.UnsyncedSyncDeleted = unsyncedCounts[meta.ID]
+	meta = metas[0]
 
 	// 5. Commit Transaction
 	if err := tx.Commit(); err != nil {
@@ -700,16 +700,8 @@ func (r *SQLiteRepository) DeleteEntries(ctx context.Context, dbID repo.ULID, en
 	}
 
 	// 4. Immediately clean up entries_idempotency and database-scoped entries_sync_out rows.
-	deletedIDs := make([]int64, len(deletedMetas))
-	for i := range deletedMetas {
-		deletedIDs[i] = deletedMetas[i].ID
-	}
-	unsyncedCounts, err := sqlutil.CleanupEntryOutboundTx(ctx, tx, r.Builder, dbID, deletedIDs)
-	if err != nil {
+	if err := sqlutil.CleanupEntryOutboundTx(ctx, tx, r.Builder, dbID, deletedMetas); err != nil {
 		return nil, err
-	}
-	for i := range deletedMetas {
-		deletedMetas[i].UnsyncedSyncDeleted = unsyncedCounts[deletedMetas[i].ID]
 	}
 
 	// 5. Commit Transaction
@@ -722,7 +714,7 @@ func (r *SQLiteRepository) DeleteEntries(ctx context.Context, dbID repo.ULID, en
 
 // SearchEntries retrieves entries matching complex nested filter criteria.
 func (r *SQLiteRepository) SearchEntries(ctx context.Context, dbID repo.ULID, req repo.SearchRequest, customFields []repo.CustomFieldDef) ([]repo.Entry, error) {
-	query, args, err := sqlutil.BuildSearchQuery(r.Builder, dbID, req, customFields, r.searchDialect())
+	query, args, err := sqlutil.BuildSearchQuery(r.Builder, dbID, req, customFields, r.outboundDialect().SearchDialect)
 	if err != nil {
 		return nil, err
 	}

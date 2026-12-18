@@ -29,11 +29,7 @@ import (
 // @Router /database/{database_id}/sync/{syncID}/entries [get]
 func (h *SyncHandler) ListSyncEntries(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
-	dbID, ok := utils.ParseULIDParam(w, r, "database_id")
-	if !ok {
-		return
-	}
-	syncID, ok := utils.ParseULIDParam(w, r, "syncID")
+	dbID, syncID, ok := utils.ParseRuleIDs(w, r, "syncID")
 	if !ok {
 		return
 	}
@@ -79,7 +75,9 @@ func (h *SyncHandler) ListSyncEntries(w http.ResponseWriter, r *http.Request) {
 		Offset: offset,
 	})
 	if err != nil {
-		h.Logger.Error("Failed to list sync entries", "sync_id", syncID.String(), "error", err)
+		if h.Logger != nil {
+			h.Logger.Error("Failed to list sync entries", "sync_id", syncID.String(), "error", err)
+		}
 		utils.RespondWithError(w, http.StatusInternalServerError, "Failed to retrieve sync entries.")
 		return
 	}

@@ -3,7 +3,6 @@ package synchandler
 import (
 	"fmt"
 	"net/http"
-	"strconv"
 
 	"mediahub_oss/internal/httpserver/utils"
 )
@@ -26,20 +25,15 @@ import (
 // @Router /database/{database_id}/sync/{syncID}/test [post]
 func (h *SyncHandler) TestSync(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
-	dbID, ok := utils.ParseULIDParam(w, r, "database_id")
+	dbID, syncID, ok := utils.ParseRuleIDs(w, r, "syncID")
 	if !ok {
 		return
 	}
-	syncID, ok := utils.ParseULIDParam(w, r, "syncID")
-	if !ok {
-		return
-	}
-	if !h.isEnabled() || h.Worker == nil {
-		utils.RespondWithError(w, http.StatusServiceUnavailable, "Outbound sync is globally disabled (sync.allowed_hosts is empty).")
+	if !h.requireEnabled(w) {
 		return
 	}
 
-	db, ok := utils.GetDatabaseForRule(ctx, w, r, h.Repo, h.Logger, dbID)
+	db, ok := utils.GetDatabaseForRule(ctx, w, h.Repo, h.Logger, dbID)
 	if !ok {
 		return
 	}
@@ -61,7 +55,7 @@ func (h *SyncHandler) TestSync(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	h.logAudit(r, "database.sync_test", fmt.Sprintf("%s:%s", dbID.String(), syncID.String()), map[string]any{
+	utils.LogRuleAudit(h.Auditor, r, "database.sync_test", dbID, syncID, map[string]any{
 		"database_id": dbID.String(),
 		"name":        rule.Name,
 		"success":     res.Success,
@@ -91,16 +85,11 @@ func (h *SyncHandler) TestSync(w http.ResponseWriter, r *http.Request) {
 // @Router /database/{database_id}/sync/{syncID}/backfill [post]
 func (h *SyncHandler) BackfillSync(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
-	dbID, ok := utils.ParseULIDParam(w, r, "database_id")
+	dbID, syncID, ok := utils.ParseRuleIDs(w, r, "syncID")
 	if !ok {
 		return
 	}
-	syncID, ok := utils.ParseULIDParam(w, r, "syncID")
-	if !ok {
-		return
-	}
-	if !h.isEnabled() || h.Worker == nil {
-		utils.RespondWithError(w, http.StatusServiceUnavailable, "Outbound sync is globally disabled (sync.allowed_hosts is empty).")
+	if !h.requireEnabled(w) {
 		return
 	}
 
@@ -110,10 +99,6 @@ func (h *SyncHandler) BackfillSync(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	_, ok = utils.GetDatabaseForRule(ctx, w, r, h.Repo, h.Logger, dbID)
-	if !ok {
-		return
-	}
 	rule, err := h.Repo.GetDatabaseSync(ctx, dbID, syncID)
 	if err != nil {
 		utils.RespondRuleRepoError(w, h.Logger, err, "Sync rule or database not found.", "", "Failed to retrieve sync rule")
@@ -130,7 +115,7 @@ func (h *SyncHandler) BackfillSync(w http.ResponseWriter, r *http.Request) {
 		h.Worker.Notify()
 	}
 
-	h.logAudit(r, "database.sync_backfill", fmt.Sprintf("%s:%s", dbID.String(), syncID.String()), map[string]any{
+	utils.LogRuleAudit(h.Auditor, r, "database.sync_backfill", dbID, syncID, map[string]any{
 		"database_id":          dbID.String(),
 		"name":                 rule.Name,
 		"sync_cursor_id":       cursorID,
@@ -152,23 +137,17 @@ func (h *SyncHandler) BackfillSync(w http.ResponseWriter, r *http.Request) {
 }
 
 func parseBackfillParams(r *http.Request) (cursorID int64, retryFailed bool, err error) {
-	q := r.URL.Query()
-	if raw := q.Get("idstart"); raw != "" {
-		v, parseErr := strconv.ParseInt(raw, 10, 64)
-		if parseErr != nil || v < 0 {
-			return 0, false, fmt.Errorf("idstart must be a non-negative integer")
-		}
-		if v > 0 {
-			cursorID = v - 1
-		}
+	idStart, err := utils.ParseQueryInt64(r, "idstart", 0)
+	if err != nil || idStart < 0 {
+		return 0, false, fmt.Errorf("idstart must be a non-negative integer")
+	}
+	if idStart > 0 {
+		cursorID = idStart - 1
 	}
 
-	if raw := q.Get("retry_failed"); raw != "" {
-		v, parseErr := strconv.ParseBool(raw)
-		if parseErr != nil {
-			return 0, false, fmt.Errorf("invalid value for parameter 'retry_failed': must be a boolean")
-		}
-		retryFailed = v
+	retryFailed, err = utils.ParseQueryBool(r, "retry_failed", false)
+	if err != nil {
+		return 0, false, err
 	}
 
 	return cursorID, retryFailed, nil

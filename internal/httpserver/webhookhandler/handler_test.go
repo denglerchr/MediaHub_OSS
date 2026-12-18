@@ -250,4 +250,13 @@ func TestWebhookHandler_CRUD_Validation_And_Test(t *testing.T) {
 	if !testResp.Success || testResp.StatusCode != http.StatusOK || receivedEvent != "webhook.test" || receivedWebhookID == "" {
 		t.Fatalf("unexpected test result: %+v, event=%s, id=%s", testResp, receivedEvent, receivedWebhookID)
 	}
+
+	// 7. PATCH with explicit "events": null returns 400 (not ignored or "Empty update payload")
+	for _, body := range []string{`{"events": null}`, `{"enabled": true, "events": null}`} {
+		rec = httptest.NewRecorder()
+		h.PatchWebhook(rec, reqWithUser(http.MethodPatch, "/", body, map[string]string{"database_id": db.ID.String(), "webhookID": created.ID}))
+		if rec.Code != http.StatusBadRequest {
+			t.Fatalf("expected 400 for PATCH %s, got %d: %s", body, rec.Code, rec.Body.String())
+		}
+	}
 }

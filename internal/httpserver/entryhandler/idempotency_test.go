@@ -238,4 +238,13 @@ func TestPostEntry_IdempotencyKey_ReleaseOnErrorAndDeletingConflict(t *testing.T
 	if _, hasMedia := rawMap["media_fields"]; hasMedia {
 		t.Fatalf("expected PartialEntryResponse without media_fields, got %v", rawMap)
 	}
+
+	// 4. Multiple Idempotency-Key headers -> 400 Bad Request
+	dupReq := makeMultipartUploadRequest(t, db.ID, "ok.jpg", "first-key")
+	dupReq.Header.Add("Idempotency-Key", "second-key")
+	recDup := httptest.NewRecorder()
+	h.PostEntry(recDup, dupReq)
+	if recDup.Code != http.StatusBadRequest {
+		t.Fatalf("expected 400 Bad Request for multiple Idempotency-Key headers, got %d: %s", recDup.Code, recDup.Body.String())
+	}
 }

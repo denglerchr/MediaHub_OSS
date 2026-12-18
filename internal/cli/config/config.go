@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"log/slog"
 	"mediahub_oss/internal/shared/customerrors"
-	"mediahub_oss/internal/shared/outbound"
 	"os"
 	"path/filepath"
 	"strings"
@@ -243,20 +242,11 @@ func (cfg *Config) ValidateConfig() error {
 		return fmt.Errorf("invalid configuration: unsupported storage type '%s', must be 'local' or 's3'", cfg.Storage.Type)
 	}
 
-	whCfg, err := cfg.GetWebhooksConfig()
-	if err != nil {
+	if _, err := cfg.GetWebhooksConfig(); err != nil {
 		return fmt.Errorf("invalid configuration: %w", err)
 	}
-	if _, err := outbound.NewHostPolicy(whCfg.AllowedHosts); err != nil {
-		return fmt.Errorf("invalid configuration: webhooks.allowed_hosts: %w", err)
-	}
-
-	syncCfg, err := cfg.GetSyncConfig()
-	if err != nil {
+	if _, err := cfg.GetSyncConfig(); err != nil {
 		return fmt.Errorf("invalid configuration: %w", err)
-	}
-	if _, err := outbound.NewHostPolicy(syncCfg.AllowedHosts); err != nil {
-		return fmt.Errorf("invalid configuration: sync.allowed_hosts: %w", err)
 	}
 
 	return nil

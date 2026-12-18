@@ -1,6 +1,7 @@
 package outbound
 
 import (
+	"encoding/json"
 	"errors"
 	"io"
 	"log/slog"
@@ -357,6 +358,28 @@ func TestFilterValidateAndMatchEntry(t *testing.T) {
 	if err := ValidateFilterGroup(badFG, "image", customFields); err == nil {
 		t.Fatal("expected validation failure for unknown field")
 	}
+
+	// Audio uint8 channels & json.Number support in MatchEntry
+	audioEntry := repo.Entry{
+		ID:          43,
+		FileName:    "sample.flac",
+		MimeType:    "audio/flac",
+		Status:      repo.EntryStatusReady,
+		MediaFields: map[string]any{"channels": uint8(2), "duration": 4.5},
+	}
+	audioFG := &repo.FilterGroup{
+		Operator: "and",
+		Conditions: []repo.Condition{
+			{Field: "channels", Operator: ">=", Value: 2},
+			{Field: "duration", Operator: ">", Value: json.Number("4.0")},
+		},
+	}
+	if err := ValidateFilterGroup(audioFG, "audio", nil); err != nil {
+		t.Fatalf("expected audio FilterGroup to validate, got: %v", err)
+	}
+	if !MatchEntry(audioFG, audioEntry, nil) {
+		t.Fatal("expected audio entry with uint8 channels=2 to match channels >= 2")
+	}
 }
 
 func TestResolveInstanceIDAndBackoff(t *testing.T) {
@@ -393,5 +416,45 @@ func TestResolveInstanceIDAndBackoff(t *testing.T) {
 	d := NextBackoff(5, time.Second, 10*time.Second, 0.2)
 	if d < 8*time.Second || d > 12*time.Second {
 		t.Fatalf("expected jittered capped backoff near 10s, got %v", d)
+	}
+}
+
+func TestHostPolicyAndFilterEdgeCases(t *testing.T) {
+	for _, invalid := range []string{"*.", "*.:8080", "*."} {
+		if _, err := NewHostPolicy([]string{invalid}); err == nil {
+			t.Fatalf("expected NewHostPolicy to reject %q", invalid)
+		}
+	}
+
+	wildPolicy, err := NewHostPolicy([]string{"*.example.com"})
+	if err != nil {
+		t.Fatalf("NewHostPolicy wildcard: %v", err)
+	}
+	if err := wildPolicy.ValidateURL("https://.example.com/hook"); err == nil {
+		t.Fatal("expected *.example.com to reject leading dot host .example.com")
+	}
+
+	v4in6Policy, err := NewHostPolicy([]string{"::ffff:10.0.0.0/104"})
+	if err != nil {
+		t.Fatalf("NewHostPolicy IPv4-mapped CIDR: %v", err)
+	}
+	if err := v4in6Policy.ValidateURL("http://[::ffff:10.0.0.5]:8080/hook"); err != nil {
+		t.Fatalf("expected IPv4-mapped CIDR to match IPv4-mapped URL, got: %v", err)
+	}
+
+	entry := repo.Entry{
+		ID:       1,
+		FileName: "007",
+		Status:   repo.EntryStatusReady,
+		CustomFields: map[string]any{
+			"label": "Infinity",
+		},
+	}
+	cf := []repo.CustomFieldDef{{Name: "label", Type: repo.CustomFieldTypeText}}
+	if MatchEntry(&repo.FilterGroup{Operator: "and", Conditions: []repo.Condition{{Field: "filename", Operator: "=", Value: "7"}}}, entry, cf) {
+		t.Fatal("expected string filename '007' = '7' to compare lexically as false")
+	}
+	if !MatchEntry(&repo.FilterGroup{Operator: "and", Conditions: []repo.Condition{{Field: "label", Operator: ">", Value: "999"}}}, entry, cf) {
+		t.Fatal("expected string label 'Infinity' > '999' to compare lexically as true")
 	}
 }

@@ -8,6 +8,9 @@ import (
 
 // GetOutputMimeTypes dynamically returns recommended target formats based on our supportedConversions map.
 func (c *FfmpegConverter) GetOutputMimeTypes(contentType string) []string {
+	if c == nil {
+		return []string{}
+	}
 	outputs := make([]string, 0, len(c.supportedConversions)) // Micro-optimization: pre-allocate capacity
 	for mime, profile := range c.supportedConversions {
 		if profile.ContentType == contentType && profile.IsRecommended {

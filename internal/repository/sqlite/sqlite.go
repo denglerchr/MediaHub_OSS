@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"mediahub_oss/internal/media"
 	"mediahub_oss/internal/repository"
+	"mediahub_oss/internal/repository/sqlutil"
 	"regexp"
 	"strings"
 	"sync"
@@ -35,9 +36,10 @@ type SQLiteRepository struct {
 	AllowedStatuses []repository.EntryStatus
 	MediaFields     map[string][]MediaField // Added MediaFields
 
-	cfMu    sync.RWMutex
-	locksMu sync.Mutex
-	locks   map[string]lockEntry
+	cfMu         sync.RWMutex
+	locksMu      sync.Mutex
+	locks        map[string]lockEntry
+	outboundDial sqlutil.OutboundDialect
 }
 
 type MediaField struct {
@@ -109,14 +111,16 @@ func NewRepository(path string) (*SQLiteRepository, error) {
 		mediaFields[contentType] = mediaFieldsOfContent
 	}
 
-	return &SQLiteRepository{
+	r := &SQLiteRepository{
 		DB:              db,
 		Cache:           c,
 		Builder:         builder,
 		AllowedStatuses: repository.GetAllEntryStatuses(),
 		MediaFields:     mediaFields, // TODO create map from media interface methods
 		locks:           make(map[string]lockEntry),
-	}, nil
+	}
+	r.outboundDial = r.buildOutboundDialect()
+	return r, nil
 }
 
 func mapToSQLiteType(t string) string {

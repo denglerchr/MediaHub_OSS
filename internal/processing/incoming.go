@@ -398,12 +398,13 @@ func (p *Processor) generatePreviewInBackground(db repo.Database, entry repo.Ent
 
 	entry.Status = repo.EntryStatusReady
 	entry.PreviewSize = previewSize
-	if finalEntry, err := p.Repo.UpdateEntry(finalizeCtx, db.ID, entry); err != nil {
+	finalEntry, err := p.Repo.UpdateEntry(finalizeCtx, db.ID, entry)
+	if err != nil {
 		p.Logger.Error("Failed to update status to ready after background preview", "entry", entry.ID, "error", err)
 		_ = p.Storage.DeletePreview(finalizeCtx, db.ID, entry.ID)
-	} else {
-		p.notifyReady(finalizeCtx, db, finalEntry)
+		return
 	}
+	p.notifyReady(finalizeCtx, db, finalEntry)
 }
 
 // markEntryReady finalizes a stored entry as ready.

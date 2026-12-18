@@ -12,39 +12,42 @@ import (
 	"mediahub_oss/internal/repository/sqlutil"
 )
 
-func (r *SQLiteRepository) searchDialect() sqlutil.SearchDialect {
-	return sqlutil.SearchDialect{
-		CustomFieldsPrefix: customFieldsPrefix,
-		MediaFieldAllowed:  r.isAllowedMediaField,
-		FormatOperator: func(op string) string {
-			upper := strings.ToUpper(op)
-			if upper == "ILIKE" {
-				return "LIKE"
-			}
-			return upper
-		},
-		CoordBoxExpr: func(cf repo.CustomFieldDef, box repo.BoundingBox) squirrel.Sqlizer {
-			if box.MinLng <= box.MaxLng {
-				return squirrel.Expr(
-					fmt.Sprintf(`"%s%d_lat" >= ? AND "%s%d_lat" <= ? AND "%s%d_lng" >= ? AND "%s%d_lng" <= ?`, customFieldsPrefix, cf.ID, customFieldsPrefix, cf.ID, customFieldsPrefix, cf.ID, customFieldsPrefix, cf.ID),
-					box.MinLat, box.MaxLat, box.MinLng, box.MaxLng,
-				)
-			}
-			return squirrel.Expr(
-				fmt.Sprintf(`"%s%d_lat" >= ? AND "%s%d_lat" <= ? AND ("%s%d_lng" >= ? OR "%s%d_lng" <= ?)`, customFieldsPrefix, cf.ID, customFieldsPrefix, cf.ID, customFieldsPrefix, cf.ID, customFieldsPrefix, cf.ID),
-				box.MinLat, box.MaxLat, box.MinLng, box.MaxLng,
-			)
-		},
+func (r *SQLiteRepository) outboundDialect() sqlutil.OutboundDialect {
+	if r.outboundDial.SearchDialect.CustomFieldsPrefix != "" {
+		return r.outboundDial
 	}
+	return r.buildOutboundDialect()
 }
 
-func (r *SQLiteRepository) outboundDialect() sqlutil.OutboundDialect {
+func (r *SQLiteRepository) buildOutboundDialect() sqlutil.OutboundDialect {
 	return sqlutil.OutboundDialect{
 		IsUniqueErr: isSQLiteUniqueViolation,
 		IsUndefinedTable: func(err error) bool {
 			return err != nil && strings.Contains(strings.ToLower(err.Error()), "no such table")
 		},
-		SearchDialect:     r.searchDialect(),
+		SearchDialect: sqlutil.SearchDialect{
+			CustomFieldsPrefix: customFieldsPrefix,
+			MediaFieldAllowed:  r.isAllowedMediaField,
+			FormatOperator: func(op string) string {
+				upper := strings.ToUpper(op)
+				if upper == "ILIKE" {
+					return "LIKE"
+				}
+				return upper
+			},
+			CoordBoxExpr: func(cf repo.CustomFieldDef, box repo.BoundingBox) squirrel.Sqlizer {
+				if box.MinLng <= box.MaxLng {
+					return squirrel.Expr(
+						fmt.Sprintf(`"%s%d_lat" >= ? AND "%s%d_lat" <= ? AND "%s%d_lng" >= ? AND "%s%d_lng" <= ?`, customFieldsPrefix, cf.ID, customFieldsPrefix, cf.ID, customFieldsPrefix, cf.ID, customFieldsPrefix, cf.ID),
+						box.MinLat, box.MaxLat, box.MinLng, box.MaxLng,
+					)
+				}
+				return squirrel.Expr(
+					fmt.Sprintf(`"%s%d_lat" >= ? AND "%s%d_lat" <= ? AND ("%s%d_lng" >= ? OR "%s%d_lng" <= ?)`, customFieldsPrefix, cf.ID, customFieldsPrefix, cf.ID, customFieldsPrefix, cf.ID, customFieldsPrefix, cf.ID),
+					box.MinLat, box.MaxLat, box.MinLng, box.MaxLng,
+				)
+			},
+		},
 		SupportSkipLocked: false,
 	}
 }

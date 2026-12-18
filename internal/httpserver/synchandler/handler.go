@@ -27,7 +27,7 @@ func (h *SyncHandler) ListSyncs(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	if _, ok := utils.GetDatabaseForRule(ctx, w, r, h.Repo, h.Logger, dbID); !ok {
+	if _, ok := utils.GetDatabaseForRule(ctx, w, h.Repo, h.Logger, dbID); !ok {
 		return
 	}
 
@@ -39,10 +39,8 @@ func (h *SyncHandler) ListSyncs(w http.ResponseWriter, r *http.Request) {
 
 	resp := make([]SyncResponse, 0, len(rules))
 	for _, s := range rules {
-		stats, err := h.Repo.GetSyncQueueStats(ctx, s.ID)
-		if err != nil {
-			h.Logger.Error("Failed to load sync queue stats", "sync_id", s.ID.String(), "error", err)
-			utils.RespondWithError(w, http.StatusInternalServerError, "Failed to retrieve sync queue statistics.")
+		stats, ok := h.loadSyncQueueStats(ctx, w, s.ID)
+		if !ok {
 			return
 		}
 		resp = append(resp, mapSyncResponse(s, stats))
@@ -67,11 +65,7 @@ func (h *SyncHandler) ListSyncs(w http.ResponseWriter, r *http.Request) {
 // @Router /database/{database_id}/sync/{syncID} [get]
 func (h *SyncHandler) GetSync(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
-	dbID, ok := utils.ParseULIDParam(w, r, "database_id")
-	if !ok {
-		return
-	}
-	syncID, ok := utils.ParseULIDParam(w, r, "syncID")
+	dbID, syncID, ok := utils.ParseRuleIDs(w, r, "syncID")
 	if !ok {
 		return
 	}
@@ -81,10 +75,8 @@ func (h *SyncHandler) GetSync(w http.ResponseWriter, r *http.Request) {
 		utils.RespondRuleRepoError(w, h.Logger, err, "Sync rule or database not found.", "", "Failed to retrieve sync rule")
 		return
 	}
-	stats, err := h.Repo.GetSyncQueueStats(ctx, syncID)
-	if err != nil {
-		h.Logger.Error("Failed to load sync queue stats", "sync_id", syncID.String(), "error", err)
-		utils.RespondWithError(w, http.StatusInternalServerError, "Failed to retrieve sync queue statistics.")
+	stats, ok := h.loadSyncQueueStats(ctx, w, syncID)
+	if !ok {
 		return
 	}
 
@@ -108,11 +100,7 @@ func (h *SyncHandler) GetSync(w http.ResponseWriter, r *http.Request) {
 // @Router /database/{database_id}/sync/{syncID} [delete]
 func (h *SyncHandler) DeleteSync(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
-	dbID, ok := utils.ParseULIDParam(w, r, "database_id")
-	if !ok {
-		return
-	}
-	syncID, ok := utils.ParseULIDParam(w, r, "syncID")
+	dbID, syncID, ok := utils.ParseRuleIDs(w, r, "syncID")
 	if !ok {
 		return
 	}
@@ -128,7 +116,7 @@ func (h *SyncHandler) DeleteSync(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	h.logAudit(r, "database.sync_delete", fmt.Sprintf("%s:%s", dbID.String(), syncID.String()), map[string]any{
+	utils.LogRuleAudit(h.Auditor, r, "database.sync_delete", dbID, syncID, map[string]any{
 		"database_id": dbID.String(),
 		"name":        existing.Name,
 	})

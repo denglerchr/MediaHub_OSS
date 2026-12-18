@@ -31,3 +31,16 @@ func ParseQueryInt64(r *http.Request, key string, defaultValue int64) (int64, er
 	}
 	return val, nil
 }
+
+// ParseQueryBool safely parses a boolean from query parameters, falling back to defaultValue if omitted.
+func ParseQueryBool(r *http.Request, key string, defaultValue bool) (bool, error) {
+	valStr := r.URL.Query().Get(key)
+	if valStr == "" {
+		return defaultValue, nil
+	}
+	val, err := strconv.ParseBool(valStr)
+	if err != nil {
+		return false, fmt.Errorf("invalid value for parameter '%s': must be a boolean", key)
+	}
+	return val, nil
+}

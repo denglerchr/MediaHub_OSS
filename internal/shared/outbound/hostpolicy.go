@@ -20,9 +20,9 @@ var ErrHostNotAllowed = errors.New("target host is not allowed by allowed_hosts 
 // HostPolicy enforces the outbound allowed_hosts policy for webhook and sync targets.
 type HostPolicy struct {
 	enabled         bool
-	allowAllRules   []hostRule
+	allowAllPorts   []string // optional port restrictions for wildcard "*" rules; "" matches any port
 	exactHosts      []hostRule
-	wildcardDomains []hostRule
+	wildcardDomains []hostRule // host pre-prefixed with "." (e.g. ".example.com")
 	globHosts       []hostRule
 	cidrs           []cidrRule
 }
@@ -57,7 +57,7 @@ func NewHostPolicy(allowedHosts []string) (*HostPolicy, error) {
 
 		// Bare "*" (or "*:port") allows all hosts.
 		if host == "*" {
-			p.allowAllRules = append(p.allowAllRules, hostRule{host: "*", port: port})
+			p.allowAllPorts = append(p.allowAllPorts, port)
 			continue
 		}
 
@@ -68,6 +68,9 @@ func NewHostPolicy(allowedHosts []string) (*HostPolicy, error) {
 				return nil, fmt.Errorf("invalid CIDR in allowed_hosts %q: %w", raw, err)
 			}
 			pfx = pfx.Masked()
+			if pfx.Addr().Is4In6() && pfx.Bits() >= 96 {
+				pfx = netip.PrefixFrom(pfx.Addr().Unmap(), pfx.Bits()-96).Masked()
+			}
 			p.cidrs = append(p.cidrs, cidrRule{prefix: pfx, port: port})
 			continue
 		}
@@ -80,16 +83,20 @@ func NewHostPolicy(allowedHosts []string) (*HostPolicy, error) {
 			continue
 		}
 
-		lowerHost := strings.TrimSuffix(strings.ToLower(host), ".")
-		if strings.HasPrefix(lowerHost, "*.") {
-			suffix := strings.TrimPrefix(lowerHost, "*.")
+		rawLowerHost := strings.ToLower(host)
+		if strings.HasPrefix(rawLowerHost, "*.") {
+			suffix := strings.TrimSuffix(strings.TrimPrefix(rawLowerHost, "*."), ".")
 			if suffix == "" {
 				return nil, fmt.Errorf("invalid wildcard host in allowed_hosts %q", raw)
 			}
 			if !strings.Contains(suffix, "*") {
-				p.wildcardDomains = append(p.wildcardDomains, hostRule{host: suffix, port: port})
+				p.wildcardDomains = append(p.wildcardDomains, hostRule{host: "." + suffix, port: port})
 				continue
 			}
+		}
+		lowerHost := strings.TrimSuffix(rawLowerHost, ".")
+		if lowerHost == "*" {
+			return nil, fmt.Errorf("invalid wildcard host in allowed_hosts %q", raw)
 		}
 		if strings.Contains(lowerHost, "*") {
 			if _, err := path.Match(lowerHost, ""); err != nil {
@@ -157,6 +164,16 @@ func (p *HostPolicy) ValidateURL(rawURL string) error {
 	if err != nil {
 		return fmt.Errorf("invalid URL: %w", err)
 	}
+	return p.validateParsedURL(u)
+}
+
+func (p *HostPolicy) validateParsedURL(u *url.URL) error {
+	if !p.IsEnabled() {
+		return ErrHostNotAllowed
+	}
+	if u == nil {
+		return fmt.Errorf("invalid outbound HTTP request")
+	}
 	scheme := strings.ToLower(u.Scheme)
 	if scheme != "http" && scheme != "https" {
 		return fmt.Errorf("URL scheme must be http or https")
@@ -187,14 +204,20 @@ func (p *HostPolicy) matchesHostPort(host, port string) bool {
 		return false
 	}
 
-	for _, rule := range p.allowAllRules {
-		if rule.port == "" || rule.port == port {
+	for _, allowedPort := range p.allowAllPorts {
+		if allowedPort == "" || allowedPort == port {
 			return true
 		}
 	}
 
 	if addr, err := netip.ParseAddr(host); err == nil {
-		return p.matchesAddrPort(addr.Unmap(), port)
+		addr = addr.Unmap()
+		for _, rule := range p.cidrs {
+			if rule.prefix.Contains(addr) && (rule.port == "" || rule.port == port) {
+				return true
+			}
+		}
+		return false
 	}
 
 	lowerHost := strings.TrimSuffix(strings.ToLower(host), ".")
@@ -204,23 +227,13 @@ func (p *HostPolicy) matchesHostPort(host, port string) bool {
 		}
 	}
 	for _, rule := range p.wildcardDomains {
-		// *.example.com matches foo.example.com and bar.baz.example.com, not bare example.com.
-		if strings.HasSuffix(lowerHost, "."+rule.host) && (rule.port == "" || rule.port == port) {
+		// *.example.com matches foo.example.com and bar.baz.example.com, not bare example.com or leading ".example.com".
+		if len(lowerHost) > len(rule.host) && strings.HasSuffix(lowerHost, rule.host) && (rule.port == "" || rule.port == port) {
 			return true
 		}
 	}
 	for _, rule := range p.globHosts {
 		if matched, err := path.Match(rule.host, lowerHost); err == nil && matched && (rule.port == "" || rule.port == port) {
-			return true
-		}
-	}
-	return false
-}
-
-func (p *HostPolicy) matchesAddrPort(addr netip.Addr, port string) bool {
-	addr = addr.Unmap()
-	for _, rule := range p.cidrs {
-		if rule.prefix.Contains(addr) && (rule.port == "" || rule.port == port) {
 			return true
 		}
 	}
@@ -236,7 +249,7 @@ func (rt *policyRoundTripper) RoundTrip(req *http.Request) (*http.Response, erro
 	if req == nil || req.URL == nil {
 		return nil, fmt.Errorf("invalid outbound HTTP request")
 	}
-	if err := rt.policy.ValidateURL(req.URL.String()); err != nil {
+	if err := rt.policy.validateParsedURL(req.URL); err != nil {
 		return nil, err
 	}
 	return rt.base.RoundTrip(req)
@@ -259,21 +272,29 @@ func (p *HostPolicy) NewSafeHTTPClient(timeout time.Duration, idleOnly bool) *ht
 		KeepAlive: 30 * time.Second,
 	}
 
-	transport := &http.Transport{
-		Proxy:                 http.ProxyFromEnvironment,
-		ForceAttemptHTTP2:     true,
-		MaxIdleConns:          16,
-		IdleConnTimeout:       maxDuration(timeout, 30*time.Second),
-		TLSHandshakeTimeout:   timeout,
-		ResponseHeaderTimeout: timeout,
-		ExpectContinueTimeout: minDuration(timeout, 2*time.Second),
-		DialContext: func(ctx context.Context, network, addr string) (net.Conn, error) {
+	dialFn := dialer.DialContext
+	if idleOnly {
+		dialFn = func(ctx context.Context, network, addr string) (net.Conn, error) {
 			conn, err := dialer.DialContext(ctx, network, addr)
 			if err != nil {
 				return nil, err
 			}
-			return wrapIdleConn(conn, idleOnly, timeout), nil
-		},
+			return &idleTimeoutConn{
+				Conn:        conn,
+				idleTimeout: timeout,
+			}, nil
+		}
+	}
+
+	transport := &http.Transport{
+		Proxy:                 http.ProxyFromEnvironment,
+		ForceAttemptHTTP2:     true,
+		MaxIdleConns:          16,
+		IdleConnTimeout:       max(timeout, 30*time.Second),
+		TLSHandshakeTimeout:   timeout,
+		ResponseHeaderTimeout: timeout,
+		ExpectContinueTimeout: min(timeout, 2*time.Second),
+		DialContext:           dialFn,
 	}
 
 	client := &http.Client{
@@ -281,27 +302,11 @@ func (p *HostPolicy) NewSafeHTTPClient(timeout time.Duration, idleOnly bool) *ht
 			policy: p,
 			base:   transport,
 		},
-		CheckRedirect: func(req *http.Request, via []*http.Request) error {
-			if len(via) >= 10 {
-				return errors.New("stopped after 10 redirects")
-			}
-			return p.ValidateURL(req.URL.String())
-		},
 	}
 	if !idleOnly {
 		client.Timeout = timeout
 	}
 	return client
-}
-
-func wrapIdleConn(conn net.Conn, idleOnly bool, idleTimeout time.Duration) net.Conn {
-	if !idleOnly || idleTimeout <= 0 {
-		return conn
-	}
-	return &idleTimeoutConn{
-		Conn:        conn,
-		idleTimeout: idleTimeout,
-	}
 }
 
 // idleTimeoutConn refreshes read/write socket deadlines on each I/O call so an
@@ -333,18 +338,4 @@ func (c *idleTimeoutConn) Write(b []byte) (int, error) {
 		_ = c.Conn.SetReadDeadline(deadline)
 	}
 	return n, err
-}
-
-func minDuration(a, b time.Duration) time.Duration {
-	if a < b {
-		return a
-	}
-	return b
-}
-
-func maxDuration(a, b time.Duration) time.Duration {
-	if a > b {
-		return a
-	}
-	return b
 }

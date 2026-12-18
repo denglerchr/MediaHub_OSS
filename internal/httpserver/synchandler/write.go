@@ -7,7 +7,6 @@ import (
 
 	"mediahub_oss/internal/httpserver/utils"
 	repo "mediahub_oss/internal/repository"
-	"mediahub_oss/internal/repository/sqlutil"
 	"mediahub_oss/internal/shared/outbound"
 	"mediahub_oss/internal/shared/ulid"
 )
@@ -36,12 +35,11 @@ func (h *SyncHandler) CreateSync(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	if !h.isEnabled() {
-		utils.RespondWithError(w, http.StatusServiceUnavailable, "Outbound sync is globally disabled (sync.allowed_hosts is empty).")
+	if !h.requireEnabled(w) {
 		return
 	}
 
-	db, ok := utils.GetDatabaseForRule(ctx, w, r, h.Repo, h.Logger, dbID)
+	db, ok := utils.GetDatabaseForRule(ctx, w, h.Repo, h.Logger, dbID)
 	if !ok {
 		return
 	}
@@ -75,7 +73,7 @@ func (h *SyncHandler) CreateSync(w http.ResponseWriter, r *http.Request) {
 		utils.RespondWithError(w, http.StatusBadRequest, fmt.Sprintf("invalid filter: %v", err))
 		return
 	}
-	if err := sqlutil.ValidateStaticFields(payload.StaticFields); err != nil {
+	if err := repo.ValidateStaticFields(payload.StaticFields); err != nil {
 		utils.RespondWithError(w, http.StatusBadRequest, fmt.Sprintf("invalid static_fields: %v", err))
 		return
 	}
@@ -108,7 +106,7 @@ func (h *SyncHandler) CreateSync(w http.ResponseWriter, r *http.Request) {
 		RemoteURL:        strings.TrimSpace(payload.RemoteURL),
 		RemoteDatabaseID: remoteDBID,
 		APIKey:           apiKey,
-		APIKeyHint:       sqlutil.FormatAPIKeyHint(apiKey),
+		APIKeyHint:       repo.FormatAPIKeyHint(apiKey),
 		Filter:           payload.Filter,
 		StaticFields:     staticFields,
 		Enabled:          enabled,
@@ -120,7 +118,7 @@ func (h *SyncHandler) CreateSync(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// Never log api_key in audit details.
-	h.logAudit(r, "database.sync_create", fmt.Sprintf("%s:%s", dbID.String(), created.ID.String()), map[string]any{
+	utils.LogRuleAudit(h.Auditor, r, "database.sync_create", dbID, created.ID, map[string]any{
 		"database_id":        dbID.String(),
 		"name":               created.Name,
 		"remote_url":         created.RemoteURL,
@@ -130,7 +128,7 @@ func (h *SyncHandler) CreateSync(w http.ResponseWriter, r *http.Request) {
 		"sync_cursor_id":     created.SyncCursorID,
 	})
 
-	if created.Enabled && backfill && h.Worker != nil {
+	if created.Enabled && backfill {
 		h.Worker.Notify()
 	}
 
@@ -158,20 +156,15 @@ func (h *SyncHandler) CreateSync(w http.ResponseWriter, r *http.Request) {
 // @Router /database/{database_id}/sync/{syncID} [patch]
 func (h *SyncHandler) PatchSync(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
-	dbID, ok := utils.ParseULIDParam(w, r, "database_id")
+	dbID, syncID, ok := utils.ParseRuleIDs(w, r, "syncID")
 	if !ok {
 		return
 	}
-	syncID, ok := utils.ParseULIDParam(w, r, "syncID")
-	if !ok {
-		return
-	}
-	if !h.isEnabled() {
-		utils.RespondWithError(w, http.StatusServiceUnavailable, "Outbound sync is globally disabled (sync.allowed_hosts is empty).")
+	if !h.requireEnabled(w) {
 		return
 	}
 
-	db, ok := utils.GetDatabaseForRule(ctx, w, r, h.Repo, h.Logger, dbID)
+	db, ok := utils.GetDatabaseForRule(ctx, w, h.Repo, h.Logger, dbID)
 	if !ok {
 		return
 	}
@@ -213,7 +206,7 @@ func (h *SyncHandler) PatchSync(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		existing.APIKey = apiKey
-		existing.APIKeyHint = sqlutil.FormatAPIKeyHint(apiKey)
+		existing.APIKeyHint = repo.FormatAPIKeyHint(apiKey)
 	}
 	if payload.Filter.Set {
 		if err := outbound.ValidateFilterGroup(payload.Filter.Value, db.ContentType, db.CustomFields); err != nil {
@@ -223,7 +216,7 @@ func (h *SyncHandler) PatchSync(w http.ResponseWriter, r *http.Request) {
 		existing.Filter = payload.Filter.Value
 	}
 	if payload.StaticFields.Set {
-		if err := sqlutil.ValidateStaticFields(payload.StaticFields.Value); err != nil {
+		if err := repo.ValidateStaticFields(payload.StaticFields.Value); err != nil {
 			utils.RespondWithError(w, http.StatusBadRequest, fmt.Sprintf("invalid static_fields: %v", err))
 			return
 		}
@@ -239,18 +232,16 @@ func (h *SyncHandler) PatchSync(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if !wasEnabled && updated.Enabled && h.Worker != nil {
+	if !wasEnabled && updated.Enabled {
 		h.Worker.Notify()
 	}
 
-	stats, err := h.Repo.GetSyncQueueStats(ctx, syncID)
-	if err != nil {
-		h.Logger.Error("Failed to load sync queue stats", "sync_id", syncID.String(), "error", err)
-		utils.RespondWithError(w, http.StatusInternalServerError, "Failed to retrieve sync queue statistics.")
+	stats, ok := h.loadSyncQueueStats(ctx, w, syncID)
+	if !ok {
 		return
 	}
 
-	h.logAudit(r, "database.sync_update", fmt.Sprintf("%s:%s", dbID.String(), syncID.String()), map[string]any{
+	utils.LogRuleAudit(h.Auditor, r, "database.sync_update", dbID, syncID, map[string]any{
 		"database_id": dbID.String(),
 		"name":        updated.Name,
 		"enabled":     updated.Enabled,

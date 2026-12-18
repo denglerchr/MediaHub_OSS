@@ -105,16 +105,16 @@ func registerFlags(cmd *cobra.Command) {
 
 	// Webhook Settings
 	cmd.Flags().StringSlice("webhooks-allowed-hosts", []string{}, "Allowed target hosts, wildcard/glob patterns (including '*' to allow all), IPs, or CIDRs for outbound webhooks (empty disables globally).")
-	cmd.Flags().String("webhooks-timeout", "10s", "HTTP request timeout per webhook delivery attempt.")
-	cmd.Flags().Int("webhooks-max-concurrency", 2, "Maximum concurrent webhook worker goroutines.")
-	cmd.Flags().Int("webhooks-queue-size", 128, "Bounded capacity of the in-memory webhook event channel.")
+	cmd.Flags().String("webhooks-timeout", config.DefaultWebhookTimeoutStr, "HTTP request timeout per webhook delivery attempt.")
+	cmd.Flags().Int("webhooks-max-concurrency", config.DefaultWebhookMaxConcurrency, "Maximum concurrent webhook worker goroutines.")
+	cmd.Flags().Int("webhooks-queue-size", config.DefaultWebhookQueueSize, "Bounded capacity of the in-memory webhook event channel.")
 
 	// Sync Settings
 	cmd.Flags().StringSlice("sync-allowed-hosts", []string{}, "Allowed target hosts, wildcard/glob patterns (including '*' to allow all), IPs, or CIDRs for Edge -> Central sync (empty disables globally).")
 	cmd.Flags().String("sync-instance-id", "", "Edge instance identifier used in outbound Idempotency-Key generation (defaults to hardware ID on SQLite).")
-	cmd.Flags().String("sync-timeout", "10s", "Dial, response-header, and streaming idle timeout per sync upload.")
-	cmd.Flags().Int("sync-max-concurrency-per-target", 2, "Maximum concurrent sync uploads per target rule.")
-	cmd.Flags().String("sync-poll-interval", "30s", "Fallback poll interval for sync retries and pending rows.")
+	cmd.Flags().String("sync-timeout", config.DefaultSyncTimeoutStr, "Dial, response-header, and streaming idle timeout per sync upload.")
+	cmd.Flags().Int("sync-max-concurrency-per-target", config.DefaultSyncMaxConcurrencyPerTarget, "Maximum concurrent sync uploads per target rule.")
+	cmd.Flags().String("sync-poll-interval", config.DefaultSyncPollIntervalStr, "Fallback poll interval for sync retries and pending rows.")
 
 	flagToViperKey := map[string]string{
 		"server-host":                      "server.host",
@@ -183,6 +183,7 @@ func serve(globalOptions *GlobalOptions, frontendFS fs.FS) error {
 		return err
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
 
 	logger.Info("Bootstrapping MediaHub server...")
 
@@ -210,13 +211,12 @@ func serve(globalOptions *GlobalOptions, frontendFS fs.FS) error {
 	if err != nil {
 		return err
 	}
-	defer svcs.closeServices()
-
 	// Cancel the context (stopping housekeeping scheduler and queue monitor)
-	// before the background services and repository are torn down. Defers run in
-	// reverse order, so this must be registered last: workers get the stop signal
-	// first, then services shut down, then the repository closes.
-	defer stop()
+	// before shutting down background services and closing the repository.
+	defer func() {
+		stop()
+		svcs.closeServices()
+	}()
 
 	// 5. Build REST handlers.
 	handlers, err := buildHandlers(cfg, repo, storageProvider, svcs, logger, startTime)
@@ -280,17 +280,26 @@ func buildHandlers(cfg *config.Config, repo repository.Repository, storageProvid
 	infoH := ih.NewInfoHandler(
 		docs.SwaggerInfo.Version,
 		svcs.mediaConverter,
-		cfg.Auth.OIDC.Enabled,
-		cfg.Auth.OIDC.DisableLoginPage,
-		cfg.Auth.OIDC.IssuerURL,
-		cfg.Auth.OIDC.ClientID,
-		cfg.Auth.OIDC.RedirectURL,
+		ih.OIDCConfig{
+			Enabled:           cfg.Auth.OIDC.Enabled,
+			LoginPageDisabled: cfg.Auth.OIDC.DisableLoginPage,
+			IssuerURL:         cfg.Auth.OIDC.IssuerURL,
+			ClientID:          cfg.Auth.OIDC.ClientID,
+			RedirectURL:       cfg.Auth.OIDC.RedirectURL,
+		},
 		oidcProvider,
-		cfg.Logging.Audit.Enabled && cfg.Logging.Audit.Type == "database",
-		svcs.webhookPolicy.IsEnabled(),
-		svcs.syncPolicy.IsEnabled(),
+		ih.FeaturesConfig{
+			AuditLogs: cfg.Logging.Audit.Enabled && cfg.Logging.Audit.Type == "database",
+			Webhooks:  svcs.webhookPolicy.IsEnabled(),
+			Sync:      svcs.syncPolicy.IsEnabled(),
+		},
 	)
 	infoH.StartTime = startTime
+
+	var syncNotifier eh.SyncNotifier
+	if svcs.syncWorker != nil {
+		syncNotifier = svcs.syncWorker
+	}
 
 	return &httpserver.Handlers{
 		InfoHandler: *infoH,
@@ -304,7 +313,7 @@ func buildHandlers(cfg *config.Config, repo repository.Repository, storageProvid
 			Processor:              svcs.processor,
 			Imports:                svcs.importManager,
 			EventListener:          svcs.eventListener,
-			SyncNotifier:           svcs.syncWorker,
+			SyncNotifier:           syncNotifier,
 		},
 		DatabaseHandler: dbh.DatabaseHandler{
 			Logger:      logger,

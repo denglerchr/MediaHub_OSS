@@ -40,15 +40,17 @@ func TestInfoHandler_GetInfo_OIDCEnabled_WithAuthEndpoint(t *testing.T) {
 	handler := infohandler.NewInfoHandler(
 		"1.0.0-test",
 		mc,
-		true, // oidcEnabled
-		false,
-		"https://idp.example.com",
-		"mediahub-client",
-		"https://app.example.com/auth/callback",
+		infohandler.OIDCConfig{
+			Enabled:     true,
+			IssuerURL:   "https://idp.example.com",
+			ClientID:    "mediahub-client",
+			RedirectURL: "https://app.example.com/auth/callback",
+		},
 		provider,
-		false,
-		true,
-		true,
+		infohandler.FeaturesConfig{
+			Webhooks: true,
+			Sync:     true,
+		},
 	)
 
 	req := httptest.NewRequest(http.MethodGet, "/api/info", nil)
@@ -82,15 +84,9 @@ func TestInfoHandler_GetInfo_OIDCDisabled(t *testing.T) {
 	handler := infohandler.NewInfoHandler(
 		"1.0.0-test",
 		mc,
-		false, // oidcEnabled
-		false,
-		"",
-		"",
-		"",
+		infohandler.OIDCConfig{},
 		nil,
-		false,
-		false,
-		false,
+		infohandler.FeaturesConfig{},
 	)
 
 	req := httptest.NewRequest(http.MethodGet, "/api/info", nil)

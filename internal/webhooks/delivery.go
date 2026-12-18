@@ -4,10 +4,10 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
-	"net/textproto"
 	"strconv"
 	"strings"
 	"time"
@@ -30,49 +30,46 @@ func (d *Dispatcher) deliverWithRetry(job webhookJob) {
 		return
 	}
 
-	var lastStatus int
-	var lastErrMsg string
-
 	for attempt := 0; attempt < defaultMaxAttempts; attempt++ {
 		if d.workerCtx.Err() != nil {
 			return
 		}
 		if attempt > 0 {
 			backoff := outbound.NextBackoff(attempt-1, d.baseBackoff, d.maxBackoff, 0.2)
-			timer := time.NewTimer(backoff)
-			select {
-			case <-d.workerCtx.Done():
-				timer.Stop()
+			if !outbound.SleepContext(d.workerCtx, backoff, nil) {
 				return
-			case <-timer.C:
 			}
 		}
 
 		statusCode, reqErr := d.sendSingle(d.workerCtx, job.webhook, job.deliveryID, bodyBytes)
-		now := time.Now()
-		if reqErr == nil && statusCode >= 200 && statusCode < 300 {
-			d.recordOutcome(job.webhook.ID, statusCode, "", now)
+		success, errMsg := formatDeliveryOutcome(statusCode, reqErr)
+		d.recordOutcome(job.webhook.ID, statusCode, errMsg, time.Now())
+		if success {
 			return
 		}
 
-		lastStatus = statusCode
-		if reqErr != nil {
-			lastErrMsg = reqErr.Error()
-		} else {
-			lastErrMsg = fmt.Sprintf("receiver responded with HTTP %d", statusCode)
+		// Treat redirect host policy blocks and non-429 4xx responses as non-retriable.
+		if errors.Is(reqErr, outbound.ErrHostNotAllowed) {
+			return
 		}
-
-		// Only retry transient transport errors, 429, or 5xx.
 		if reqErr == nil && statusCode != http.StatusTooManyRequests && statusCode < 500 {
-			d.recordOutcome(job.webhook.ID, lastStatus, lastErrMsg, now)
 			return
 		}
-		d.recordOutcome(job.webhook.ID, lastStatus, lastErrMsg, now)
 	}
 }
 
+func formatDeliveryOutcome(statusCode int, reqErr error) (bool, string) {
+	if reqErr != nil {
+		return false, reqErr.Error()
+	}
+	if statusCode >= 200 && statusCode < 300 {
+		return true, ""
+	}
+	return false, fmt.Sprintf("receiver responded with HTTP %d", statusCode)
+}
+
 // SendTest synchronously sends a synthetic webhook.test event using the configured
-// webhook URL, headers, and SSRF policy.
+// webhook URL, headers, and allowed_hosts policy.
 func (d *Dispatcher) SendTest(ctx context.Context, wh repo.DatabaseWebhook) (TestResult, error) {
 	if err := d.hostPolicy.ValidateURL(wh.URL); err != nil {
 		return TestResult{}, err
@@ -109,14 +106,7 @@ func (d *Dispatcher) SendTest(ctx context.Context, wh repo.DatabaseWebhook) (Tes
 	statusCode, reqErr := d.sendSingle(ctx, wh, deliveryID, bodyBytes)
 	latencyMs := time.Since(now).Milliseconds()
 
-	var errStr string
-	success := reqErr == nil && statusCode >= 200 && statusCode < 300
-	if reqErr != nil {
-		errStr = reqErr.Error()
-	} else if !success {
-		errStr = fmt.Sprintf("receiver responded with HTTP %d", statusCode)
-	}
-
+	success, errStr := formatDeliveryOutcome(statusCode, reqErr)
 	d.recordOutcome(wh.ID, statusCode, errStr, time.Now())
 
 	return TestResult{
@@ -143,7 +133,7 @@ func (d *Dispatcher) sendSingle(ctx context.Context, wh repo.DatabaseWebhook, de
 		if _, reserved := reservedHeaderNames[strings.ToLower(key)]; reserved {
 			continue
 		}
-		req.Header.Set(textproto.CanonicalMIMEHeaderKey(key), v)
+		req.Header.Set(key, v)
 	}
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("webhook-id", deliveryID)

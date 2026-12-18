@@ -1,6 +1,7 @@
 package webhookhandler
 
 import (
+	"encoding/json"
 	"log/slog"
 
 	"mediahub_oss/internal/httpserver/utils"
@@ -33,10 +34,36 @@ type WebhookCreatePayload struct {
 type WebhookPatchPayload struct {
 	Name    *string                 `json:"name,omitempty"`
 	URL     *string                 `json:"url,omitempty"`
-	Events  *[]string               `json:"events,omitempty"`
+	Events  []string                `json:"events,omitempty"`
 	Headers utils.OptionalStringMap `json:"headers" swaggertype:"object"`
 	Filter  utils.OptionalFilter    `json:"filter" swaggertype:"object"`
 	Enabled *bool                   `json:"enabled,omitempty"`
+
+	eventsSet bool
+}
+
+// UnmarshalJSON tracks whether "events" was explicitly provided (including null)
+// while keeping Events typed as []string for OpenAPI schema generation.
+func (p *WebhookPatchPayload) UnmarshalJSON(data []byte) error {
+	var raw struct {
+		Name    *string                   `json:"name,omitempty"`
+		URL     *string                   `json:"url,omitempty"`
+		Events  utils.OptionalStringSlice `json:"events"`
+		Headers utils.OptionalStringMap   `json:"headers"`
+		Filter  utils.OptionalFilter      `json:"filter"`
+		Enabled *bool                     `json:"enabled,omitempty"`
+	}
+	if err := json.Unmarshal(data, &raw); err != nil {
+		return err
+	}
+	p.Name = raw.Name
+	p.URL = raw.URL
+	p.Events = raw.Events.Value
+	p.eventsSet = raw.Events.Set
+	p.Headers = raw.Headers
+	p.Filter = raw.Filter
+	p.Enabled = raw.Enabled
+	return nil
 }
 
 // WebhookResponse represents a configured webhook plus per-instance runtime status.

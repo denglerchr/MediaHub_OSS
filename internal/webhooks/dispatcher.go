@@ -26,15 +26,18 @@ type Dispatcher struct {
 	baseBackoff time.Duration
 	maxBackoff  time.Duration
 
-	mu           sync.RWMutex
+	statsMu      sync.RWMutex
 	runtimeStats map[repo.ULID]RuntimeStatus
+	deletedIDs   map[repo.ULID]struct{}
 
+	queueMu      sync.RWMutex
 	workerCtx    context.Context
 	workerCancel context.CancelFunc
 	wg           sync.WaitGroup
 	shuttingDown atomic.Bool
 	startOnce    sync.Once
 	stopOnce     sync.Once
+	stopWatcher  func() bool
 }
 
 // NewDispatcher creates an in-memory webhook Dispatcher. Call Start to launch workers.
@@ -63,9 +66,6 @@ func NewDispatcher(repository repo.Repository, logger *slog.Logger, cfg Config) 
 		maxBackoff = defaultMaxBackoff
 	}
 	policy := cfg.HostPolicy
-	if policy == nil {
-		policy, _ = outbound.NewHostPolicy(nil)
-	}
 
 	workerCtx, workerCancel := context.WithCancel(context.Background())
 	return &Dispatcher{
@@ -94,13 +94,12 @@ func (d *Dispatcher) Start(ctx context.Context) {
 		return
 	}
 	d.startOnce.Do(func() {
-		go func() {
-			select {
-			case <-ctx.Done():
-				d.stopAccepting()
-			case <-d.workerCtx.Done():
-			}
-		}()
+		d.queueMu.Lock()
+		defer d.queueMu.Unlock()
+		if d.shuttingDown.Load() {
+			return
+		}
+		d.stopWatcher = context.AfterFunc(ctx, d.stopAccepting)
 		for i := 0; i < d.maxWorkers; i++ {
 			d.wg.Add(1)
 			go d.runWorker()
@@ -110,10 +109,10 @@ func (d *Dispatcher) Start(ctx context.Context) {
 
 func (d *Dispatcher) stopAccepting() {
 	d.stopOnce.Do(func() {
-		d.mu.Lock()
+		d.queueMu.Lock()
 		d.shuttingDown.Store(true)
 		close(d.queue)
-		d.mu.Unlock()
+		d.queueMu.Unlock()
 	})
 }
 
@@ -123,23 +122,15 @@ func (d *Dispatcher) Shutdown(ctx context.Context) error {
 	if d == nil {
 		return nil
 	}
-	d.stopAccepting()
-
-	done := make(chan struct{})
-	go func() {
-		d.wg.Wait()
-		close(done)
-	}()
-
-	select {
-	case <-done:
-		d.workerCancel()
-		return nil
-	case <-ctx.Done():
-		d.workerCancel()
-		<-done
-		return ctx.Err()
+	d.queueMu.Lock()
+	stopWatcher := d.stopWatcher
+	d.stopWatcher = nil
+	d.queueMu.Unlock()
+	if stopWatcher != nil {
+		stopWatcher()
 	}
+	d.stopAccepting()
+	return outbound.WaitShutdown(ctx, &d.wg, d.workerCancel)
 }
 
 func (d *Dispatcher) HasUpdateSubscribers() bool {
@@ -175,7 +166,8 @@ func (d *Dispatcher) dispatchEvent(ctx context.Context, db repo.Database, entry 
 		return
 	}
 
-	payloadEntry := entryToPayload(db.ID, entry)
+	var payloadEntry EntryPayload
+	var payloadReady bool
 	for _, wh := range webhooks {
 		if !wh.Enabled || !wh.Events.HasEvent(eventBit) {
 			continue
@@ -188,21 +180,24 @@ func (d *Dispatcher) dispatchEvent(ctx context.Context, db repo.Database, entry 
 			d.recordOutcome(wh.ID, 0, err.Error(), time.Now())
 			continue
 		}
+		if !payloadReady {
+			payloadEntry = entryToPayload(db.ID, entry)
+			payloadReady = true
+		}
 
-		job := webhookJob{
+		d.enqueueJob(webhookJob{
 			webhook:    wh,
 			deliveryID: ulid.New().String(),
 			eventName:  eventName,
-			databaseID: db.ID.String(),
+			databaseID: payloadEntry.DatabaseID,
 			entry:      payloadEntry,
-		}
-		d.enqueueJob(job)
+		})
 	}
 }
 
 func (d *Dispatcher) enqueueJob(job webhookJob) {
-	d.mu.RLock()
-	defer d.mu.RUnlock()
+	d.queueMu.RLock()
+	defer d.queueMu.RUnlock()
 	if d.shuttingDown.Load() {
 		return
 	}
@@ -223,13 +218,14 @@ func (d *Dispatcher) runWorker() {
 }
 
 func (d *Dispatcher) recordOutcome(webhookID repo.ULID, statusCode int, errMsg string, ts time.Time) {
-	if d == nil {
-		return
-	}
 	nowMs := ts.UnixMilli()
 
-	d.mu.Lock()
-	defer d.mu.Unlock()
+	d.statsMu.Lock()
+	defer d.statsMu.Unlock()
+
+	if _, deleted := d.deletedIDs[webhookID]; deleted {
+		return
+	}
 
 	cur := d.runtimeStats[webhookID]
 	cur.LastStatusCode = statusCode
@@ -248,8 +244,8 @@ func (d *Dispatcher) GetRuntimeStatus(webhookID repo.ULID) RuntimeStatus {
 	if d == nil {
 		return RuntimeStatus{}
 	}
-	d.mu.RLock()
-	defer d.mu.RUnlock()
+	d.statsMu.RLock()
+	defer d.statsMu.RUnlock()
 	return d.runtimeStats[webhookID]
 }
 
@@ -258,7 +254,13 @@ func (d *Dispatcher) ClearRuntimeStatus(webhookID repo.ULID) {
 	if d == nil {
 		return
 	}
-	d.mu.Lock()
-	defer d.mu.Unlock()
+	d.statsMu.Lock()
+	defer d.statsMu.Unlock()
 	delete(d.runtimeStats, webhookID)
+	if d.deletedIDs == nil {
+		d.deletedIDs = make(map[repo.ULID]struct{})
+	} else if len(d.deletedIDs) >= 1024 {
+		clear(d.deletedIDs)
+	}
+	d.deletedIDs[webhookID] = struct{}{}
 }

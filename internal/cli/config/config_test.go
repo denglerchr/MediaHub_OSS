@@ -459,6 +459,34 @@ root = "storage_root"
 	if err := cfg.ValidateConfig(); err == nil {
 		t.Fatalf("expected ValidateConfig to reject invalid CIDR in sync.allowed_hosts")
 	}
+	cfg.Sync.AllowedHosts = nil
+
+	// HostPolicy is populated on GetWebhooksConfig and GetSyncConfig
+	if whCfg.HostPolicy == nil || whCfg.HostPolicy.IsEnabled() {
+		t.Fatalf("expected non-nil disabled HostPolicy on default webhooks config")
+	}
+	if syncCfg.HostPolicy == nil || syncCfg.HostPolicy.IsEnabled() {
+		t.Fatalf("expected non-nil disabled HostPolicy on default sync config")
+	}
+
+	// Non-positive or invalid durations are rejected
+	for _, badDur := range []string{"0s", "-5s", "notaduration"} {
+		cfg.Webhooks.Timeout = badDur
+		if err := cfg.ValidateConfig(); err == nil {
+			t.Fatalf("expected ValidateConfig to reject webhooks.timeout=%q", badDur)
+		}
+		cfg.Webhooks.Timeout = ""
+
+		cfg.Sync.Timeout = badDur
+		if err := cfg.ValidateConfig(); err == nil {
+			t.Fatalf("expected ValidateConfig to reject sync.timeout=%q", badDur)
+		}
+		cfg.Sync.Timeout = ""
+
+		cfg.Sync.PollInterval = badDur
+		if err := cfg.ValidateConfig(); err == nil {
+			t.Fatalf("expected ValidateConfig to reject sync.poll_interval=%q", badDur)
+		}
+		cfg.Sync.PollInterval = ""
+	}
 }
-
-

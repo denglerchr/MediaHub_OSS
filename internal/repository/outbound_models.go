@@ -1,8 +1,13 @@
 package repository
 
 import (
+	"encoding/json"
 	"fmt"
+	"math"
+	"strings"
 	"time"
+
+	"mediahub_oss/internal/shared/customerrors"
 )
 
 // WebhookEventMask stores subscribed webhook events as an integer bitmask
@@ -54,7 +59,7 @@ func ParseWebhookEvents(names []string) (WebhookEventMask, error) {
 
 // FormatWebhookEvents converts a WebhookEventMask into deterministic HTTP event names.
 func FormatWebhookEvents(mask WebhookEventMask) []string {
-	var out []string
+	out := make([]string, 0, 3)
 	if mask.HasEvent(WebhookEventEntryReady) {
 		out = append(out, WebhookEventNameReady)
 	}
@@ -63,9 +68,6 @@ func FormatWebhookEvents(mask WebhookEventMask) []string {
 	}
 	if mask.HasEvent(WebhookEventEntryFailed) {
 		out = append(out, WebhookEventNameFailed)
-	}
-	if out == nil {
-		return []string{}
 	}
 	return out
 }
@@ -102,6 +104,61 @@ func IsValidSyncOutStatus(s SyncOutStatus) bool {
 	default:
 		return false
 	}
+}
+
+// IsUnsynced reports whether s represents an entry that has not yet completed upload to Central.
+func (s SyncOutStatus) IsUnsynced() bool {
+	return s == SyncStatusPending || s == SyncStatusInProgress || s == SyncStatusFailed
+}
+
+// FormatAPIKeyHint masks a secret API key into a non-sensitive display hint.
+func FormatAPIKeyHint(key string) string {
+	trimmed := strings.TrimSpace(key)
+	if len(trimmed) >= 12 && strings.HasPrefix(trimmed, "srv_") {
+		return "srv_..." + trimmed[len(trimmed)-4:]
+	}
+	if len(trimmed) > 8 {
+		return trimmed[:4] + "..." + trimmed[len(trimmed)-4:]
+	}
+	if len(trimmed) == 0 {
+		return ""
+	}
+	return "***"
+}
+
+// ValidateStaticFields validates static custom-field overrides on a sync rule.
+// Each key must have no leading/trailing whitespace, be 1..64 characters, and not collide
+// with reserved standard/media field names; each value must be nil, a finite scalar, or a Coordinate.
+func ValidateStaticFields(fields map[string]any) error {
+	for k, v := range fields {
+		trimmed := strings.TrimSpace(k)
+		if trimmed == "" || trimmed != k || len(k) > 64 {
+			return fmt.Errorf("%w: static_fields key %q must be 1..64 characters without leading or trailing whitespace", customerrors.ErrValidation, k)
+		}
+		if IsReservedCustomFieldName(k) {
+			return fmt.Errorf("%w: static_fields key %q is a reserved standard or media field name", customerrors.ErrValidation, k)
+		}
+		if v == nil {
+			continue
+		}
+		switch val := v.(type) {
+		case string, bool, int, int32, int64:
+		case float64:
+			if math.IsNaN(val) || math.IsInf(val, 0) {
+				return fmt.Errorf("%w: static_fields[%q] must be a finite number", customerrors.ErrValidation, k)
+			}
+		case json.Number:
+			f, err := val.Float64()
+			if err != nil || math.IsNaN(f) || math.IsInf(f, 0) {
+				return fmt.Errorf("%w: static_fields[%q] must be a finite number", customerrors.ErrValidation, k)
+			}
+		default:
+			if _, err := ParseCoordinate(v); err != nil {
+				return fmt.Errorf("%w: static_fields[%q] must be a scalar or coordinate object", customerrors.ErrValidation, k)
+			}
+		}
+	}
+	return nil
 }
 
 // DatabaseSync represents an Edge -> Central synchronization rule in database_syncs.

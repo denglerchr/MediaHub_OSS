@@ -46,7 +46,7 @@ type Worker struct {
 	logger     *slog.Logger
 	hostPolicy *outbound.HostPolicy
 	httpClient *http.Client
-	testClient *http.Client
+	timeout    time.Duration
 
 	instanceID       string
 	localVersion     string
@@ -70,6 +70,7 @@ type Worker struct {
 	shuttingDown atomic.Bool
 	startOnce    sync.Once
 	stopOnce     sync.Once
+	stopWatcher  func() bool
 }
 
 // NewWorker creates a new sync Worker. Call Start to run background replication.
@@ -98,9 +99,6 @@ func NewWorker(repository repo.Repository, store storage.StorageProvider, logger
 		maxBackoff = defaultSyncMaxBackoff
 	}
 	policy := cfg.HostPolicy
-	if policy == nil {
-		policy, _ = outbound.NewHostPolicy(nil)
-	}
 
 	cursorWindowSize := cfg.CursorWindowSize
 	if cursorWindowSize <= 0 {
@@ -116,8 +114,8 @@ func NewWorker(repository repo.Repository, store storage.StorageProvider, logger
 		storage:          store,
 		logger:           logger,
 		hostPolicy:       policy,
-		httpClient:       policy.NewSafeHTTPClient(timeout, true),  // idle timeout only for large streams
-		testClient:       policy.NewSafeHTTPClient(timeout, false), // bounded request timeout for TestConnection
+		httpClient:       policy.NewSafeHTTPClient(timeout, true), // idle timeout only for large streams
+		timeout:          timeout,
 		instanceID:       cfg.InstanceID,
 		localVersion:     cfg.LocalVersion,
 		maxPerTarget:     maxPerTarget,
@@ -161,9 +159,6 @@ func (w *Worker) Notify() {
 }
 
 func (w *Worker) tryBeginScan(syncID repo.ULID) bool {
-	if w == nil {
-		return false
-	}
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	if w.scanningTargets[syncID] {
@@ -174,12 +169,16 @@ func (w *Worker) tryBeginScan(syncID repo.ULID) bool {
 }
 
 func (w *Worker) endScan(syncID repo.ULID) {
-	if w == nil {
-		return
-	}
 	w.mu.Lock()
 	delete(w.scanningTargets, syncID)
 	w.mu.Unlock()
+}
+
+func (w *Worker) stopPolling() {
+	w.stopOnce.Do(func() {
+		w.shuttingDown.Store(true)
+		close(w.stopPollCh)
+	})
 }
 
 // Start runs the background coordinator loop until ctx cancels or Shutdown is called.
@@ -188,15 +187,21 @@ func (w *Worker) Start(ctx context.Context) {
 		return
 	}
 	w.startOnce.Do(func() {
+		w.mu.Lock()
+		defer w.mu.Unlock()
+		if w.shuttingDown.Load() {
+			return
+		}
+		w.stopWatcher = context.AfterFunc(ctx, w.stopPolling)
 		w.wg.Add(1)
 		go func() {
 			defer w.wg.Done()
-			w.runCoordinator(ctx)
+			w.runCoordinator()
 		}()
 	})
 }
 
-func (w *Worker) runCoordinator(ctx context.Context) {
+func (w *Worker) runCoordinator() {
 	ticker := time.NewTicker(w.pollInterval)
 	defer ticker.Stop()
 
@@ -205,14 +210,9 @@ func (w *Worker) runCoordinator(ctx context.Context) {
 
 	for {
 		select {
-		case <-ctx.Done():
-			w.shuttingDown.Store(true)
-			return
 		case <-w.stopPollCh:
-			w.shuttingDown.Store(true)
 			return
 		case <-w.workerCtx.Done():
-			w.shuttingDown.Store(true)
 			return
 		case <-w.notifyCh:
 			w.dispatchEnabledTargets()
@@ -228,26 +228,15 @@ func (w *Worker) Shutdown(ctx context.Context) error {
 	if w == nil {
 		return nil
 	}
-	w.stopOnce.Do(func() {
-		w.shuttingDown.Store(true)
-		close(w.stopPollCh)
-	})
-
-	done := make(chan struct{})
-	go func() {
-		w.wg.Wait()
-		close(done)
-	}()
-
-	select {
-	case <-done:
-		w.workerCancel()
-		return nil
-	case <-ctx.Done():
-		w.workerCancel()
-		<-done
-		return ctx.Err()
+	w.mu.Lock()
+	stopWatcher := w.stopWatcher
+	w.stopWatcher = nil
+	w.mu.Unlock()
+	if stopWatcher != nil {
+		stopWatcher()
 	}
+	w.stopPolling()
+	return outbound.WaitShutdown(ctx, &w.wg, w.workerCancel)
 }
 
 func (w *Worker) HasUpdateSubscribers() bool { return false }

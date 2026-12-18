@@ -9,6 +9,7 @@ import (
 
 	"mediahub_oss/internal/media"
 	"mediahub_oss/internal/repository"
+	"mediahub_oss/internal/repository/sqlutil"
 
 	"github.com/Masterminds/squirrel"
 	_ "github.com/lib/pq" // PostgreSQL driver
@@ -21,6 +22,7 @@ type PostgresRepository struct {
 	Builder         squirrel.StatementBuilderType
 	AllowedStatuses []repository.EntryStatus
 	MediaFields     map[string][]MediaField
+	outboundDial    sqlutil.OutboundDialect
 }
 
 type MediaField struct {
@@ -67,12 +69,14 @@ func NewRepository(source string, maxOpenConns, maxIdleConns int) (*PostgresRepo
 		mediaFields[contentType] = mediaFieldsOfContent
 	}
 
-	return &PostgresRepository{
+	r := &PostgresRepository{
 		DB:              db,
 		Builder:         builder,
 		AllowedStatuses: repository.GetAllEntryStatuses(),
 		MediaFields:     mediaFields,
-	}, nil
+	}
+	r.outboundDial = r.buildOutboundDialect()
+	return r, nil
 }
 
 func mapToPostgresType(t string) string {

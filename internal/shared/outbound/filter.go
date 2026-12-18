@@ -1,6 +1,8 @@
 package outbound
 
 import (
+	"cmp"
+	"encoding/json"
 	"fmt"
 	"math"
 	"strconv"
@@ -40,26 +42,30 @@ func buildMediaFieldAllowedFn(contentType string) func(string) bool {
 	if err != nil || len(fields) == 0 {
 		return nil
 	}
-	allowed := make(map[string]bool, len(fields))
-	for _, f := range fields {
-		allowed[f.Name] = true
-	}
 	return func(name string) bool {
-		return allowed[name]
+		for _, f := range fields {
+			if f.Name == name {
+				return true
+			}
+		}
+		return false
 	}
 }
 
-func validateCondition(cond repo.Condition, mediaAllowed func(string) bool, customFields []repo.CustomFieldDef) error {
-	var matchedCF *repo.CustomFieldDef
-	for i := range customFields {
-		if customFields[i].Name == cond.Field {
-			matchedCF = &customFields[i]
-			break
+func findCustomField(customFields []repo.CustomFieldDef, name string) (repo.CustomFieldDef, bool) {
+	for _, cf := range customFields {
+		if cf.Name == name {
+			return cf, true
 		}
 	}
+	return repo.CustomFieldDef{}, false
+}
+
+func validateCondition(cond repo.Condition, mediaAllowed func(string) bool, customFields []repo.CustomFieldDef) error {
+	matchedCF, hasCF := findCustomField(customFields, cond.Field)
 
 	condOpLower := strings.ToLower(strings.TrimSpace(cond.Operator))
-	if matchedCF != nil && matchedCF.Type.IsCoordinate() {
+	if hasCF && matchedCF.Type.IsCoordinate() {
 		if condOpLower != "in_box" {
 			return fmt.Errorf("operator %q is not supported on coordinate field %q; only 'in_box' is allowed", cond.Operator, cond.Field)
 		}
@@ -77,16 +83,15 @@ func validateCondition(cond repo.Condition, mediaAllowed func(string) bool, cust
 		return err
 	}
 
-	if !sqlutil.IsValidSearchOperator(cond.Operator) {
+	sqlOp := strings.ToUpper(strings.TrimSpace(cond.Operator))
+	if !sqlutil.IsValidSearchOperator(sqlOp) {
 		return fmt.Errorf("invalid operator %q", cond.Operator)
 	}
-
-	sqlOp := strings.ToUpper(strings.TrimSpace(cond.Operator))
 	if cond.Field == "status" {
 		if sqlOp != "=" && sqlOp != "!=" {
 			return fmt.Errorf("operator %q is not supported on status field; only '=' and '!=' are allowed", cond.Operator)
 		}
-		if _, err := parseStatusForEval(cond.Value); err != nil {
+		if _, err := repo.ParseEntryStatusValue(cond.Value); err != nil {
 			return err
 		}
 	}
@@ -122,14 +127,7 @@ func MatchEntry(filter *repo.FilterGroup, entry repo.Entry, customFields []repo.
 }
 
 func matchCondition(cond repo.Condition, entry repo.Entry, customFields []repo.CustomFieldDef) bool {
-	// Coordinate fields have explicit schema typing or map values.
-	var cfType repo.CustomFieldType
-	for _, cf := range customFields {
-		if cf.Name == cond.Field {
-			cfType = cf.Type
-			break
-		}
-	}
+	matchedCF, _ := findCustomField(customFields, cond.Field)
 
 	val, exists := resolveEntryFieldValue(cond.Field, entry)
 	if !exists || val == nil {
@@ -138,7 +136,7 @@ func matchCondition(cond repo.Condition, entry repo.Entry, customFields []repo.C
 
 	op := strings.ToUpper(strings.TrimSpace(cond.Operator))
 	if op == "IN_BOX" {
-		if cfType != repo.CustomFieldTypeUnknown && !cfType.IsCoordinate() {
+		if matchedCF.Type != repo.CustomFieldTypeUnknown && !matchedCF.Type.IsCoordinate() {
 			return false
 		}
 		box, err := repo.ParseBoundingBox(cond.Value)
@@ -160,9 +158,9 @@ func matchCondition(cond repo.Condition, entry repo.Entry, customFields []repo.C
 	}
 
 	if cond.Field == "status" {
-		lhs, ok1 := parseStatusForEval(val)
-		rhs, ok2 := parseStatusForEval(cond.Value)
-		if ok1 != nil || ok2 != nil {
+		lhs, err1 := repo.ParseEntryStatusValue(val)
+		rhs, err2 := repo.ParseEntryStatusValue(cond.Value)
+		if err1 != nil || err2 != nil {
 			return false
 		}
 		switch op {
@@ -177,12 +175,12 @@ func matchCondition(cond repo.Condition, entry repo.Entry, customFields []repo.C
 
 	switch op {
 	case "LIKE":
-		lhs, ok1 := asString(val)
-		rhs, ok2 := asString(cond.Value)
+		lhs, ok1 := val.(string)
+		rhs, ok2 := cond.Value.(string)
 		return ok1 && ok2 && matchSQLLike(lhs, rhs, true)
 	case "ILIKE":
-		lhs, ok1 := asString(val)
-		rhs, ok2 := asString(cond.Value)
+		lhs, ok1 := val.(string)
+		rhs, ok2 := cond.Value.(string)
 		return ok1 && ok2 && matchSQLLike(lhs, rhs, false)
 	case "=", "!=", ">", ">=", "<", "<=":
 		return compareValues(val, cond.Value, op)
@@ -229,39 +227,28 @@ func resolveEntryFieldValue(field string, entry repo.Entry) (any, bool) {
 	return nil, false
 }
 
-func parseStatusForEval(val any) (repo.EntryStatus, error) {
-	switch v := val.(type) {
-	case repo.EntryStatus:
-		return v, nil
-	case string:
-		status, ok := repo.ParseEntryStatus(v)
-		if !ok {
-			return 0, fmt.Errorf("invalid status value %q", v)
-		}
-		return status, nil
-	case int:
-		return parseStatusNumber(float64(v))
-	case int64:
-		return parseStatusNumber(float64(v))
-	case uint8:
-		return parseStatusNumber(float64(v))
-	case float64:
-		return parseStatusNumber(v)
+func compareOrdered[T cmp.Ordered](a, b T, op string) bool {
+	switch op {
+	case "=":
+		return a == b
+	case "!=":
+		return a != b
+	case ">":
+		return a > b
+	case ">=":
+		return a >= b
+	case "<":
+		return a < b
+	case "<=":
+		return a <= b
 	default:
-		return 0, fmt.Errorf("invalid status type %T", val)
+		return false
 	}
-}
-
-func parseStatusNumber(v float64) (repo.EntryStatus, error) {
-	if math.IsNaN(v) || math.IsInf(v, 0) || math.Trunc(v) != v || v < 0 || v > float64(repo.EntryStatusQueued) {
-		return 0, fmt.Errorf("status value %v out of range", v)
-	}
-	return repo.EntryStatus(uint8(v)), nil
 }
 
 func compareValues(lhs, rhs any, op string) bool {
-	if b1, ok1 := asBool(lhs); ok1 {
-		if b2, ok2 := asBool(rhs); ok2 {
+	if b1, ok1 := lhs.(bool); ok1 {
+		if b2, ok2 := rhs.(bool); ok2 {
 			switch op {
 			case "=":
 				return b1 == b2
@@ -273,56 +260,28 @@ func compareValues(lhs, rhs any, op string) bool {
 		}
 	}
 
-	if n1, ok1 := asFloat64(lhs); ok1 {
-		if n2, ok2 := asFloat64(rhs); ok2 {
-			switch op {
-			case "=":
-				return n1 == n2
-			case "!=":
-				return n1 != n2
-			case ">":
-				return n1 > n2
-			case ">=":
-				return n1 >= n2
-			case "<":
-				return n1 < n2
-			case "<=":
-				return n1 <= n2
-			}
+	if s1, ok1 := lhs.(string); ok1 {
+		if s2, ok2 := rhs.(string); ok2 {
+			return compareOrdered(s1, s2, op)
 		}
 	}
 
-	s1, ok1 := asString(lhs)
-	s2, ok2 := asString(rhs)
-	if !ok1 || !ok2 {
-		return false
+	if n1, ok1 := asFloat64(lhs); ok1 {
+		if n2, ok2 := asFloat64(rhs); ok2 {
+			return compareOrdered(n1, n2, op)
+		}
 	}
-	switch op {
-	case "=":
-		return s1 == s2
-	case "!=":
-		return s1 != s2
-	case ">":
-		return s1 > s2
-	case ">=":
-		return s1 >= s2
-	case "<":
-		return s1 < s2
-	case "<=":
-		return s1 <= s2
-	default:
-		return false
-	}
-}
 
-func asBool(v any) (bool, bool) {
-	b, ok := v.(bool)
-	return b, ok
+	return false
 }
 
 func asFloat64(v any) (float64, bool) {
 	switch n := v.(type) {
 	case int:
+		return float64(n), true
+	case int8:
+		return float64(n), true
+	case int16:
 		return float64(n), true
 	case int32:
 		return float64(n), true
@@ -330,27 +289,28 @@ func asFloat64(v any) (float64, bool) {
 		return float64(n), true
 	case uint:
 		return float64(n), true
+	case uint8:
+		return float64(n), true
+	case uint16:
+		return float64(n), true
 	case uint32:
 		return float64(n), true
 	case uint64:
 		return float64(n), true
 	case float32:
-		return float64(n), !math.IsNaN(float64(n))
+		f := float64(n)
+		return f, !math.IsNaN(f) && !math.IsInf(f, 0)
 	case float64:
-		return n, !math.IsNaN(n)
+		return n, !math.IsNaN(n) && !math.IsInf(n, 0)
+	case json.Number:
+		f, err := n.Float64()
+		return f, err == nil && !math.IsNaN(f) && !math.IsInf(f, 0)
 	case string:
 		f, err := strconv.ParseFloat(strings.TrimSpace(n), 64)
-		return f, err == nil && !math.IsNaN(f)
+		return f, err == nil && !math.IsNaN(f) && !math.IsInf(f, 0)
 	default:
 		return 0, false
 	}
-}
-
-func asString(v any) (string, bool) {
-	if s, ok := v.(string); ok {
-		return s, true
-	}
-	return "", false
 }
 
 // matchSQLLike evaluates SQL LIKE / ILIKE patterns supporting '%' (any run of runes)
@@ -367,7 +327,7 @@ func matchSQLLike(str, pattern string, caseSensitive bool) bool {
 		ch             rune
 	}
 
-	var tokens []patToken
+	tokens := make([]patToken, 0, len(pattern))
 	for i := 0; i < len(pattern); {
 		r, size := utf8.DecodeRuneInString(pattern[i:])
 		i += size

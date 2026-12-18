@@ -11,30 +11,33 @@ import (
 	"mediahub_oss/internal/repository/sqlutil"
 )
 
-func (r *PostgresRepository) searchDialect() sqlutil.SearchDialect {
-	return sqlutil.SearchDialect{
-		CustomFieldsPrefix: customFieldsPrefix,
-		MediaFieldAllowed:  r.isAllowedMediaField,
-		CoordBoxExpr: func(cf repo.CustomFieldDef, box repo.BoundingBox) squirrel.Sqlizer {
-			if box.MinLng <= box.MaxLng {
-				return squirrel.Expr(
-					fmt.Sprintf(`"%s%d" <@ box(point(?, ?), point(?, ?))`, customFieldsPrefix, cf.ID),
-					box.MinLng, box.MinLat, box.MaxLng, box.MaxLat,
-				)
-			}
-			return squirrel.Expr(
-				fmt.Sprintf(`("%s%d" <@ box(point(?, ?), point(?, ?)) OR "%s%d" <@ box(point(?, ?), point(?, ?)))`, customFieldsPrefix, cf.ID, customFieldsPrefix, cf.ID),
-				box.MinLng, box.MinLat, 180.0, box.MaxLat, -180.0, box.MinLat, box.MaxLng, box.MaxLat,
-			)
-		},
+func (r *PostgresRepository) outboundDialect() sqlutil.OutboundDialect {
+	if r.outboundDial.SearchDialect.CustomFieldsPrefix != "" {
+		return r.outboundDial
 	}
+	return r.buildOutboundDialect()
 }
 
-func (r *PostgresRepository) outboundDialect() sqlutil.OutboundDialect {
+func (r *PostgresRepository) buildOutboundDialect() sqlutil.OutboundDialect {
 	return sqlutil.OutboundDialect{
-		IsUniqueErr:       isPQUniqueViolation,
-		IsUndefinedTable:  isPQUndefinedTable,
-		SearchDialect:     r.searchDialect(),
+		IsUniqueErr:      isPQUniqueViolation,
+		IsUndefinedTable: isPQUndefinedTable,
+		SearchDialect: sqlutil.SearchDialect{
+			CustomFieldsPrefix: customFieldsPrefix,
+			MediaFieldAllowed:  r.isAllowedMediaField,
+			CoordBoxExpr: func(cf repo.CustomFieldDef, box repo.BoundingBox) squirrel.Sqlizer {
+				if box.MinLng <= box.MaxLng {
+					return squirrel.Expr(
+						fmt.Sprintf(`"%s%d" <@ box(point(?, ?), point(?, ?))`, customFieldsPrefix, cf.ID),
+						box.MinLng, box.MinLat, box.MaxLng, box.MaxLat,
+					)
+				}
+				return squirrel.Expr(
+					fmt.Sprintf(`("%s%d" <@ box(point(?, ?), point(?, ?)) OR "%s%d" <@ box(point(?, ?), point(?, ?)))`, customFieldsPrefix, cf.ID, customFieldsPrefix, cf.ID),
+					box.MinLng, box.MinLat, 180.0, box.MaxLat, -180.0, box.MinLat, box.MaxLng, box.MaxLat,
+				)
+			},
+		},
 		SupportSkipLocked: true,
 	}
 }

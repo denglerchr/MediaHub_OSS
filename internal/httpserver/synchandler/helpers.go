@@ -1,6 +1,7 @@
 package synchandler
 
 import (
+	"context"
 	"fmt"
 	"net/http"
 	"time"
@@ -9,11 +10,24 @@ import (
 	repo "mediahub_oss/internal/repository"
 )
 
-func (h *SyncHandler) isEnabled() bool {
-	if h.Worker != nil {
-		return h.Worker.IsEnabled()
+func (h *SyncHandler) requireEnabled(w http.ResponseWriter) bool {
+	if h.Worker == nil || !h.Worker.IsEnabled() {
+		utils.RespondWithError(w, http.StatusServiceUnavailable, "Outbound sync is globally disabled (sync.allowed_hosts is empty).")
+		return false
 	}
-	return h.HostPolicy != nil && h.HostPolicy.IsEnabled()
+	return true
+}
+
+func (h *SyncHandler) loadSyncQueueStats(ctx context.Context, w http.ResponseWriter, syncID repo.ULID) (repo.SyncQueueStats, bool) {
+	stats, err := h.Repo.GetSyncQueueStats(ctx, syncID)
+	if err != nil {
+		if h.Logger != nil {
+			h.Logger.Error("Failed to load sync queue stats", "sync_id", syncID.String(), "error", err)
+		}
+		utils.RespondWithError(w, http.StatusInternalServerError, "Failed to retrieve sync queue statistics.")
+		return repo.SyncQueueStats{}, false
+	}
+	return stats, true
 }
 
 func (h *SyncHandler) validateRemoteURL(rawURL string) error {
@@ -74,12 +88,4 @@ func mapSyncOutEntryResponse(e repo.SyncOutEntry) SyncOutEntryResponse {
 		NextRetryAt:     nullableUnixMilli(e.NextRetryAt),
 		LastError:       e.LastError,
 	}
-}
-
-func (h *SyncHandler) logAudit(r *http.Request, action, resourceID string, details map[string]any) {
-	if h.Auditor == nil {
-		return
-	}
-	user := utils.GetUserFromContext(r.Context())
-	h.Auditor.Log(r.Context(), action, user.Username, resourceID, details)
 }

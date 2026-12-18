@@ -17,8 +17,6 @@ CREATE TABLE IF NOT EXISTS database_webhooks (
     UNIQUE (database_id, name)
 );
 
-CREATE INDEX IF NOT EXISTS idx_database_webhooks_database_id ON database_webhooks(database_id);
-
 CREATE TABLE IF NOT EXISTS database_syncs (
     id VARCHAR(26) PRIMARY KEY NOT NULL,
     database_id VARCHAR(26) NOT NULL,
@@ -40,8 +38,6 @@ CREATE TABLE IF NOT EXISTS database_syncs (
     FOREIGN KEY (database_id) REFERENCES databases(id) ON DELETE CASCADE,
     UNIQUE (database_id, name)
 );
-
-CREATE INDEX IF NOT EXISTS idx_database_syncs_database_id ON database_syncs(database_id);
 
 CREATE TABLE IF NOT EXISTS entries_sync_out (
     sync_id VARCHAR(26) NOT NULL,
@@ -81,7 +77,5 @@ DROP TABLE IF EXISTS entries_idempotency;
 DROP INDEX IF EXISTS idx_entries_sync_out_local_entry;
 DROP INDEX IF EXISTS idx_entries_sync_out_queue;
 DROP TABLE IF EXISTS entries_sync_out;
-DROP INDEX IF EXISTS idx_database_syncs_database_id;
 DROP TABLE IF EXISTS database_syncs;
-DROP INDEX IF EXISTS idx_database_webhooks_database_id;
 DROP TABLE IF EXISTS database_webhooks;
