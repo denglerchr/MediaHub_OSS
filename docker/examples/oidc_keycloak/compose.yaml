@@ -73,11 +73,23 @@ configs:
 
       [[database]]
       name = "ImageDB"
-      content_type = "image"
-      config = { create_preview = true, auto_conversion = "image/webp" }
       housekeeping = { interval = "1h", disk_space = "10G", max_age = "0" }
       # Custom metadata schema
       custom_fields = [
           {name = "location", type = "COORDINATE"},
           {name = "description", type = "TEXT", is_indexed=false}
       ]
+
+      [database.config.image]
+      allowed = true
+      create_preview = true
+      auto_conversion = "image/webp"
+
+      [database.config.audio]
+      allowed = false
+
+      [database.config.video]
+      allowed = false
+
+      [database.config.generic]
+      allowed = false

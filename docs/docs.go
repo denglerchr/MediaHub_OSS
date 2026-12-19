@@ -32,13 +32,19 @@ const docTemplate = `{
                 },
                 "type": "object"
             },
-            "databasehandler.ConfigPayload": {
+            "databasehandler.ConfigInput": {
                 "properties": {
-                    "auto_conversion": {
-                        "type": "string"
+                    "audio": {
+                        "$ref": "#/components/schemas/databasehandler.MediaTypeConfigInput"
                     },
-                    "create_preview": {
-                        "type": "boolean"
+                    "generic": {
+                        "$ref": "#/components/schemas/databasehandler.MediaTypeConfigInput"
+                    },
+                    "image": {
+                        "$ref": "#/components/schemas/databasehandler.MediaTypeConfigInput"
+                    },
+                    "video": {
+                        "$ref": "#/components/schemas/databasehandler.MediaTypeConfigInput"
                     }
                 },
                 "type": "object"
@@ -46,10 +52,7 @@ const docTemplate = `{
             "databasehandler.DatabaseCreatePayload": {
                 "properties": {
                     "config": {
-                        "$ref": "#/components/schemas/databasehandler.ConfigPayload"
-                    },
-                    "content_type": {
-                        "type": "string"
+                        "$ref": "#/components/schemas/databasehandler.ConfigInput"
                     },
                     "custom_fields": {
                         "items": {
@@ -90,10 +93,7 @@ const docTemplate = `{
             "databasehandler.DatabaseResponse": {
                 "properties": {
                     "config": {
-                        "$ref": "#/components/schemas/databasehandler.ConfigPayload"
-                    },
-                    "content_type": {
-                        "type": "string"
+                        "$ref": "#/components/schemas/repository.DatabaseConfig"
                     },
                     "custom_fields": {
                         "items": {
@@ -154,7 +154,7 @@ const docTemplate = `{
             "databasehandler.DatabaseUpdatePayload": {
                 "properties": {
                     "config": {
-                        "$ref": "#/components/schemas/databasehandler.ConfigPayload"
+                        "$ref": "#/components/schemas/databasehandler.ConfigInput"
                     },
                     "housekeeping": {
                         "$ref": "#/components/schemas/databasehandler.HousekeepingPayload"
@@ -198,6 +198,20 @@ const docTemplate = `{
                     },
                     "space_freed_bytes": {
                         "type": "integer"
+                    }
+                },
+                "type": "object"
+            },
+            "databasehandler.MediaTypeConfigInput": {
+                "properties": {
+                    "allowed": {
+                        "type": "boolean"
+                    },
+                    "auto_conversion": {
+                        "type": "string"
+                    },
+                    "create_preview": {
+                        "type": "boolean"
                     }
                 },
                 "type": "object"
@@ -256,8 +270,10 @@ const docTemplate = `{
                         "type": "integer"
                     },
                     "media_fields": {
-                        "additionalProperties": {},
-                        "type": "object"
+                        "$ref": "#/components/schemas/repository.MediaFields"
+                    },
+                    "media_type": {
+                        "type": "string"
                     },
                     "mime_type": {
                         "type": "string"
@@ -332,6 +348,9 @@ const docTemplate = `{
                     },
                     "id": {
                         "type": "integer"
+                    },
+                    "media_type": {
+                        "type": "string"
                     },
                     "mime_type": {
                         "type": "string"
@@ -476,6 +495,23 @@ const docTemplate = `{
                 },
                 "type": "object"
             },
+            "repository.DatabaseConfig": {
+                "properties": {
+                    "audio": {
+                        "$ref": "#/components/schemas/repository.MediaTypeConfig"
+                    },
+                    "generic": {
+                        "$ref": "#/components/schemas/repository.GenericMediaConfig"
+                    },
+                    "image": {
+                        "$ref": "#/components/schemas/repository.MediaTypeConfig"
+                    },
+                    "video": {
+                        "$ref": "#/components/schemas/repository.MediaTypeConfig"
+                    }
+                },
+                "type": "object"
+            },
             "repository.FilterGroup": {
                 "properties": {
                     "conditions": {
@@ -488,6 +524,45 @@ const docTemplate = `{
                     "operator": {
                         "description": "e.g., \"and\", \"or\"",
                         "type": "string"
+                    }
+                },
+                "type": "object"
+            },
+            "repository.GenericMediaConfig": {
+                "properties": {
+                    "allowed": {
+                        "type": "boolean"
+                    }
+                },
+                "type": "object"
+            },
+            "repository.MediaFields": {
+                "properties": {
+                    "channels": {
+                        "type": "integer"
+                    },
+                    "duration": {
+                        "type": "number"
+                    },
+                    "height": {
+                        "type": "integer"
+                    },
+                    "width": {
+                        "type": "integer"
+                    }
+                },
+                "type": "object"
+            },
+            "repository.MediaTypeConfig": {
+                "properties": {
+                    "allowed": {
+                        "type": "boolean"
+                    },
+                    "auto_conversion": {
+                        "type": "string"
+                    },
+                    "create_preview": {
+                        "type": "boolean"
                     }
                 },
                 "type": "object"
@@ -688,9 +763,6 @@ const docTemplate = `{
             "synchandler.SyncTestResponse": {
                 "properties": {
                     "can_create": {
-                        "type": "boolean"
-                    },
-                    "content_type_match": {
                         "type": "boolean"
                     },
                     "error": {
@@ -6502,7 +6574,7 @@ const docTemplate = `{
 
 // SwaggerInfo holds exported Swagger Info so clients can modify it
 var SwaggerInfo = &swag.Spec{
-	Version:          "3.4.0",
+	Version:          "4.0.0",
 	Title:            "SWCD MediaHub-API",
 	Description:      "This is a server for a image, audio and file storage with integrated web-ui.",
 	InfoInstanceName: "swagger",

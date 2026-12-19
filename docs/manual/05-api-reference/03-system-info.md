@@ -21,13 +21,12 @@ Retrieves general information about the backend service. This endpoint does not 
 ```json
 {
   "service_name": "SWCD MediaHub-API",
-  "version": "3.4.0",
+  "version": "4.0.0",
   "uptime": "2h15m30s",
   "conversion_to": {
     "image": ["image/avif", "image/jpeg", "image/webp"],
     "audio": ["audio/flac", "audio/opus"],
-    "video": ["video/mp4", "video/webm"],
-    "file": []
+    "video": ["video/mp4", "video/webm"]
   },
   "oidc": {
     "enabled": false,

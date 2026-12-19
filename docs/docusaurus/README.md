@@ -94,29 +94,30 @@ You can also build and run the documentation container using Docker without inst
 
 Versioning is configured and enabled for this project.
 
-- **`v3.4` (Current/Latest Release)**: Snapshot stored in `docs/docusaurus/versioned_docs/version-3.4/` and served by default at `/`.
+- **`v4.0` (Current/Latest Release)**: Snapshot stored in `docs/docusaurus/versioned_docs/version-4.0/` and served by default at `/`.
+- **`v3.4` (Previous Release)**: Snapshot stored in `docs/docusaurus/versioned_docs/version-3.4/` and served at `/3.4`.
 - **`v3.3` (Previous Release)**: Snapshot stored in `docs/docusaurus/versioned_docs/version-3.3/` and served at `/3.3`.
 - **`v3.1` (Previous Release)**: Snapshot stored in `docs/docusaurus/versioned_docs/version-3.1/` and served at `/3.1`.
 - **`Development (Next)`**: Unreleased working draft in `docs/manual/` served at `/next`.
 
-### Creating a New Version (e.g. `3.5` or `4.0`)
+### Creating a New Version (e.g. `4.1` or `5.0`)
 
 1. Make sure your active manual files in `docs/manual/` are up to date.
 2. From `docs/docusaurus`, run:
    ```bash
-   npm run docusaurus docs:version 3.5
+   npm run docusaurus docs:version 4.1
    ```
-3. Update `docusaurus.config.js` to set `lastVersion: '3.5'` and add the new version label under `versions`.
+3. Update `docusaurus.config.js` to set `lastVersion: '4.1'` and add the new version label under `versions`.
 4. Commit the generated version files (`versioned_docs/`, `versioned_sidebars/`, `versions.json`).
 
-### Updating an Existing Version (e.g. Fixing typos in `v3.4`)
+### Updating an Existing Version (e.g. Fixing typos in `v4.0`)
 
-To edit or patch an existing released version (like `v3.4`):
+To edit or patch an existing released version (like `v4.0`):
 Edit the markdown files directly inside:
 ```
-docs/docusaurus/versioned_docs/version-3.4/
+docs/docusaurus/versioned_docs/version-4.0/
 ```
-*(And if you add/remove pages, update `docs/docusaurus/versioned_sidebars/version-3.4-sidebars.json`)*.
+*(And if you add/remove pages, update `docs/docusaurus/versioned_sidebars/version-4.0-sidebars.json`)*.
 
 ### Overwriting an Existing Version Completely
 

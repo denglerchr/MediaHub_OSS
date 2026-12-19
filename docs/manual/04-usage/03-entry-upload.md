@@ -5,7 +5,7 @@ title: Uploading Media Entries
 
 # Uploading Media Entries
 
-Entries can be uploaded via the Angular Web UI or programmatically via HTTP REST endpoints.
+Entries can be uploaded via the Angular Web UI or programmatically via HTTP REST endpoints. Each upload is classified into a canonical `media_type` (`image`, `audio`, `video`, or `generic`) from its normalized MIME type — falling back to the filename extension when `Content-Type` is omitted or `application/octet-stream` — validated against `config.<media_type>.allowed` (`415 Unsupported Media Type` if disallowed), and processed using that media type's `create_preview` and `auto_conversion` settings.
 
 ---
 

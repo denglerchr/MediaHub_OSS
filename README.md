@@ -1,4 +1,4 @@
-# MediaHub API & Web Interface (v3.4.0) ✨
+# MediaHub API & Web Interface (v4.0.0) ✨
 
 This open source project provides a HTTP REST API and web frontend for working with images, audio, videos or generic files. The software has a dependency on ffmpeg for automatic transcoding of files and metadata extraction.
 
@@ -30,13 +30,13 @@ In summary, if you need a place to store your private photos, other solutions mi
 ## 🚀 Features
 
   * **Database & Storage Flexibility:** Supports both **SQLite** and **PostgreSQL** database drivers, as well as **Local Filesystem** and **S3-compatible API** (MinIO, Wasabi, AWS S3, ...) storage solutions.
-  * **Database Management:** Create, list, view details, update housekeeping rules, and delete files managed in databases.
+  * **Database Management:** Create, list, view details, update housekeeping rules, and delete unified multi-media databases. Every database can ingest any combination of `image`, `audio`, `video`, and `generic` files (shown as *Other files* in the UI).
   * **Dynamic Metadata:** Supports defining custom fields (e.g., `score`, `source`, `defect`, or `COORDINATE` GPS locations) for each database. These fields are stored and indexed for efficient searching.
   * **Automated Housekeeping:** A background service periodically cleans up files based on configurable age (set to `0` to disable) and disk space limits (set to `0` to disable).
-  * **Media Processing:** Configure databases to automatically transcode media files (e.g., images to WebP/JPEG/AVIF, video to WebM/MP4, or audio files to FLAC/Opus), request on-the-fly format conversion and image resizing on download, and generate or upload custom WebP previews.
+  * **Media Processing:** Configure independent per-media-type policies (`allowed`, `create_preview`, and `auto_conversion` for `image`, `audio`, and `video`; `allowed` for `generic`) to automatically transcode media files (e.g., images to WebP/JPEG/AVIF, video to WebM/MP4, or audio files to FLAC/Opus), request on-the-fly format conversion and image resizing on download, and generate or upload custom WebP previews.
   * **Integrated Web UI:** The Go application serves the Angular frontend from the embedded binary, providing a seamless user experience from a single executable.
   * **Bulk Import & Export:** Export and import your data as zip-files.
-  * **Advanced Entry Search:** The API supports powerful filtering on custom fields with operators like `>`, `<`, `>=`, `<=`, `!=`, `LIKE` (for wildcard text search), and spatial bounding-box (`in_box`) queries on `COORDINATE` fields.
+  * **Advanced Entry Search:** The API supports filtering by `media_type` (including user-friendly aliases such as `img`, `audio`, `video`, `generic`/`file`), all unified media metadata fields (`width`, `height`, `duration`, `channels`), and custom fields with operators like `>`, `<`, `>=`, `<=`, `!=`, `LIKE` (for wildcard text search), and spatial bounding-box (`in_box`) queries on `COORDINATE` fields.
   * **Hybrid Authentication:** Supports **Basic Authentication**, **JWT (JSON Web Tokens)** with Access/Refresh tokens, **OpenID Connect (OIDC / SSO)**, and scoped **API Keys / Service Accounts**, protected by role-based access control.
   * **Flexible User Roles:** User roles can be defined on database level, allowing fine grained access control.
   * **Audit Logging:** Optional logging of every action taken by users can be enabled for traceability.
@@ -368,9 +368,7 @@ account_type = "service_account"
 
 [[database]]
 name = "ImageDB1"
-content_type = "image"
 n_max_queued = 5
-config = { create_preview = true, auto_conversion = "image/jpeg" }
 housekeeping = { interval = "1h", disk_space = "100G", max_age = "0" }
 # Custom metadata schema
 custom_fields = [
@@ -380,24 +378,66 @@ custom_fields = [
     {name = "description", type = "TEXT", is_indexed=false}
 ]
 
+[database.config.image]
+allowed = true
+create_preview = true
+auto_conversion = "image/jpeg"
+
+[database.config.audio]
+allowed = false
+
+[database.config.video]
+allowed = false
+
+[database.config.generic]
+allowed = false
+
 [[database]]
 name = "Audio_Archive"
-content_type = "audio"
-config = { create_preview = true, auto_conversion = "audio/flac" }
 housekeeping = { interval = "24h", disk_space = "500G", max_age = "0" } # Disable age-based cleanup
 custom_fields = [
     {name = "source", type = "TEXT"}
 ]
 
+[database.config.image]
+allowed = false
+
+[database.config.audio]
+allowed = true
+create_preview = true
+auto_conversion = "audio/flac"
+
+[database.config.video]
+allowed = false
+
+[database.config.generic]
+allowed = false
+
 [[database]]
 name = "MyMovies"
-content_type = "video"
-config = { create_preview = true, auto_conversion = "video/mp4" }
 housekeeping = { interval = "24h", disk_space = "1T", max_age = "730d" }
 custom_fields = [
     {name = "director", type = "TEXT"},
     {name = "rating", type = "INTEGER"}
 ]
+
+[database.config.image]
+allowed = true
+create_preview = true
+auto_conversion = "image/webp"
+
+[database.config.audio]
+allowed = true
+create_preview = true
+auto_conversion = ""
+
+[database.config.video]
+allowed = true
+create_preview = true
+auto_conversion = "video/mp4"
+
+[database.config.generic]
+allowed = true
 
 ```
 
@@ -509,4 +549,4 @@ If you are in need of software support, specific features or similar, please [co
 
 ## 🔣 Miscellaneous
 
-While this application is not "vibe-coded", the development is heavily supported by AI code generation for coding efficiency. If you have a no-AI software policy, you should not use this program.
+The development is heavily supported by AI code generation for coding efficiency. If you have a no-AI software policy, you should not use this program.

@@ -81,7 +81,7 @@ Edge → Central Sync connects an edge MediaHub node to a central MediaHub datab
 
 ### Step A: Prepare the Central Server
 
-1. On **Central**, ensure a destination database exists with the **same `content_type`** and matching **Custom Fields** schema (names and types).
+1. On **Central**, ensure a destination database exists that **allows the replicated media types** (`config.<media_type>.allowed = true`) and has matching **Custom Fields** schema (names and types).
 2. Create a **Service Account** user on Central with **`can_create`** permission on that destination database.
 3. Generate an **API Key** for that Service Account with the **`scope_create`** scope enabled and copy the `srv_...` secret.
 
@@ -96,12 +96,12 @@ Edge → Central Sync connects an edge MediaHub node to a central MediaHub datab
    * **Central API Key**: The Central `srv_...` key (write-only; only a masked `api_key_hint` is stored visibly; leave blank when editing unless rotating the key).
    * **Backfill existing ready entries** *(optional on create)*: Sets the rule's scan cursor (`sync_cursor_id`) to `0` so the background worker automatically scans and uploads all matching `"ready"` entries in bounded chunks (`id ASC`). Leave unchecked to synchronize only newly ready entries after creation.
    * **Static Attribution Fields** *(optional)*: Extra fields such as `site = "plant-2"` merged into uploaded `metadata.custom_fields`. Per-entry custom fields take precedence on key collisions.
-   * **Entry Selection Filter** *(optional)*: Build an `AND`/`OR` `FilterGroup` (for example `anomaly = true` or `score >= 0.85`). Leave empty to replicate all ready entries.
+   * **Entry Selection Filter** *(optional)*: Build an `AND`/`OR` `FilterGroup` using Custom Fields, Standard Fields (including `media_type` — e.g., `media_type = image` to sync only images from a mixed-media database), and all unified Media Fields (`width`, `height`, `duration`, `channels`). Leave empty to replicate all ready entries.
 4. Click **Create Sync Target**.
 
 ### Step C: Verify Connectivity, Schema & Queue State
 
-* **Test**: Runs read-only checks against Central (`GET /api/me`, `GET /api/database/{remote_database_id}`, and `GET /api/info`), confirming effective `can_create` permissions, matching `content_type`, schema compatibility warnings for missing custom/static fields, major MediaHub version warnings (e.g., syncing `3.x` to `2.x`), and round-trip latency.
+* **Test**: Runs read-only checks against Central (`GET /api/me`, `GET /api/database/{remote_database_id}`, and `GET /api/info`), confirming effective `can_create` permissions, per-media-type configuration compatibility warnings (disallowed media types on Central unless excluded by the sync rule's `filter`, and differing non-empty `auto_conversion` targets), schema compatibility warnings for missing custom/static fields, major MediaHub version warnings (e.g., syncing `4.x` to `3.x`), and round-trip latency.
 * **Pause / Enable**: Stops or resumes background dispatch and auto-queuing of new entries while preserving queue rows and `sync_cursor_id`. When re-enabled, `sync.Worker` automatically catches up any entries created or imported while paused.
 * **Queue / Backfill**: Opens a modal to inspect per-entry outbound status (`pending`, `in_progress`, `synced`, `failed`) along with the current `sync_cursor_id`, rewind the scan cursor (`idstart`), or reset `'failed'` rows back to `'pending'` (`retry_failed`) for background catch-up.
 
