@@ -96,6 +96,24 @@ describe('EntryGridComponent — FE-027 group layout metrics at init', () => {
   });
 
   it('M3: onAspectLoaded skips recalculation when loaded ratio matches metadata dimensions', async () => {
+    let nextRafId = 1;
+    const rafCallbacks = new Map<number, FrameRequestCallback>();
+    spyOn(window, 'requestAnimationFrame').and.callFake((cb: FrameRequestCallback) => {
+      const id = nextRafId++;
+      rafCallbacks.set(id, cb);
+      return id;
+    });
+    spyOn(window, 'cancelAnimationFrame').and.callFake((id: number) => {
+      rafCallbacks.delete(id);
+    });
+    const flushRaf = (): void => {
+      const pending = Array.from(rafCallbacks.values());
+      rafCallbacks.clear();
+      for (const cb of pending) {
+        cb(0);
+      }
+    };
+
     const entryWithDimensions = {
       ...makeEntry(10),
       media_fields: { width: 800, height: 400 },
@@ -113,13 +131,13 @@ describe('EntryGridComponent — FE-027 group layout metrics at init', () => {
 
     // Loaded ratio matches 800 / 400 = 2.0 from metadata
     gridComp.onAspectLoaded(10, 2.0);
-    await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
+    flushRaf();
     expect(recalcSpy).not.toHaveBeenCalled();
     expect(gridComp.aspectRatios.has(10)).toBeFalse();
 
     // Different ratio triggers coalesced recalculation for the owning group only
     gridComp.onAspectLoaded(10, 1.5);
-    await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
+    flushRaf();
     expect(recalcSpy).toHaveBeenCalledTimes(1);
     expect(gridComp.aspectRatios.get(10)).toBe(1.5);
   });
