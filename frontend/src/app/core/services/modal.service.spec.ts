@@ -248,4 +248,25 @@ describe('ModalService — FE-019 regressions', () => {
     service.open<boolean>('modalA');
     expect(service.getLayerIndex('modalA')).toBe(0);
   });
+
+  it('re-entrant open() inside displaced open() cancellation callback does not cause infinite recursion or drop the newest subject', () => {
+    const firstResults: Array<boolean | null> = [];
+    const reentrantResults: Array<boolean | null> = [];
+
+    service.open<boolean>('modalA').subscribe((res) => {
+      firstResults.push(res);
+      if (res === null) {
+        service.open<boolean>('modalA').subscribe((r) => reentrantResults.push(r));
+      }
+    });
+
+    const outerSecondResults: Array<boolean | null> = [];
+    service.open<boolean>('modalA').subscribe((r) => outerSecondResults.push(r));
+
+    expect(firstResults).toEqual([null]);
+    // Outer open() overwrites the map entry after displacing the first subject
+    service.close('modalA', true);
+    expect(outerSecondResults).toEqual([true]);
+    expect(service.getStackIndex('modalA')).toBe(-1);
+  });
 });

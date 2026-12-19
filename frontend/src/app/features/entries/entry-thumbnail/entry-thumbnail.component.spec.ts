@@ -235,4 +235,22 @@ describe('EntryThumbnailComponent', () => {
       (fixture.nativeElement.querySelector('.media-type-overlay') as HTMLElement).textContent?.trim(),
     ).toBe('PDF');
   });
+
+  it('emits thumbnailClick when clicking or pressing Enter on list-variant placeholder', () => {
+    fixture.componentRef.setInput('entry', makeEntry(EntryStatus.Ready));
+    fixture.componentRef.setInput('variant', 'list');
+    fixture.componentRef.setInput('failed', true);
+    fixture.detectChanges();
+
+    const clickSpy = jasmine.createSpy('thumbnailClick');
+    component.thumbnailClick.subscribe(clickSpy);
+
+    const placeholder = fixture.nativeElement.querySelector(
+      '.list-preview-placeholder',
+    ) as HTMLElement;
+    expect(placeholder).not.toBeNull();
+    placeholder.click();
+    placeholder.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter' }));
+    expect(clickSpy).toHaveBeenCalledTimes(2);
+  });
 });

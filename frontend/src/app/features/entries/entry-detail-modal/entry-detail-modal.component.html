@@ -11,7 +11,7 @@
 
         <div *ngSwitchCase="'audio'" class="audio-preview-wrapper">
           <img
-            *ngIf="showAudioWaveform"
+            *ngIf="hasStoredPreview"
             [secureSrc]="previewUrl"
             (imageError)="onPreviewFallbackError()"
             class="audio-waveform"
@@ -105,13 +105,17 @@
               <td>
                 {{
                   entryForMetadata.mime_type ||
-                    (isEntryQueued(entryForMetadata) ? 'Queued...' : 'Processing...')
+                    (isEntryQueued(entryForMetadata)
+                      ? 'Queued...'
+                      : isEntryProcessing(entryForMetadata)
+                        ? 'Processing...'
+                        : 'Unknown')
                 }}
               </td>
             </tr>
             <tr>
               <th>Media Type</th>
-              <td>{{ mediaTypeLabel }}</td>
+              <td>{{ formatEntryMediaType(entryForMetadata) }}</td>
             </tr>
             <tr>
               <th>Status</th>
@@ -143,61 +147,69 @@
       </div>
 
       <div class="metadata-block">
-        <ng-container *ngIf="hasAnyMediaProperties">
+        @let width = getPositiveMediaField(entryForMetadata, 'width');
+        @let height = getPositiveMediaField(entryForMetadata, 'height');
+        @let duration = getPositiveMediaField(entryForMetadata, 'duration');
+        @let channels = getPositiveMediaField(entryForMetadata, 'channels');
+        @let hasDims = width !== null && height !== null;
+        @let hasMediaProps = hasDims || duration !== null || channels !== null;
+
+        @if (hasMediaProps) {
           <h3>Media Properties</h3>
           <table class="metadata-table">
             <tbody>
-              <tr *ngIf="hasMediaDimensions">
-                <th>Dimensions</th>
-                <td>
-                  {{ entryForMetadata.media_fields?.width }} x
-                  {{ entryForMetadata.media_fields?.height }} px
-                </td>
-              </tr>
-              <tr *ngIf="hasMediaDuration">
-                <th>Duration</th>
-                <td>{{ entryForMetadata.media_fields?.duration | number: '1.1-2' }} sec</td>
-              </tr>
-              <tr *ngIf="hasMediaChannels">
-                <th>Channels</th>
-                <td>{{ entryForMetadata.media_fields?.channels }}</td>
-              </tr>
+              @if (hasDims) {
+                <tr>
+                  <th>Dimensions</th>
+                  <td>{{ width }} x {{ height }} px</td>
+                </tr>
+              }
+              @if (duration !== null) {
+                <tr>
+                  <th>Duration</th>
+                  <td>{{ duration | number: '1.1-2' }} sec</td>
+                </tr>
+              }
+              @if (channels !== null) {
+                <tr>
+                  <th>Channels</th>
+                  <td>{{ channels }}</td>
+                </tr>
+              }
             </tbody>
           </table>
-        </ng-container>
+        }
 
-        <ng-container *ngIf="currentDatabase.custom_fields.length > 0">
-          <h3 [class.mt-4]="hasAnyMediaProperties">Custom Metadata</h3>
+        @if (currentDatabase.custom_fields.length > 0) {
+          <h3 [class.mt-4]="hasMediaProps">Custom Metadata</h3>
           <table class="metadata-table">
             <tbody>
-              <tr *ngFor="let field of currentDatabase.custom_fields; trackBy: trackByFieldId">
-                <th>{{ field.name }}</th>
-                <td *ngIf="field.type === 'BOOLEAN'">
-                  <span
-                    [class.text-green]="entryForMetadata.custom_fields?.[field.name]"
-                    [class.text-muted]="!entryForMetadata.custom_fields?.[field.name]"
-                  >
-                    {{ entryForMetadata.custom_fields?.[field.name] ? 'True' : 'False' }}
-                  </span>
-                </td>
-                <td *ngIf="field.type === 'COORDINATE'">
-                  <app-coordinate-link
-                    [value]="entryForMetadata.custom_fields?.[field.name]"
-                    variant="detail"
-                  ></app-coordinate-link>
-                </td>
-                <td *ngIf="field.type !== 'BOOLEAN' && field.type !== 'COORDINATE'">
-                  {{
-                    entryForMetadata.custom_fields?.[field.name] !== undefined &&
-                    entryForMetadata.custom_fields?.[field.name] !== null
-                      ? entryForMetadata.custom_fields?.[field.name]
-                      : 'N/A'
-                  }}
-                </td>
-              </tr>
+              @for (field of currentDatabase.custom_fields; track field.id ?? field.name) {
+                @let val = entryForMetadata.custom_fields?.[field.name];
+                <tr>
+                  <th>{{ field.name }}</th>
+                  @switch (field.type) {
+                    @case ('BOOLEAN') {
+                      <td>
+                        <span [class.text-green]="val" [class.text-muted]="!val">
+                          {{ val ? 'True' : 'False' }}
+                        </span>
+                      </td>
+                    }
+                    @case ('COORDINATE') {
+                      <td>
+                        <app-coordinate-link [value]="val" variant="detail"></app-coordinate-link>
+                      </td>
+                    }
+                    @default {
+                      <td>{{ val !== undefined && val !== null ? val : 'N/A' }}</td>
+                    }
+                  }
+                </tr>
+              }
             </tbody>
           </table>
-        </ng-container>
+        }
       </div>
     </div>
 

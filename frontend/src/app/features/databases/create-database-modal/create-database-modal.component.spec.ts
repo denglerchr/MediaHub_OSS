@@ -127,4 +127,35 @@ describe('CreateDatabaseModalComponent', () => {
     modalService.close(CreateDatabaseModalComponent.MODAL_ID, false);
     expect(afterDestroyResult).toBeFalse();
   });
+
+  it('preserves row 1 control binding and DOM input element when removing row 0', () => {
+    const modalService = TestBed.inject(ModalService);
+    modalService.open(CreateDatabaseModalComponent.MODAL_ID);
+    component.addCustomField();
+    component.addCustomField();
+    fixture.detectChanges();
+
+    const inputsBefore = fixture.nativeElement.querySelectorAll(
+      '.custom-field-row input[formControlName="name"]',
+    ) as NodeListOf<HTMLInputElement>;
+    const row1InputBefore = inputsBefore[1];
+    component.customFields.at(0).get('name')!.setValue('first_field');
+    component.customFields.at(1).get('name')!.setValue('second_field');
+    fixture.detectChanges();
+    expect(row1InputBefore.value).toBe('second_field');
+
+    component.removeCustomField(0);
+    fixture.detectChanges();
+
+    const inputsAfter = fixture.nativeElement.querySelectorAll(
+      '.custom-field-row input[formControlName="name"]',
+    ) as NodeListOf<HTMLInputElement>;
+    expect(inputsAfter.length).toBe(1);
+    expect(inputsAfter[0]).toBe(row1InputBefore);
+    expect(inputsAfter[0].value).toBe('second_field');
+
+    inputsAfter[0].value = 'renamed_second';
+    inputsAfter[0].dispatchEvent(new Event('input'));
+    expect(component.customFields.at(0).get('name')!.value).toBe('renamed_second');
+  });
 });

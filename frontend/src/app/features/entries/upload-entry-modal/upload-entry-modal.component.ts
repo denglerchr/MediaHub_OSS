@@ -3,7 +3,7 @@ import { Component, OnDestroy, OnInit, ChangeDetectorRef, DestroyRef, inject } f
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { FormBuilder, FormGroup, ReactiveFormsModule, Validators } from '@angular/forms';
 import { defer, from, throwError } from 'rxjs';
-import { catchError, concatMap, filter, map, switchMap, take, tap, toArray } from 'rxjs/operators';
+import { catchError, concatMap, map, switchMap, take, tap, toArray } from 'rxjs/operators';
 import { Database, UploadEntryMetadata } from '../../../core/models';
 import { EntryService } from '../../../core/services/entry.service';
 import { DatabaseService } from '../../../core/services/database.service';
@@ -13,11 +13,10 @@ import { CustomFieldsFormComponent } from '../custom-fields-form/custom-fields-f
 import { FileDragDropDirective } from '../../../shared/directives/file-drag-drop.directive';
 import { FormatBytesPipe } from '../../../shared/pipes/format-bytes.pipe';
 import {
-  getAllowedMediaTypes,
   getFileAcceptStringForConfig,
   isFileAllowedForConfig,
 } from '../../../shared/utils/mime-types';
-import { formatMediaTypeLabel } from '../../../shared/utils/entry-domain';
+import { formatAllowedMediaTypes } from '../../../shared/utils/entry-domain';
 import { NotificationService } from '../../../core/services/notification.service';
 import { AuthService } from '../../../core/services/auth.service';
 import { extractMetadata } from '../../../shared/utils/metadata-extractor';
@@ -63,6 +62,8 @@ export class UploadEntryModalComponent implements OnInit, OnDestroy {
   // close (or lock) it.
   private uploadGeneration = 0;
   private isDestroyed = false;
+  private isModalOpen = false;
+  private lastSchemaKey: string | null = null;
 
   public fileAcceptString: string | null = null;
 
@@ -88,14 +89,29 @@ export class UploadEntryModalComponent implements OnInit, OnDestroy {
     this.modalService.registerCloseGuard(UploadEntryModalComponent.MODAL_ID, () => !this.isLoading);
 
     this.databaseService.selectedDatabase$
-      .pipe(
-        filter((db): db is Database => db !== null),
-        takeUntilDestroyed(this.destroyRef),
-      )
-      .subscribe((db: Database) => {
+      .pipe(takeUntilDestroyed(this.destroyRef))
+      .subscribe((db: Database | null) => {
+        if (!db) {
+          if (!this.isLoading) {
+            this.currentDatabase = null;
+            this.lastSchemaKey = null;
+            this.fileAcceptString = null;
+            this.resetFileState();
+          }
+          return;
+        }
+        const prevDbId = this.currentDatabase?.id ?? null;
+        const schemaKey = JSON.stringify(db.custom_fields.map((cf) => [cf.name, cf.type]));
         this.currentDatabase = db;
-        this.initializeForm();
         this.fileAcceptString = getFileAcceptStringForConfig(db.config);
+        if (this.isLoading) {
+          return;
+        }
+        if (this.isModalOpen && prevDbId === db.id && schemaKey === this.lastSchemaKey) {
+          return;
+        }
+        this.lastSchemaKey = schemaKey;
+        this.initializeForm();
       });
 
     this.modalService
@@ -106,9 +122,13 @@ export class UploadEntryModalComponent implements OnInit, OnDestroy {
           // N3: a re-open starts a new modal session. The previous session's
           // upload (if still running) belongs to a dismissed modal now, and the
           // re-opened modal is never mid-upload, so unlock the close button again.
+          this.isModalOpen = true;
           this.uploadGeneration++;
           this.isLoading = false;
           this.resetProgressState();
+          if (this.currentDatabase) {
+            this.initializeForm();
+          }
           const files = event.data?.files;
           if (files && files.length > 1) {
             this.handleMultipleFiles(files);
@@ -116,6 +136,12 @@ export class UploadEntryModalComponent implements OnInit, OnDestroy {
             this.handleFile(files[0]);
           } else {
             this.resetFileState();
+          }
+        } else if (event.action === 'close') {
+          this.isModalOpen = false;
+          this.uploadGeneration++;
+          if (!this.isLoading && this.currentDatabase) {
+            this.initializeForm();
           }
         }
       });
@@ -165,6 +191,7 @@ export class UploadEntryModalComponent implements OnInit, OnDestroy {
 
     if (fileList && fileList.length > 0) {
       const file = fileList[0];
+      element.value = '';
       this.handleFile(file);
     }
   }
@@ -173,8 +200,10 @@ export class UploadEntryModalComponent implements OnInit, OnDestroy {
     const element = event.currentTarget as HTMLInputElement;
     const fileList: FileList | null = element.files;
     if (fileList && fileList.length > 0) {
+      const files = Array.from(fileList);
+      element.value = '';
       // FE-022: validation lives in handleMultipleFiles (single source of truth).
-      this.handleMultipleFiles(Array.from(fileList));
+      this.handleMultipleFiles(files);
     }
   }
 
@@ -196,11 +225,8 @@ export class UploadEntryModalComponent implements OnInit, OnDestroy {
     }
 
     if (this.currentDatabase && !isFileAllowedForConfig(this.currentDatabase.config, file)) {
-      const allowedLabels = getAllowedMediaTypes(this.currentDatabase.config).map(
-        formatMediaTypeLabel,
-      );
       this.notificationService.showError(
-        `Invalid file type (${file.type || 'unknown'}). Allowed: ${allowedLabels.length > 0 ? allowedLabels.join(', ') : 'none (read-only)'}`,
+        `Invalid file type (${file.type || 'unknown'}). Allowed: ${formatAllowedMediaTypes(this.currentDatabase.config)}`,
       );
       return;
     }
@@ -223,13 +249,19 @@ export class UploadEntryModalComponent implements OnInit, OnDestroy {
 
     this.cdr.detectChanges();
 
+    const gen = this.uploadGeneration;
     try {
       const ext = await extractMetadata(file);
-      if (this.selectedFile !== file || this.isDestroyed) {
+      if (
+        gen !== this.uploadGeneration ||
+        this.selectedFile !== file ||
+        this.isDestroyed ||
+        this.isLoading
+      ) {
         return;
       }
       if (ext) {
-        if (ext.timestamp) {
+        if (ext.timestamp && !this.uploadForm.get('timestamp')?.dirty) {
           this.singleFileTimestamp = ext.timestamp;
           this.uploadForm.patchValue({ timestamp: toDatetimeLocal(ext.timestamp) });
           this.notificationService.showSuccess(
@@ -269,11 +301,8 @@ export class UploadEntryModalComponent implements OnInit, OnDestroy {
       : files;
 
     if (validFiles.length === 0) {
-      const allowedLabels = this.currentDatabase
-        ? getAllowedMediaTypes(this.currentDatabase.config).map(formatMediaTypeLabel)
-        : [];
       this.notificationService.showError(
-        `No valid files selected. Allowed types: ${this.currentDatabase ? (allowedLabels.length > 0 ? allowedLabels.join(', ') : 'none (read-only)') : 'any'}`,
+        `No valid files selected. Allowed types: ${formatAllowedMediaTypes(this.currentDatabase?.config)}`,
       );
       this.resetFileState();
       return;
@@ -319,6 +348,7 @@ export class UploadEntryModalComponent implements OnInit, OnDestroy {
 
     // N3: capture the modal session this upload belongs to.
     const generation = this.uploadGeneration;
+    const isCurrentSession = () => generation === this.uploadGeneration && !this.isDestroyed;
 
     // Snapshot mutable session inputs before any async step so dismissing and
     // re-opening the modal cannot mutate the array, null out singleFile, or swap db.
@@ -345,17 +375,19 @@ export class UploadEntryModalComponent implements OnInit, OnDestroy {
           }
 
           if (isMulti) {
-            if (generation === this.uploadGeneration && !this.isDestroyed) {
+            if (isCurrentSession()) {
               this.totalUploads = filesToUpload.length;
               this.uploadProgressIndex = 0;
               this.uploadProgressPercent = 0;
             }
 
+            const coordFields = db.custom_fields.filter((cf) => cf.type === 'COORDINATE');
+
             // FE-022: continue past failures — one bad file must never discard the
             // rest of the queue. Per-file errors are collected and reported once.
             return from(filesToUpload.map((file, i) => ({ file, i }))).pipe(
               concatMap(({ file, i }) => {
-                if (generation === this.uploadGeneration && !this.isDestroyed) {
+                if (isCurrentSession()) {
                   this.uploadProgressIndex = i + 1;
                   this.currentUploadingFileName = file.name;
                   this.uploadProgressPercent = Math.round((i / filesToUpload.length) * 100);
@@ -368,7 +400,6 @@ export class UploadEntryModalComponent implements OnInit, OnDestroy {
                     const itemCustomFields: Record<string, unknown> = { ...custom_fields };
 
                     if (ext?.coordinates) {
-                      const coordFields = db.custom_fields.filter((cf) => cf.type === 'COORDINATE');
                       coordFields.forEach((cf) => {
                         itemCustomFields[cf.name] = ext.coordinates;
                       });
@@ -388,7 +419,7 @@ export class UploadEntryModalComponent implements OnInit, OnDestroy {
                         silentError: true,
                         // FE-032: roll the per-byte progress of this file into the batch bar.
                         onProgress: (percent) => {
-                          if (generation === this.uploadGeneration && !this.isDestroyed) {
+                          if (isCurrentSession()) {
                             const nextPercent = Math.round(
                               ((i + percent / 100) / filesToUpload.length) * 100,
                             );
@@ -411,7 +442,7 @@ export class UploadEntryModalComponent implements OnInit, OnDestroy {
                       );
                   }),
                   tap(() => {
-                    if (generation === this.uploadGeneration && !this.isDestroyed) {
+                    if (isCurrentSession()) {
                       this.uploadProgressPercent = Math.round(
                         ((i + 1) / filesToUpload.length) * 100,
                       );
@@ -457,18 +488,16 @@ export class UploadEntryModalComponent implements OnInit, OnDestroy {
             // FE-022: silent service error — the single failure toast is raised by the
             // subscriber below (the service toast + component toast used to stack up).
             // FE-032: per-byte progress for the single-file bar.
-            if (generation === this.uploadGeneration && !this.isDestroyed) {
+            if (isCurrentSession()) {
               this.uploadProgressPercent = 0;
             }
             return this.entryService
               .uploadEntry(db.id, metadata, singleFile!, {
                 silentError: true,
                 onProgress: (percent) => {
-                  if (generation === this.uploadGeneration && !this.isDestroyed) {
-                    if (percent !== this.uploadProgressPercent) {
-                      this.uploadProgressPercent = percent;
-                      this.cdr.detectChanges();
-                    }
+                  if (isCurrentSession() && percent !== this.uploadProgressPercent) {
+                    this.uploadProgressPercent = percent;
+                    this.cdr.detectChanges();
                   }
                 },
               })
@@ -484,7 +513,7 @@ export class UploadEntryModalComponent implements OnInit, OnDestroy {
         next: (result) => {
           // N3: this upload belongs to a dismissed (and possibly re-opened) modal
           // session — never auto-close the modal that is showing now.
-          if (generation !== this.uploadGeneration || this.isDestroyed) {
+          if (!isCurrentSession()) {
             return;
           }
           this.isLoading = false;
@@ -499,7 +528,7 @@ export class UploadEntryModalComponent implements OnInit, OnDestroy {
         error: (err) => {
           // N3: report the failure no matter which modal session is showing now, but
           // only the owning session may touch the modal's state.
-          if (generation === this.uploadGeneration && !this.isDestroyed) {
+          if (isCurrentSession()) {
             this.isLoading = false;
           }
           extractHttpErrorMessage(err, { fallback: 'Upload failed.' })

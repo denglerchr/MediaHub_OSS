@@ -20,6 +20,8 @@ export async function extractMetadata(file: File): Promise<ExtractedMetadata | n
     const isMp4OrQuickTime =
       file.type.startsWith('video/mp4') ||
       file.type.startsWith('video/quicktime') ||
+      file.type.startsWith('audio/mp4') ||
+      file.type.startsWith('audio/m4a') ||
       filenameLower.endsWith('.mp4') ||
       filenameLower.endsWith('.mov') ||
       filenameLower.endsWith('.m4v') ||
@@ -150,8 +152,11 @@ function parseTiff(view: DataView, tiffOffset: number): ExtractedMetadata | null
           // DateTimeOriginal (Capture time)
           const val = readTiffString(view, entryOffset, tiffOffset, littleEndian);
           if (val) {
-            date = parseExifDate(val);
-            break;
+            const parsed = parseExifDate(val);
+            if (parsed) {
+              date = parsed;
+              break;
+            }
           }
         } else if (tag === 0x9004 && !date) {
           // DateTimeDigitized
@@ -412,6 +417,10 @@ function parseMoov(view: DataView, start: number, end: number): Date | null {
       // Movie Header Box
       if (offset + header.headerSize + 16 <= limit) {
         const version = view.getUint8(offset + header.headerSize);
+        if (version !== 0 && version !== 1) {
+          offset += header.boxSize;
+          continue;
+        }
         let creationTimeSec = 0;
 
         if (version === 1) {
@@ -420,13 +429,13 @@ function parseMoov(view: DataView, start: number, end: number): Date | null {
           creationTimeSec = view.getUint32(offset + header.headerSize + 4);
         }
 
-        if (creationTimeSec > 0) {
-          // Seconds from Jan 1, 1904 to Jan 1, 1970
-          const secondsFrom1904To1970 = 2082844800;
+        // Seconds from Jan 1, 1904 to Jan 1, 1970
+        const secondsFrom1904To1970 = 2082844800;
+        if (creationTimeSec >= secondsFrom1904To1970) {
           const unixTimestampMs = (creationTimeSec - secondsFrom1904To1970) * 1000;
           const date = new Date(unixTimestampMs);
 
-          if (Number.isFinite(date.getTime())) {
+          if (Number.isFinite(date.getTime()) && date.getUTCFullYear() <= 2100) {
             return date;
           }
         }

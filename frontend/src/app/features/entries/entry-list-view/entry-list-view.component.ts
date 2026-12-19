@@ -8,9 +8,8 @@ import {
   SimpleChanges,
 } from '@angular/core';
 import { Entry, User } from '../../../core/models';
-import { EntryStatus } from '../../../core/models/enums';
 import { EntryService } from '../../../core/services/entry.service';
-import { CommonModule, DatePipe, DecimalPipe } from '@angular/common';
+import { CommonModule } from '@angular/common';
 import { EntryThumbnailComponent } from '../entry-thumbnail/entry-thumbnail.component';
 import { CoordinateLinkComponent } from '../../../shared/components/coordinate-link/coordinate-link.component';
 import { FormatBytesPipe } from '../../../shared/pipes/format-bytes.pipe';
@@ -18,9 +17,10 @@ import { isCoordinate } from '../../../shared/utils/coordinates';
 import {
   canDeleteEntry,
   canEditEntry,
-  formatMediaTypeLabel,
+  formatEntryMediaType,
+  getPositiveMediaField,
+  isEntryProcessing,
   isEntryQueued,
-  resolveEntryMediaType,
 } from '../../../shared/utils/entry-domain';
 import { resolveDatabasePermissions } from '../../../shared/utils/permissions';
 
@@ -29,14 +29,7 @@ import { resolveDatabasePermissions } from '../../../shared/utils/permissions';
   templateUrl: './entry-list-view.component.html',
   styleUrls: ['./entry-list-view.component.css'],
   standalone: true,
-  imports: [
-    CommonModule,
-    DatePipe,
-    DecimalPipe,
-    EntryThumbnailComponent,
-    CoordinateLinkComponent,
-    FormatBytesPipe,
-  ],
+  imports: [CommonModule, EntryThumbnailComponent, CoordinateLinkComponent, FormatBytesPipe],
   changeDetection: ChangeDetectionStrategy.OnPush,
 })
 export class EntryListViewComponent implements OnChanges {
@@ -51,13 +44,13 @@ export class EntryListViewComponent implements OnChanges {
   @Output() deleteClicked = new EventEmitter<Entry>();
   @Output() toggleSelection = new EventEmitter<{ entry: Entry; event: MouseEvent }>();
 
-  public readonly EntryStatus = EntryStatus;
   public readonly canEditEntry = canEditEntry;
   public readonly canDeleteEntry = canDeleteEntry;
+  public readonly isEntryProcessing = isEntryProcessing;
   public readonly isEntryQueued = isEntryQueued;
   public readonly isCoordinate = isCoordinate;
-  public readonly resolveMediaType = resolveEntryMediaType;
-  public readonly formatMediaTypeLabel = formatMediaTypeLabel;
+  public readonly formatEntryMediaType = formatEntryMediaType;
+  public readonly getPositiveMediaField = getPositiveMediaField;
 
   public failedImageIds = new Set<number>();
 
@@ -93,7 +86,7 @@ export class EntryListViewComponent implements OnChanges {
   }
 
   public getPreviewUrl(entry: Entry): string {
-    if (!this.dbId) return '';
+    if (!this.dbId || entry.preview_filesize === 0) return '';
     return this.entryService.getEntryPreviewUrl(this.dbId, entry.id); // UPDATED: Pass dbId
   }
 

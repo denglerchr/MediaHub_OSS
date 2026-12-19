@@ -99,7 +99,7 @@ export function validateCustomFieldName(
   return null;
 }
 
-export const RESERVED_WEBHOOK_HEADERS: ReadonlySet<string> = new Set([
+const RESERVED_WEBHOOK_HEADERS: ReadonlySet<string> = new Set([
   'webhook-id',
   'webhook-timestamp',
   'webhook-signature',
@@ -108,7 +108,8 @@ export const RESERVED_WEBHOOK_HEADERS: ReadonlySet<string> = new Set([
   'host',
 ]);
 
-const ULID_PATTERN = /^[0-9A-HJKMNP-TV-Z]{26}$/i;
+const ULID_PATTERN = /^[0-7][0-9A-HJKMNP-TV-Z]{25}$/i;
+const ALL_ZERO_ULID = /^0{26}$/;
 const HTTP_TOKEN_PATTERN = /^[!#$%&'*+\-.^_`|~0-9A-Za-z]+$/;
 
 export function isValidHttpUrl(raw: string): boolean {
@@ -125,7 +126,8 @@ export function isValidHttpUrl(raw: string): boolean {
 }
 
 export function isValidUlid(raw: string): boolean {
-  return ULID_PATTERN.test(raw.trim());
+  const trimmed = raw.trim();
+  return ULID_PATTERN.test(trimmed) && !ALL_ZERO_ULID.test(trimmed);
 }
 
 export function validateWebhookHeaderEntry(key: string, value: string): string | null {

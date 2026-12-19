@@ -95,6 +95,8 @@ describe('validation utilities', () => {
       expect(isValidHttpUrl('https://hooks.example.com/path')).toBeTrue();
       expect(isValidHttpUrl('ftp://hooks.example.com')).toBeFalse();
       expect(isValidUlid('01J2A9Z8X7W6V5T4S3R2Q1P0N9')).toBeTrue();
+      expect(isValidUlid('81J2A9Z8X7W6V5T4S3R2Q1P0N9')).toBeFalse();
+      expect(isValidUlid('0'.repeat(26))).toBeFalse();
       expect(isValidUlid('not-a-ulid')).toBeFalse();
       expect(validateWebhookHeaderEntry('X-Auth', 'secret')).toBeNull();
       expect(validateWebhookHeaderEntry('Webhook-Id', 'x')).toContain('reserved');

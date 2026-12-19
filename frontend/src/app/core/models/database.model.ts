@@ -26,49 +26,40 @@ export interface MediaTypeConfig {
   auto_conversion: string;
 }
 
-export interface GenericMediaConfig {
-  allowed: boolean;
-}
-
 export interface DatabaseConfig {
   image: MediaTypeConfig;
   audio: MediaTypeConfig;
   video: MediaTypeConfig;
-  generic: GenericMediaConfig;
+  generic: Pick<MediaTypeConfig, 'allowed'>;
 }
 
-export function createDefaultDatabaseConfig(): DatabaseConfig {
+export interface DatabaseConfigPatch {
+  image?: Partial<MediaTypeConfig>;
+  audio?: Partial<MediaTypeConfig>;
+  video?: Partial<MediaTypeConfig>;
+  generic?: { allowed?: boolean };
+}
+
+function normalizeMediaTypeConfig(raw?: Partial<MediaTypeConfig>): MediaTypeConfig {
   return {
-    image: { allowed: true, create_preview: true, auto_conversion: '' },
-    audio: { allowed: true, create_preview: true, auto_conversion: '' },
-    video: { allowed: true, create_preview: true, auto_conversion: '' },
-    generic: { allowed: true },
+    allowed: raw?.allowed ?? true,
+    create_preview: raw?.create_preview ?? true,
+    auto_conversion: raw?.auto_conversion ?? '',
   };
 }
 
-export function normalizeDatabaseConfig(raw?: Partial<DatabaseConfig> | null): DatabaseConfig {
-  const def = createDefaultDatabaseConfig();
+export function normalizeDatabaseConfig(raw?: DatabaseConfigPatch | null): DatabaseConfig {
   return {
-    image: {
-      allowed: raw?.image?.allowed ?? def.image.allowed,
-      create_preview: raw?.image?.create_preview ?? def.image.create_preview,
-      auto_conversion: raw?.image?.auto_conversion ?? def.image.auto_conversion,
-    },
-    audio: {
-      allowed: raw?.audio?.allowed ?? def.audio.allowed,
-      create_preview: raw?.audio?.create_preview ?? def.audio.create_preview,
-      auto_conversion: raw?.audio?.auto_conversion ?? def.audio.auto_conversion,
-    },
-    video: {
-      allowed: raw?.video?.allowed ?? def.video.allowed,
-      create_preview: raw?.video?.create_preview ?? def.video.create_preview,
-      auto_conversion: raw?.video?.auto_conversion ?? def.video.auto_conversion,
-    },
-    generic: {
-      allowed: raw?.generic?.allowed ?? def.generic.allowed,
-    },
+    image: normalizeMediaTypeConfig(raw?.image),
+    audio: normalizeMediaTypeConfig(raw?.audio),
+    video: normalizeMediaTypeConfig(raw?.video),
+    generic: { allowed: raw?.generic?.allowed ?? true },
   };
 }
+
+export const createDefaultDatabaseConfig = (
+  overrides?: DatabaseConfigPatch | null,
+): DatabaseConfig => normalizeDatabaseConfig(overrides);
 
 export interface Database {
   id: string;

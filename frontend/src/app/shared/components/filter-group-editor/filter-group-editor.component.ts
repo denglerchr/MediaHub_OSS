@@ -26,15 +26,19 @@ import {
 import { Subject } from 'rxjs';
 import { takeUntil } from 'rxjs/operators';
 import { CustomField, SearchCondition, SearchFilter } from '../../../core/models';
-import { EntryStatus, MediaType } from '../../../core/models/enums';
+import { ALL_MEDIA_TYPES, EntryStatus, MediaType } from '../../../core/models/enums';
 import { coordinateBoxValidator, sanitizeCoordinateBox } from '../../utils/coordinates';
 import { CUSTOM_FIELD_INTEGER_PATTERN } from '../../utils/custom-fields';
 import { parseDatetimeLocalToMs, toDatetimeLocal } from '../../utils/datetime';
+import { MEDIA_TYPE_OPTIONS } from '../../utils/entry-domain';
+import { trimmedRequiredValidator } from '../../utils/validation';
 import {
   buildFilterFieldCatalog,
   FilterFieldOption,
   FilterFieldType,
   getOperatorsForFilterFieldType,
+  MEDIA_FILTER_FIELDS,
+  STANDARD_FILTER_FIELDS,
 } from './filter-group.utils';
 
 interface ConditionRowMeta {
@@ -54,6 +58,70 @@ type ConditionFormGroup = FormGroup<{
 type BboxCoordKey = 'min_lat' | 'max_lat' | 'min_lng' | 'max_lng';
 
 const DEFAULT_OPERATORS: readonly string[] = ['=', '!='];
+const ALL_ENTRY_STATUSES: readonly EntryStatus[] = Object.values(EntryStatus);
+
+const MEDIA_TYPE_CODE_MAP: Readonly<Record<number, MediaType>> = {
+  1: MediaType.Image,
+  2: MediaType.Audio,
+  3: MediaType.Video,
+  4: MediaType.Generic,
+};
+
+const MEDIA_TYPE_ALIAS_MAP: Readonly<Record<string, MediaType>> = {
+  image: MediaType.Image,
+  img: MediaType.Image,
+  images: MediaType.Image,
+  audio: MediaType.Audio,
+  aud: MediaType.Audio,
+  video: MediaType.Video,
+  vid: MediaType.Video,
+  videos: MediaType.Video,
+  generic: MediaType.Generic,
+  gen: MediaType.Generic,
+  other: MediaType.Generic,
+  file: MediaType.Generic,
+  files: MediaType.Generic,
+  bin: MediaType.Generic,
+  binary: MediaType.Generic,
+};
+
+const STATUS_CODE_MAP: Readonly<Record<number, EntryStatus>> = {
+  0: EntryStatus.Ready,
+  1: EntryStatus.Processing,
+  2: EntryStatus.Error,
+  3: EntryStatus.Deleting,
+  4: EntryStatus.Queued,
+};
+
+function normalizeMediaTypeFilterValue(value: unknown): MediaType | '' {
+  if (typeof value === 'number' && Number.isInteger(value)) {
+    return MEDIA_TYPE_CODE_MAP[value] ?? '';
+  }
+  if (typeof value === 'string') {
+    const normalized = value.trim().toLowerCase();
+    return MEDIA_TYPE_ALIAS_MAP[normalized] ?? '';
+  }
+  return '';
+}
+
+function normalizeStatusFilterValue(value: unknown): EntryStatus | '' {
+  if (typeof value === 'number' && Number.isInteger(value)) {
+    return STATUS_CODE_MAP[value] ?? '';
+  }
+  if (typeof value === 'string') {
+    const normalized = value.trim().toLowerCase() as EntryStatus;
+    return ALL_ENTRY_STATUSES.includes(normalized) ? normalized : '';
+  }
+  return '';
+}
+
+function mediaTypeValidator(control: AbstractControl): ValidationErrors | null {
+  return ALL_MEDIA_TYPES.includes(control.value) ? null : { invalidMediaType: true };
+}
+
+function statusValidator(control: AbstractControl): ValidationErrors | null {
+  return ALL_ENTRY_STATUSES.includes(control.value) ? null : { invalidStatus: true };
+}
 
 function finiteNumberValidator(control: AbstractControl): ValidationErrors | null {
   const raw = control.value;
@@ -95,13 +163,8 @@ export class FilterGroupEditorComponent implements OnInit, OnChanges, OnDestroy 
 
   public readonly opSelectId = `filterGroupOp-${FilterGroupEditorComponent.nextEditorId++}`;
   protected readonly defaultOperators = DEFAULT_OPERATORS;
-  protected readonly statusOptions = Object.values(EntryStatus);
-  protected readonly mediaTypeOptions: ReadonlyArray<{ value: MediaType; label: string }> = [
-    { value: MediaType.Image, label: 'Image' },
-    { value: MediaType.Audio, label: 'Audio' },
-    { value: MediaType.Video, label: 'Video' },
-    { value: MediaType.Generic, label: 'Other files' },
-  ];
+  protected readonly statusOptions = ALL_ENTRY_STATUSES;
+  protected readonly mediaTypeOptions = MEDIA_TYPE_OPTIONS;
   protected readonly bboxInputs: ReadonlyArray<{
     key: BboxCoordKey;
     min: number;
@@ -124,8 +187,8 @@ export class FilterGroupEditorComponent implements OnInit, OnChanges, OnDestroy 
   });
   public fieldCatalog: FilterFieldOption[] = [];
   public customFieldOptions: FilterFieldOption[] = [];
-  public mediaFieldOptions: FilterFieldOption[] = [];
-  public standardFieldOptions: FilterFieldOption[] = [];
+  public readonly mediaFieldOptions: ReadonlyArray<FilterFieldOption> = MEDIA_FILTER_FIELDS;
+  public readonly standardFieldOptions: ReadonlyArray<FilterFieldOption> = STANDARD_FILTER_FIELDS;
   public rowMeta: ConditionRowMeta[] = [];
 
   private isHydrating = false;
@@ -268,8 +331,6 @@ export class FilterGroupEditorComponent implements OnInit, OnChanges, OnDestroy 
   private rebuildCatalog(): void {
     this.fieldCatalog = buildFilterFieldCatalog(this.customFields);
     this.customFieldOptions = this.fieldCatalog.filter((f) => f.group === 'Custom Fields');
-    this.mediaFieldOptions = this.fieldCatalog.filter((f) => f.group === 'Media Fields');
-    this.standardFieldOptions = this.fieldCatalog.filter((f) => f.group === 'Standard Fields');
   }
 
   private hydrateFilter(filter: SearchFilter | null): void {
@@ -319,8 +380,10 @@ export class FilterGroupEditorComponent implements OnInit, OnChanges, OnDestroy 
       destroy$: new Subject<void>(),
     };
 
-    const initialOp =
-      seed && initialOperators.includes(seed.operator) ? seed.operator : initialOperators[0] || '=';
+    const matchedOp = seed
+      ? initialOperators.find((op) => op.toLowerCase() === seed.operator.toLowerCase())
+      : undefined;
+    const initialOp = matchedOp ?? (initialOperators[0] || '=');
     const initialVal = seed
       ? preservesRawDeleted
         ? JSON.stringify(seed.value)
@@ -389,6 +452,12 @@ export class FilterGroupEditorComponent implements OnInit, OnChanges, OnDestroy 
         return [finiteNumberValidator];
       case 'TIMESTAMP':
         return [validDatetimeLocalValidator];
+      case 'MEDIA_TYPE':
+        return [mediaTypeValidator];
+      case 'STATUS':
+        return [statusValidator];
+      case 'TEXT':
+        return [trimmedRequiredValidator];
       default:
         return [Validators.required];
     }
@@ -406,6 +475,12 @@ export class FilterGroupEditorComponent implements OnInit, OnChanges, OnDestroy 
         };
       }
       return { min_lat: '', max_lat: '', min_lng: '', max_lng: '' };
+    }
+    if (fieldType === 'MEDIA_TYPE') {
+      return normalizeMediaTypeFilterValue(value);
+    }
+    if (fieldType === 'STATUS') {
+      return normalizeStatusFilterValue(value);
     }
     if (fieldType === 'BOOLEAN') {
       return value === true || value === 'true' || value === 1 ? 'true' : 'false';

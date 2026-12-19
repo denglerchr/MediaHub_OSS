@@ -1,60 +1,45 @@
 import { DatabaseConfig } from '../../core/models/database.model';
-import { Entry } from '../../core/models/entry.model';
-import { EntryStatus, MediaType } from '../../core/models/enums';
-import { classifyMimeType, isMediaTypeAllowedForConfig } from './mime-types';
+import { Entry, MediaFields } from '../../core/models/entry.model';
+import { ALL_MEDIA_TYPES, EntryStatus, MediaType } from '../../core/models/enums';
+import { classifyMimeType, getAllowedMediaTypes, normalizeMimeType } from './mime-types';
 
-export const ALL_MEDIA_FIELDS: readonly string[] = ['width', 'height', 'duration', 'channels'];
+export const ALL_MEDIA_FIELDS: readonly (keyof MediaFields)[] = [
+  'width',
+  'height',
+  'duration',
+  'channels',
+];
 
-export const MEDIA_TYPE_MEDIA_FIELDS: Readonly<Record<MediaType, readonly string[]>> = {
+export const MEDIA_FIELD_TYPES: Readonly<Record<keyof MediaFields, 'INTEGER' | 'REAL'>> = {
+  width: 'INTEGER',
+  height: 'INTEGER',
+  duration: 'REAL',
+  channels: 'INTEGER',
+};
+
+const MEDIA_TYPE_MEDIA_FIELDS: Readonly<Record<MediaType, readonly (keyof MediaFields)[]>> = {
   [MediaType.Image]: ['width', 'height'],
   [MediaType.Audio]: ['duration', 'channels'],
   [MediaType.Video]: ['width', 'height', 'duration'],
   [MediaType.Generic]: [],
 };
 
-export const MEDIA_TYPE_LABELS: Readonly<Record<MediaType, string>> = {
+const MEDIA_TYPE_LABELS: Readonly<Record<MediaType, string>> = {
   [MediaType.Image]: 'Image',
   [MediaType.Audio]: 'Audio',
   [MediaType.Video]: 'Video',
   [MediaType.Generic]: 'Other files',
 };
 
-export const MEDIA_TYPE_PLURAL_LABELS: Readonly<Record<MediaType, string>> = {
-  [MediaType.Image]: 'Images',
-  [MediaType.Audio]: 'Audio',
-  [MediaType.Video]: 'Videos',
-  [MediaType.Generic]: 'Other files',
-};
-
-const AUTO_PREVIEW_MEDIA_TYPES: ReadonlySet<string> = new Set([
-  MediaType.Image,
-  MediaType.Audio,
-  MediaType.Video,
-]);
-
-export interface AutoConversionOption {
-  value: string;
+export interface MediaTypeOption {
+  value: MediaType;
   label: string;
 }
 
-const AUTO_CONVERSION_OPTIONS: Readonly<Record<string, readonly AutoConversionOption[]>> = {
-  [MediaType.Image]: [
-    { value: '', label: 'None' },
-    { value: 'image/jpeg', label: 'JPEG' },
-    { value: 'image/webp', label: 'WebP' },
-    { value: 'image/avif', label: 'AVIF' },
-  ],
-  [MediaType.Audio]: [
-    { value: '', label: 'None' },
-    { value: 'audio/flac', label: 'FLAC' },
-    { value: 'audio/opus', label: 'Opus' },
-  ],
-  [MediaType.Video]: [
-    { value: '', label: 'None' },
-    { value: 'video/mp4', label: 'MP4 (H.264 codec)' },
-    { value: 'video/webm', label: 'WebM (AV1 codec)' },
-  ],
-};
+export const MEDIA_TYPE_OPTIONS: readonly MediaTypeOption[] = ALL_MEDIA_TYPES.map((value) => ({
+  value,
+  label: MEDIA_TYPE_LABELS[value],
+}));
 
 const GENERIC_MIME_BADGE_MAP: Readonly<Record<string, string>> = {
   'application/pdf': 'PDF',
@@ -95,30 +80,39 @@ export function resolveEntryMediaType(
     return MediaType.Generic;
   }
   const raw = typeof entry.media_type === 'string' ? entry.media_type.trim().toLowerCase() : '';
-  if (
-    raw === MediaType.Image ||
-    raw === MediaType.Audio ||
-    raw === MediaType.Video ||
-    raw === MediaType.Generic
-  ) {
-    return raw;
+  if (ALL_MEDIA_TYPES.includes(raw as MediaType)) {
+    return raw as MediaType;
   }
   return classifyMimeType(entry.mime_type, entry.filename);
 }
 
-/**
- * Returns the standard media metadata field names associated with a media type.
- */
-export function getMediaFieldsForMediaType(
-  mediaType: MediaType | string | undefined,
-): readonly string[] {
-  if (
-    !mediaType ||
-    !Object.prototype.hasOwnProperty.call(MEDIA_TYPE_MEDIA_FIELDS, mediaType)
-  ) {
-    return [];
+export function formatEntryMediaType(
+  entry: Pick<Entry, 'media_type' | 'mime_type' | 'filename'> | null | undefined,
+): string {
+  return formatMediaTypeLabel(resolveEntryMediaType(entry));
+}
+
+export function formatAllowedMediaTypes(
+  config: DatabaseConfig | null | undefined,
+  emptyLabel = 'none (read-only)',
+): string {
+  if (!config) {
+    return 'any';
   }
-  return MEDIA_TYPE_MEDIA_FIELDS[mediaType as MediaType];
+  const labels = getAllowedMediaTypes(config).map(formatMediaTypeLabel);
+  return labels.length > 0 ? labels.join(', ') : emptyLabel;
+}
+
+export function getPositiveMediaField(
+  entry: Pick<Entry, 'media_fields'> | null | undefined,
+  field: keyof MediaFields,
+): number | null {
+  const value = entry?.media_fields?.[field];
+  return typeof value === 'number' && value > 0 ? value : null;
+}
+
+export function isPlayableMediaType(mediaType: MediaType): boolean {
+  return mediaType !== MediaType.Generic;
 }
 
 /**
@@ -128,28 +122,22 @@ export function getMediaFieldsForMediaType(
 export function getVisibleMediaFields(
   config: DatabaseConfig | null | undefined,
   entries: readonly Pick<Entry, 'media_type' | 'mime_type' | 'filename' | 'media_fields'>[] = [],
-): string[] {
-  const visible = new Set<string>();
+): (keyof MediaFields)[] {
+  const visible = new Set<keyof MediaFields>();
 
   if (config) {
-    if (isMediaTypeAllowedForConfig(config, MediaType.Image)) {
-      MEDIA_TYPE_MEDIA_FIELDS[MediaType.Image].forEach((f) => visible.add(f));
-    }
-    if (isMediaTypeAllowedForConfig(config, MediaType.Audio)) {
-      MEDIA_TYPE_MEDIA_FIELDS[MediaType.Audio].forEach((f) => visible.add(f));
-    }
-    if (isMediaTypeAllowedForConfig(config, MediaType.Video)) {
-      MEDIA_TYPE_MEDIA_FIELDS[MediaType.Video].forEach((f) => visible.add(f));
+    for (const mt of getAllowedMediaTypes(config)) {
+      MEDIA_TYPE_MEDIA_FIELDS[mt].forEach((f) => visible.add(f));
     }
   }
 
   for (const entry of entries) {
-    const mt = resolveEntryMediaType(entry);
-    MEDIA_TYPE_MEDIA_FIELDS[mt].forEach((f) => visible.add(f));
-    if (entry.media_fields?.width) visible.add('width');
-    if (entry.media_fields?.height) visible.add('height');
-    if (entry.media_fields?.duration) visible.add('duration');
-    if (entry.media_fields?.channels) visible.add('channels');
+    MEDIA_TYPE_MEDIA_FIELDS[resolveEntryMediaType(entry)].forEach((f) => visible.add(f));
+    for (const field of ALL_MEDIA_FIELDS) {
+      if (entry.media_fields?.[field]) {
+        visible.add(field);
+      }
+    }
   }
 
   return ALL_MEDIA_FIELDS.filter((field) => visible.has(field));
@@ -193,7 +181,7 @@ export function getGenericFileBadgeLabel(
     }
   }
 
-  const cleanMime = (entry.mime_type ?? '').split(';')[0].trim().toLowerCase();
+  const cleanMime = normalizeMimeType(entry.mime_type);
   if (cleanMime && GENERIC_MIME_BADGE_MAP[cleanMime]) {
     return GENERIC_MIME_BADGE_MAP[cleanMime];
   }
@@ -208,38 +196,6 @@ export function getGenericFileBadgeLabel(
     }
   }
   return 'FILE';
-}
-
-/**
- * True when the media type supports automatic preview generation / configuration.
- */
-export function supportsAutoPreview(mediaType: MediaType | string | undefined): boolean {
-  return typeof mediaType === 'string' && AUTO_PREVIEW_MEDIA_TYPES.has(mediaType);
-}
-
-/**
- * Returns the available auto-conversion target options for a media type.
- */
-export function getAutoConversionOptions(
-  mediaType: MediaType | string | null | undefined,
-): readonly AutoConversionOption[] {
-  if (
-    typeof mediaType !== 'string' ||
-    !Object.prototype.hasOwnProperty.call(AUTO_CONVERSION_OPTIONS, mediaType)
-  ) {
-    return [];
-  }
-  return AUTO_CONVERSION_OPTIONS[mediaType];
-}
-
-/**
- * Returns the explanatory hint shown below the auto-conversion selector for a media type.
- */
-export function getMediaConfigHint(mediaType: MediaType | string | null | undefined): string {
-  if (mediaType === MediaType.Video) {
-    return 'Converts uploads to the selected format. Transcoding video files can take significant time.';
-  }
-  return 'Converts uploads to the selected format.';
 }
 
 export function isEntryProcessing(entry: Pick<Entry, 'status'> | null | undefined): boolean {

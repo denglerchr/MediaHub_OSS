@@ -1,70 +1,51 @@
-import { CommonModule } from '@angular/common';
 import { Component, Input } from '@angular/core';
 import { FormControl, FormGroup, ReactiveFormsModule } from '@angular/forms';
 import {
   DatabaseConfig,
+  MediaTypeConfig,
   normalizeDatabaseConfig,
 } from '../../../core/models/database.model';
 import { MediaType } from '../../../core/models/enums';
-import {
-  AutoConversionOption,
-  getAutoConversionOptions,
-  getMediaConfigHint,
-} from '../../../shared/utils/entry-domain';
 import { ToggleSwitchComponent } from '../../../shared/components/toggle-switch/toggle-switch.component';
 
-export type MediaTypeConfigFormGroup = FormGroup<{
+type MediaTypeConfigFormGroup = FormGroup<{
   allowed: FormControl<boolean>;
   create_preview: FormControl<boolean>;
   auto_conversion: FormControl<string>;
-}>;
-
-export type GenericConfigFormGroup = FormGroup<{
-  allowed: FormControl<boolean>;
 }>;
 
 export type DatabaseConfigFormGroup = FormGroup<{
   image: MediaTypeConfigFormGroup;
   audio: MediaTypeConfigFormGroup;
   video: MediaTypeConfigFormGroup;
-  generic: GenericConfigFormGroup;
+  generic: FormGroup<{ allowed: FormControl<boolean> }>;
 }>;
+
+function buildMediaTypeGroup(cfg: MediaTypeConfig): MediaTypeConfigFormGroup {
+  return new FormGroup({
+    allowed: new FormControl(cfg.allowed, { nonNullable: true }),
+    create_preview: new FormControl(cfg.create_preview, { nonNullable: true }),
+    auto_conversion: new FormControl(cfg.auto_conversion, { nonNullable: true }),
+  });
+}
 
 export function buildDatabaseConfigFormGroup(
   initial?: Partial<DatabaseConfig> | null,
 ): DatabaseConfigFormGroup {
   const cfg = normalizeDatabaseConfig(initial);
   return new FormGroup({
-    image: new FormGroup({
-      allowed: new FormControl(cfg.image.allowed, { nonNullable: true }),
-      create_preview: new FormControl(cfg.image.create_preview, { nonNullable: true }),
-      auto_conversion: new FormControl(cfg.image.auto_conversion, { nonNullable: true }),
-    }),
-    audio: new FormGroup({
-      allowed: new FormControl(cfg.audio.allowed, { nonNullable: true }),
-      create_preview: new FormControl(cfg.audio.create_preview, { nonNullable: true }),
-      auto_conversion: new FormControl(cfg.audio.auto_conversion, { nonNullable: true }),
-    }),
-    video: new FormGroup({
-      allowed: new FormControl(cfg.video.allowed, { nonNullable: true }),
-      create_preview: new FormControl(cfg.video.create_preview, { nonNullable: true }),
-      auto_conversion: new FormControl(cfg.video.auto_conversion, { nonNullable: true }),
-    }),
+    image: buildMediaTypeGroup(cfg.image),
+    audio: buildMediaTypeGroup(cfg.audio),
+    video: buildMediaTypeGroup(cfg.video),
     generic: new FormGroup({
       allowed: new FormControl(cfg.generic.allowed, { nonNullable: true }),
     }),
   });
 }
 
-export function extractDatabaseConfig(group: DatabaseConfigFormGroup): DatabaseConfig {
-  return normalizeDatabaseConfig(group.getRawValue());
-}
-
-export function patchDatabaseConfigFormGroup(
-  group: DatabaseConfigFormGroup,
-  cfg?: Partial<DatabaseConfig> | null,
-): void {
-  group.patchValue(normalizeDatabaseConfig(cfg));
+interface AutoConversionOption {
+  value: string;
+  label: string;
 }
 
 interface MediaCardMeta {
@@ -74,7 +55,12 @@ interface MediaCardMeta {
   supportsProcessing: boolean;
   conversionOptions: readonly AutoConversionOption[];
   conversionHint: string;
+  allowedNote: string;
+  blockedNote: string;
 }
+
+const DEFAULT_CONVERSION_HINT = 'Converts uploads to the selected format.';
+const DEFAULT_BLOCKED_NOTE = 'New uploads of this type are blocked. Existing entries remain accessible.';
 
 const MEDIA_CARDS: readonly MediaCardMeta[] = [
   {
@@ -82,24 +68,44 @@ const MEDIA_CARDS: readonly MediaCardMeta[] = [
     title: 'Images',
     formats: 'JPEG, PNG, GIF, WebP, AVIF',
     supportsProcessing: true,
-    conversionOptions: getAutoConversionOptions(MediaType.Image),
-    conversionHint: getMediaConfigHint(MediaType.Image),
+    conversionOptions: [
+      { value: '', label: 'None' },
+      { value: 'image/jpeg', label: 'JPEG' },
+      { value: 'image/webp', label: 'WebP' },
+      { value: 'image/avif', label: 'AVIF' },
+    ],
+    conversionHint: DEFAULT_CONVERSION_HINT,
+    allowedNote: '',
+    blockedNote: DEFAULT_BLOCKED_NOTE,
   },
   {
     type: MediaType.Audio,
     title: 'Audio',
     formats: 'MP3, WAV, FLAC, Opus, OGG, M4A',
     supportsProcessing: true,
-    conversionOptions: getAutoConversionOptions(MediaType.Audio),
-    conversionHint: getMediaConfigHint(MediaType.Audio),
+    conversionOptions: [
+      { value: '', label: 'None' },
+      { value: 'audio/flac', label: 'FLAC' },
+      { value: 'audio/opus', label: 'Opus' },
+    ],
+    conversionHint: DEFAULT_CONVERSION_HINT,
+    allowedNote: '',
+    blockedNote: DEFAULT_BLOCKED_NOTE,
   },
   {
     type: MediaType.Video,
     title: 'Video',
     formats: 'MP4, WebM, OGG, MKV, MOV, AVI, FLV',
     supportsProcessing: true,
-    conversionOptions: getAutoConversionOptions(MediaType.Video),
-    conversionHint: getMediaConfigHint(MediaType.Video),
+    conversionOptions: [
+      { value: '', label: 'None' },
+      { value: 'video/mp4', label: 'MP4 (H.264 codec)' },
+      { value: 'video/webm', label: 'WebM (AV1 codec)' },
+    ],
+    conversionHint:
+      'Converts uploads to the selected format. Transcoding video files can take significant time.',
+    allowedNote: '',
+    blockedNote: DEFAULT_BLOCKED_NOTE,
   },
   {
     type: MediaType.Generic,
@@ -108,30 +114,26 @@ const MEDIA_CARDS: readonly MediaCardMeta[] = [
     supportsProcessing: false,
     conversionOptions: [],
     conversionHint: '',
+    allowedNote: 'Stored as-is. Custom previews can still be uploaded manually per entry.',
+    blockedNote: 'Unrecognized file types are blocked. Existing entries remain accessible.',
   },
 ];
 
 @Component({
   selector: 'app-database-media-config',
   standalone: true,
-  imports: [CommonModule, ReactiveFormsModule, ToggleSwitchComponent],
+  imports: [ReactiveFormsModule, ToggleSwitchComponent],
   templateUrl: './database-media-config.component.html',
   styleUrls: ['./database-media-config.component.css'],
 })
 export class DatabaseMediaConfigComponent {
   @Input() formGroup!: DatabaseConfigFormGroup;
-  @Input() headingStyle: 'h4' | 'sub-heading' = 'h4';
-  @Input() headingText = 'Media Types & Processing';
 
   public readonly MediaType = MediaType;
   public readonly mediaCards = MEDIA_CARDS;
 
-  public getTypeGroup(mt: MediaType): FormGroup {
-    return this.formGroup.get(mt) as FormGroup;
-  }
-
   public isAllowed(mt: MediaType): boolean {
-    return Boolean(this.getTypeGroup(mt)?.get('allowed')?.value);
+    return Boolean(this.formGroup?.controls[mt].controls.allowed.value);
   }
 
   public get allBlocked(): boolean {

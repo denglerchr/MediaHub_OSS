@@ -29,7 +29,6 @@ import {
   DatabaseConfigFormGroup,
   DatabaseMediaConfigComponent,
   buildDatabaseConfigFormGroup,
-  extractDatabaseConfig,
 } from '../database-media-config/database-media-config.component';
 import {
   HOUSEKEEPING_INTEGER_PATTERN,
@@ -613,7 +612,6 @@ export class DatabaseSettingsComponent implements OnInit {
     this._isSavingSettings.set(true);
 
     const formValue = this.settingsForm.getRawValue();
-    const config = extractDatabaseConfig(this.configGroup);
 
     // Reconstruct the strings (e.g. {value: 100, unit: "G"} => "100G").
     // If the value is 0, we send "0" to disable it as per concept spec.
@@ -635,7 +633,7 @@ export class DatabaseSettingsComponent implements OnInit {
     const payload: DatabaseUpdatePayload = {
       name: formValue.name,
       n_max_queued: formValue.n_max_queued,
-      config,
+      config: formValue.config,
       housekeeping: {
         interval,
         disk_space: diskSpace,

@@ -135,11 +135,17 @@ export class MediaPlaybackController {
       return;
     }
 
+    if (this.mediaUrlRetries >= MediaPlaybackController.MEDIA_URL_MAX_RETRIES) {
+      this.notificationService.showError('Media playback failed — the file could not be loaded.');
+      options.onFatalError?.();
+      return;
+    }
+
     const el = options.mediaElement;
     const resumeTime =
       el && typeof el.currentTime === 'number' && el.currentTime > 0 ? el.currentTime : null;
 
-    this.errorRetrySub = this.authService
+    const sub = this.authService
       .forceAccessTokenRefresh()
       .pipe(
         take(1),
@@ -153,10 +159,7 @@ export class MediaPlaybackController {
           return;
         }
         const freshUrl = this.entryService.getEntryFileUrl(options.dbId, options.entryId);
-        if (
-          this.mediaUrlRetries >= MediaPlaybackController.MEDIA_URL_MAX_RETRIES ||
-          freshUrl === options.currentUrl
-        ) {
+        if (freshUrl === options.currentUrl) {
           this.notificationService.showError(
             'Media playback failed — the file could not be loaded.',
           );
@@ -167,6 +170,9 @@ export class MediaPlaybackController {
         this.mediaUrlRetries++;
         options.onRetryUrl(freshUrl);
       });
+    if (!sub.closed) {
+      this.errorRetrySub = sub;
+    }
   }
 
   public restorePlaybackPosition(el: HTMLMediaElement | null | undefined): void {

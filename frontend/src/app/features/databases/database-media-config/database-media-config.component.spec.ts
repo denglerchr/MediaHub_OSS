@@ -5,8 +5,6 @@ import {
   buildDatabaseConfigFormGroup,
   DatabaseConfigFormGroup,
   DatabaseMediaConfigComponent,
-  extractDatabaseConfig,
-  patchDatabaseConfigFormGroup,
 } from './database-media-config.component';
 
 describe('DatabaseMediaConfigComponent', () => {
@@ -65,18 +63,19 @@ describe('DatabaseMediaConfigComponent', () => {
     previewToggle.click();
     fixture.detectChanges();
 
-    const extracted = extractDatabaseConfig(formGroup);
+    const extracted = formGroup.getRawValue();
     expect(extracted.video.auto_conversion).toBe('video/mp4');
     expect(extracted.video.create_preview).toBeFalse();
   });
 
   it('collapses media options when blocked and shows read-only warning when all 4 types are blocked', () => {
-    const cfg = createDefaultDatabaseConfig();
-    cfg.image.allowed = false;
-    cfg.audio.allowed = false;
-    cfg.video.allowed = false;
-    cfg.generic.allowed = false;
-    patchDatabaseConfigFormGroup(formGroup, cfg);
+    const cfg = createDefaultDatabaseConfig({
+      image: { allowed: false },
+      audio: { allowed: false },
+      video: { allowed: false },
+      generic: { allowed: false },
+    });
+    formGroup.patchValue(cfg);
     fixture.detectChanges();
 
     const el: HTMLElement = fixture.nativeElement;

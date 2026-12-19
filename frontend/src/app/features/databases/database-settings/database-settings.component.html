@@ -94,17 +94,13 @@
 
           <div class="section-divider"></div>
 
-          <app-database-media-config
-            [formGroup]="configGroup"
-            headingStyle="sub-heading"
-            headingText="Media Types & Processing"
-          ></app-database-media-config>
+          <h4 class="sub-heading">Media Types & Processing</h4>
+          <app-database-media-config [formGroup]="configGroup"></app-database-media-config>
 
           <h4 class="sub-heading">Housekeeping Rules</h4>
           <app-housekeeping-fields
             [formGroup]="housekeepingGroup"
             [readOnly]="!canAdmin"
-            [showUnitSelect]="canAdmin"
             [parseWarning]="housekeepingParseWarning"
           ></app-housekeeping-fields>
 

@@ -454,4 +454,15 @@ describe('EditEntryModalComponent — M6 close guard & session generation', () =
 
     sub.unsubscribe();
   });
+
+  it('discards dirty cancelled values when closing and reopening Edit for the same entry', () => {
+    modalService.open(EditEntryModalComponent.MODAL_ID);
+    component.editForm.patchValue({ filename: 'unsaved-edit.mp3' });
+    expect(component.editForm.get('filename')?.value).toBe('unsaved-edit.mp3');
+
+    modalService.close(EditEntryModalComponent.MODAL_ID, false);
+    modalService.open(EditEntryModalComponent.MODAL_ID);
+
+    expect(component.editForm.get('filename')?.value).toBe('track.mp3');
+  });
 });

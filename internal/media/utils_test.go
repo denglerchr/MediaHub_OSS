@@ -50,6 +50,8 @@ func TestNormalizeMimeType(t *testing.T) {
 		{"application/ogg", "audio/ogg"},
 		{"m4a", "audio/mp4"},
 		{"audio/m4a", "audio/mp4"},
+		{"audio/x-m4a", "audio/mp4"},
+		{"audio/mp4", "audio/mp4"},
 
 		// Video
 		{"mp4", "video/mp4"},
@@ -60,6 +62,9 @@ func TestNormalizeMimeType(t *testing.T) {
 		{"video/ogg", "video/ogg"},
 		{"mkv", "video/x-matroska"},
 		{"avi", "video/x-msvideo"},
+		{"video/avi", "video/x-msvideo"},
+		{"video/msvideo", "video/x-msvideo"},
+		{"video/x-msvideo", "video/x-msvideo"},
 		{"flv", "video/x-flv"},
 		{"mov", "video/quicktime"},
 
@@ -92,7 +97,10 @@ func TestClassifyMimeType(t *testing.T) {
 		{"ogg", repo.MediaTypeAudio},
 		{"application/ogg", repo.MediaTypeAudio},
 		{"m4a", repo.MediaTypeAudio},
+		{"audio/x-m4a", repo.MediaTypeAudio},
 		{"video/mp4", repo.MediaTypeVideo},
+		{"video/avi", repo.MediaTypeVideo},
+		{"video/msvideo", repo.MediaTypeVideo},
 		{"image/svg+xml", repo.MediaTypeGeneric},
 		{"image/svg+xml; charset=utf-8", repo.MediaTypeGeneric},
 		{"image/jpeg; charset=utf-8", repo.MediaTypeImage},
@@ -107,6 +115,33 @@ func TestClassifyMimeType(t *testing.T) {
 			actual := media.ClassifyMimeType(tc.input)
 			if actual != tc.expected {
 				t.Errorf("ClassifyMimeType(%q) = %v, expected %v", tc.input, actual, tc.expected)
+			}
+		})
+	}
+}
+
+func TestResolveUploadMimeType(t *testing.T) {
+	tests := []struct {
+		name     string
+		rawMime  string
+		filename string
+		expected string
+	}{
+		{"explicit alias normalized", "audio/x-m4a", "memo.bin", "audio/mp4"},
+		{"explicit video alias normalized", "video/avi", "clip.avi", "video/x-msvideo"},
+		{"explicit mime not overridden by extension", "image/jpeg", "photo.png", "image/jpeg"},
+		{"empty mime falls back to mkv extension", "", "capture.mkv", "video/x-matroska"},
+		{"octet-stream falls back to m4a extension", "application/octet-stream", "voice.M4A", "audio/mp4"},
+		{"octet-stream keeps octet-stream for generic extension", "application/octet-stream", "archive.bin", "application/octet-stream"},
+		{"octet-stream keeps octet-stream for pdf", "application/octet-stream", "doc.pdf", "application/octet-stream"},
+		{"empty mime with unknown extension stays empty", "", "notes.txt", ""},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			actual := media.ResolveUploadMimeType(tc.rawMime, tc.filename)
+			if actual != tc.expected {
+				t.Errorf("ResolveUploadMimeType(%q, %q) = %q, expected %q", tc.rawMime, tc.filename, actual, tc.expected)
 			}
 		})
 	}

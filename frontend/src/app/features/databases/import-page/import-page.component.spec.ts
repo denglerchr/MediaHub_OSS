@@ -56,13 +56,14 @@ describe('ImportPageComponent — v4.0/v3.4 CSV header validation & hidden colum
       ...extraHeaders,
     ].join(',') + '\n';
 
-  const parseHeaders = (csv: string): Promise<void> => {
+  const parseHeaders = (csv: string, seq?: number): Promise<void> => {
     // Test cast (declared FE-042 exemption): the parsing step is private and
     // driven by the ZIP reader in production.
     const internals = component as unknown as {
-      extractCsvHeaders(csvText: string): Promise<void>;
+      parseSeq: number;
+      extractCsvHeaders(csvText: string, seq: number): Promise<void>;
     };
-    return internals.extractCsvHeaders(csv);
+    return internals.extractCsvHeaders(csv, seq ?? internals.parseSeq);
   };
 
   beforeEach(async () => {
@@ -279,5 +280,42 @@ describe('ImportPageComponent — v4.0/v3.4 CSV header validation & hidden colum
     // Cancelled upload stream from db1 must not complete on db2
     upload$.next(new HttpResponse({ status: 200 }));
     expect(component.isUploadComplete).toBeFalse();
+  });
+
+  it('rejects empty trailing-comma CSV headers and non-lowercase standard headers', async () => {
+    component.currentDatabase = makeDb();
+    component.selectedFile = new File(['x'], 'trailing.zip', { type: 'application/zip' });
+
+    await parseHeaders(csvWith(['note', '']));
+    expect(notificationSpy.showError).toHaveBeenCalled();
+    expect(component.selectedFile).toBeNull();
+
+    notificationSpy.showError.calls.reset();
+    component.selectedFile = new File(['x'], 'uppercase.zip', { type: 'application/zip' });
+    await parseHeaders('ID,filename,timestamp,filesize,previewsize,mime_type,media_type,status\n');
+    expect(notificationSpy.showError).toHaveBeenCalled();
+    expect(component.selectedFile).toBeNull();
+  });
+
+  it('ignores stale CSV header parsing results after switching database route', async () => {
+    const db2 = { ...makeDb(), id: 'db2', name: 'DB Two' };
+    selectDatabaseSpy.and.callFake((id: string) => of(id === 'db2' ? db2 : makeDb()));
+    fixture.detectChanges();
+
+    const zip = new JSZip();
+    zip.file('entries.csv', csvWith(['stale_col']) + '1,a.jpg,1,1,0,image/jpeg,image,ready,x\n');
+    const blob = await zip.generateAsync({ type: 'blob', compression: 'STORE' });
+    const zipFile = new File([blob], 'stale.zip', { type: 'application/zip' });
+
+    const parsePromise = component.onFileSelected(zipFile);
+    paramMapSubject.next(convertToParamMap({ id: 'db2' }));
+    fixture.detectChanges();
+    await parsePromise;
+
+    expect(component.currentDatabase?.id).toBe('db2');
+    expect(component.selectedFile).toBeNull();
+    expect(component.customCsvHeaders).toEqual([]);
+    expect(component.isParsingZip).toBeFalse();
+    expect(notificationSpy.showError).not.toHaveBeenCalled();
   });
 });

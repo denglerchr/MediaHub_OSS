@@ -1,5 +1,5 @@
 import { CustomField, CustomFieldType, SearchCondition, SearchFilter } from '../../../core/models';
-import { ALL_MEDIA_FIELDS } from '../../utils/entry-domain';
+import { ALL_MEDIA_FIELDS, MEDIA_FIELD_TYPES } from '../../utils/entry-domain';
 
 export type FilterFieldType = CustomFieldType | 'STATUS' | 'TIMESTAMP' | 'MEDIA_TYPE';
 
@@ -10,7 +10,16 @@ export interface FilterFieldOption {
   group: 'Custom Fields' | 'Media Fields' | 'Standard Fields';
 }
 
-const STANDARD_FILTER_FIELDS: ReadonlyArray<FilterFieldOption> = [
+export const MEDIA_FILTER_FIELDS: ReadonlyArray<FilterFieldOption> = ALL_MEDIA_FIELDS.map(
+  (name) => ({
+    name,
+    label: name === 'duration' ? 'duration (s)' : name,
+    type: MEDIA_FIELD_TYPES[name],
+    group: 'Media Fields',
+  }),
+);
+
+export const STANDARD_FILTER_FIELDS: ReadonlyArray<FilterFieldOption> = [
   { name: 'status', label: 'status', type: 'STATUS', group: 'Standard Fields' },
   { name: 'media_type', label: 'media_type', type: 'MEDIA_TYPE', group: 'Standard Fields' },
   { name: 'filename', label: 'filename', type: 'TEXT', group: 'Standard Fields' },
@@ -38,14 +47,7 @@ export function buildFilterFieldCatalog(
     group: 'Custom Fields',
   }));
 
-  const media: FilterFieldOption[] = ALL_MEDIA_FIELDS.map((name) => ({
-    name,
-    label: name === 'duration' ? 'duration (s)' : name,
-    type: name === 'duration' ? 'REAL' : 'INTEGER',
-    group: 'Media Fields',
-  }));
-
-  return [...custom, ...media, ...STANDARD_FILTER_FIELDS];
+  return [...custom, ...MEDIA_FILTER_FIELDS, ...STANDARD_FILTER_FIELDS];
 }
 
 export function getOperatorsForFilterFieldType(type: FilterFieldType | string | null): string[] {

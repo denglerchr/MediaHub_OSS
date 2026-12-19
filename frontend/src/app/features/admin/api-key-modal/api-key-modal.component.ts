@@ -265,6 +265,7 @@ export class ApiKeyModalComponent implements OnInit, OnDestroy {
         )
         .subscribe({
           next: () => {
+            this.isLoading = false;
             this.notificationService.showSuccess('API key updated successfully!');
             this.modalService.close(ApiKeyModalComponent.MODAL_ID, true);
           },
@@ -286,6 +287,7 @@ export class ApiKeyModalComponent implements OnInit, OnDestroy {
             this.plaintextToken = resKey.token || null;
             if (!this.plaintextToken) {
               // fallback if backend didn't return a plaintext token
+              this.isLoading = false;
               this.modalService.close(ApiKeyModalComponent.MODAL_ID, true);
             } else {
               // Notify parent immediately that key has been created to refresh key lists in the background

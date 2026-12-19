@@ -671,5 +671,100 @@ describe('EntryService — FE-013 poll termination', () => {
 
       currentUser$.next(null);
     });
+
+    it('wraps empty/octet-stream uploads with resolved MIME type and uses metadata.filename on 202 synthesis', () => {
+      const created: Entry[] = [];
+      service.entryCreated$.subscribe((e) => created.push(e));
+
+      const mkvFile = new File(['mkv-bytes'], 'capture.mkv', { type: '' });
+      service
+        .uploadEntry(
+          'db1',
+          { timestamp: 1234, filename: 'renamed.mkv', custom_fields: {} },
+          mkvFile,
+          { silentSuccess: true },
+        )
+        .subscribe();
+
+      const mkvReq = httpMock.expectOne('/api/database/db1/entry');
+      const mkvForm = mkvReq.request.body as FormData;
+      const uploadedMkv = mkvForm.get('file') as File;
+      expect(uploadedMkv.type).toBe('video/x-matroska');
+      mkvReq.flush(
+        {
+          id: 91,
+          timestamp: 1234,
+          created_at: 1234,
+          updated_at: 1234,
+          database_id: 'db1',
+          status: 'queued',
+        },
+        { status: 202, statusText: 'Accepted' },
+      );
+
+      const m4aFile = new File(['m4a-bytes'], 'memo.m4a', { type: 'application/octet-stream' });
+      service
+        .uploadEntry(
+          'db1',
+          { timestamp: 1234, filename: 'voice-memo.m4a', custom_fields: {} },
+          m4aFile,
+          { silentSuccess: true },
+        )
+        .subscribe();
+
+      const m4aReq = httpMock.expectOne('/api/database/db1/entry');
+      const m4aForm = m4aReq.request.body as FormData;
+      const uploadedM4a = m4aForm.get('file') as File;
+      expect(uploadedM4a.type).toBe('audio/mp4');
+      m4aReq.flush(
+        {
+          id: 92,
+          timestamp: 1234,
+          created_at: 1234,
+          updated_at: 1234,
+          database_id: 'db1',
+          status: 'queued',
+        },
+        { status: 202, statusText: 'Accepted' },
+      );
+
+      expect(created[0].filename).toBe('renamed.mkv');
+      expect(created[0].mime_type).toBe('video/x-matroska');
+      expect(created[1].filename).toBe('voice-memo.m4a');
+      expect(created[1].mime_type).toBe('audio/mp4');
+
+      currentUser$.next(null);
+    });
+
+    it('syncs selectedEntry$ when polling updates the selected entry status', fakeAsync(() => {
+      startProcessingUpload(42);
+      const selected: (Entry | null)[] = [];
+      service.selectedEntry$.subscribe((e) => selected.push(e));
+      service.selectEntry({
+        id: 42,
+        database_id: 'db1',
+        filename: 'poll.mp4',
+        timestamp: 1000,
+        created_at: 1000,
+        updated_at: 1000,
+        status: 'processing',
+      });
+
+      tick(2000);
+      httpMock.expectOne(pollUrl(42, 'db1')).flush({
+        id: 42,
+        database_id: 'db1',
+        filename: 'poll.mp4',
+        timestamp: 1000,
+        created_at: 1000,
+        updated_at: 2000,
+        status: 'ready',
+      });
+
+      const latest = selected[selected.length - 1];
+      expect(latest?.id).toBe(42);
+      expect(latest?.status).toBe('ready');
+      expect(latest?.updated_at).toBe(2000);
+    }));
   });
 });

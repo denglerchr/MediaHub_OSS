@@ -10,19 +10,18 @@ import {
   inject,
 } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
-import { Observable, of, combineLatest, BehaviorSubject, EMPTY } from 'rxjs';
+import { of, combineLatest, BehaviorSubject, EMPTY } from 'rxjs';
 import {
   switchMap,
   map,
   filter,
-  tap,
   withLatestFrom,
   catchError,
   finalize,
   distinctUntilChanged,
 } from 'rxjs/operators';
 import { CustomField, Database, Entry, User } from '../../../core/models';
-import { EntryStatus, MediaType } from '../../../core/models/enums';
+import { MediaType } from '../../../core/models/enums';
 import { EntryService } from '../../../core/services/entry.service';
 import { DatabaseService } from '../../../core/services/database.service';
 import { ModalService } from '../../../core/services/modal.service';
@@ -41,11 +40,13 @@ import { MediaPlaybackController } from '../../../shared/utils/media-playback.co
 import {
   canDeleteEntry,
   canEditEntry,
-  formatMediaTypeLabel,
+  formatEntryMediaType,
+  getPositiveMediaField,
   isEntryBusy,
   isEntryError,
   isEntryProcessing,
   isEntryQueued,
+  isEntryReady,
   resolveEntryMediaType,
 } from '../../../shared/utils/entry-domain';
 import { resolveDatabasePermissions } from '../../../shared/utils/permissions';
@@ -66,12 +67,14 @@ import { resolveDatabasePermissions } from '../../../shared/utils/permissions';
 export class EntryDetailModalComponent implements OnInit, OnDestroy {
   public static readonly MODAL_ID = 'entryDetailModal';
 
-  public readonly EntryStatus = EntryStatus;
   public readonly canEditEntry = canEditEntry;
   public readonly canDeleteEntry = canDeleteEntry;
   public readonly isEntryBusy = isEntryBusy;
   public readonly isEntryError = isEntryError;
+  public readonly isEntryProcessing = isEntryProcessing;
   public readonly isEntryQueued = isEntryQueued;
+  public readonly formatEntryMediaType = formatEntryMediaType;
+  public readonly getPositiveMediaField = getPositiveMediaField;
 
   public entryForMetadata: Entry | null = null;
   public fileUrl: SafeUrl | null = null;
@@ -79,7 +82,6 @@ export class EntryDetailModalComponent implements OnInit, OnDestroy {
   // FE-012: distinguishes "the load failed" from "still loading"/"no preview".
   public loadError = false;
 
-  public currentUser$: Observable<User | null>;
   public previewUrl: string | null = null;
   public previewFallbackFailed = false;
 
@@ -92,6 +94,8 @@ export class EntryDetailModalComponent implements OnInit, OnDestroy {
   @ViewChildren('detailMedia') mediaElements?: QueryList<ElementRef<HTMLMediaElement>>;
 
   private pendingEntry: Entry | null = null;
+  private entryLoaded = false;
+  private loadedDbId: string | null = null;
   private sessionGeneration = 0;
   private readonly destroyRef = inject(DestroyRef);
   private isOpen$ = new BehaviorSubject<boolean>(false);
@@ -114,7 +118,6 @@ export class EntryDetailModalComponent implements OnInit, OnDestroy {
     private authService: AuthService,
     private notificationService: NotificationService,
   ) {
-    this.currentUser$ = this.authService.currentUser$;
     this.mediaController = new MediaPlaybackController(
       this.entryService,
       this.authService,
@@ -124,7 +127,7 @@ export class EntryDetailModalComponent implements OnInit, OnDestroy {
 
   ngOnInit(): void {
     // Keep internal state updated
-    combineLatest([this.databaseService.selectedDatabase$, this.currentUser$])
+    combineLatest([this.databaseService.selectedDatabase$, this.authService.currentUser$])
       .pipe(takeUntilDestroyed(this.destroyRef))
       .subscribe(([db, user]) => {
         this.currentDatabase = db;
@@ -150,26 +153,21 @@ export class EntryDetailModalComponent implements OnInit, OnDestroy {
                     entry &&
                     currentDb &&
                     this.entryForMetadata &&
+                    this.entryLoaded &&
+                    !this.loadError &&
                     entry.id === this.entryForMetadata.id &&
-                    (entry.database_id ?? this.currentDatabase?.id) ===
-                      (this.entryForMetadata.database_id ?? this.currentDatabase?.id) &&
-                    this.fileUrl &&
-                    !this.loadError
+                    (entry.database_id ?? currentDb.id) === this.loadedDbId
                   ) {
                     this.pendingEntry = entry;
                     this.entryForMetadata = { ...this.entryForMetadata, ...entry };
                     return of(null);
                   }
 
+                  this.mediaController.detachMediaElements(
+                    this.mediaElements?.map((ref) => ref.nativeElement),
+                  );
                   this.mediaController.resetForNewEntry();
-
-                  this.fileUrl = null;
-                  this.previewUrl = null;
-                  this.previewFallbackFailed = false;
-                  this.isLoadingFile = true;
-                  this.loadError = false;
-                  this.isDownloading = false;
-                  this.currentStreamUrl = null;
+                  this.resetViewState();
                   this.pendingEntry = entry;
 
                   // Pre-fill the metadata with the shallow entry from the list.
@@ -177,12 +175,26 @@ export class EntryDetailModalComponent implements OnInit, OnDestroy {
                   this.entryForMetadata = entry;
 
                   if (entry && currentDb) {
+                    if (entry.database_id && entry.database_id !== currentDb.id) {
+                      this.isLoadingFile = false;
+                      return of(null);
+                    }
                     // UPDATED: Pass currentDb.id instead of currentDb.name
                     return this.entryService.getEntryMeta(currentDb.id, entry.id).pipe(
                       switchMap((metaEntry) => {
                         // The HTTP request finished! Overwrite the shallow entry with the full metadata
                         this.entryForMetadata = metaEntry;
-                        this.previewUrl = this.getPreviewUrl(currentDb.id, metaEntry.id);
+                        this.loadedDbId = metaEntry.database_id ?? currentDb.id;
+                        this.previewUrl = this.entryService.getEntryPreviewUrl(
+                          currentDb.id,
+                          metaEntry.id,
+                        );
+
+                        if (!isEntryReady(metaEntry)) {
+                          this.isLoadingFile = false;
+                          this.entryLoaded = true;
+                          return of('not_ready');
+                        }
 
                         // 1. Check our central utility to see if the browser supports it
                         const mime = metaEntry.mime_type || 'file';
@@ -197,6 +209,7 @@ export class EntryDetailModalComponent implements OnInit, OnDestroy {
                           this.currentStreamUrl = streamUrl;
                           this.fileUrl = this.sanitizer.bypassSecurityTrustUrl(streamUrl);
                           this.isLoadingFile = false;
+                          this.entryLoaded = true;
 
                           return of('streaming_ready');
                         } else if (resolveEntryMediaType(metaEntry) === MediaType.Image) {
@@ -205,13 +218,14 @@ export class EntryDetailModalComponent implements OnInit, OnDestroy {
                             map((objectUrl) => {
                               this.fileUrl = this.sanitizer.bypassSecurityTrustUrl(objectUrl);
                               this.isLoadingFile = false;
+                              this.entryLoaded = true;
                               return 'loaded';
                             }),
-                            tap({ error: () => (this.isLoadingFile = false) }),
                           );
                         } else {
                           // UNSUPPORTED MEDIA / GENERIC FILES
                           this.isLoadingFile = false;
+                          this.entryLoaded = true;
                           return of('unsupported_file');
                         }
                       }),
@@ -221,6 +235,7 @@ export class EntryDetailModalComponent implements OnInit, OnDestroy {
                       catchError(() => {
                         this.loadError = true;
                         this.isLoadingFile = false;
+                        this.entryLoaded = false;
                         return of(null);
                       }),
                     );
@@ -266,6 +281,7 @@ export class EntryDetailModalComponent implements OnInit, OnDestroy {
   public retryLoad(): void {
     if (this.pendingEntry) {
       this.loadError = false;
+      this.entryLoaded = false;
       this.entryService.selectEntry(this.pendingEntry);
     }
   }
@@ -277,28 +293,28 @@ export class EntryDetailModalComponent implements OnInit, OnDestroy {
   private teardown(): void {
     this.sessionGeneration++;
     this.mediaController.teardown(this.mediaElements?.map((ref) => ref.nativeElement));
+    this.resetViewState();
+    this.entryForMetadata = null;
+    this.pendingEntry = null;
+    this.entryService.clearSelectedEntry();
+  }
 
+  private resetViewState(): void {
     this.currentStreamUrl = null;
     this.fileUrl = null;
     this.previewUrl = null;
     this.previewFallbackFailed = false;
     this.isLoadingFile = true;
     this.loadError = false;
+    this.entryLoaded = false;
+    this.loadedDbId = null;
     this.isDownloading = false;
-    this.entryForMetadata = null;
-    this.pendingEntry = null;
-    this.entryService.clearSelectedEntry();
   }
 
   private updatePermissions(user: User | null, db: Database | null): void {
     const perms = resolveDatabasePermissions(user, db?.id);
     this.canEdit = perms.canEdit;
     this.canDelete = perms.canDelete;
-  }
-
-  // UPDATED: Renamed parameter to dbId
-  public getPreviewUrl(dbId: string, entryId: number): string {
-    return this.entryService.getEntryPreviewUrl(dbId, entryId);
   }
 
   onEdit(): void {
@@ -414,7 +430,7 @@ export class EntryDetailModalComponent implements OnInit, OnDestroy {
     this.previewFallbackFailed = true;
   }
 
-  public get showAudioWaveform(): boolean {
+  public get hasStoredPreview(): boolean {
     return (
       !!this.previewUrl &&
       (this.entryForMetadata?.preview_filesize ?? 0) > 0 &&
@@ -441,36 +457,10 @@ export class EntryDetailModalComponent implements OnInit, OnDestroy {
           return 'audio';
       }
     }
-    if (this.showAudioWaveform) {
+    if (this.hasStoredPreview) {
       return 'preview';
     }
     return 'fallback';
-  }
-
-  public get mediaTypeLabel(): string {
-    if (!this.entryForMetadata) {
-      return 'N/A';
-    }
-    return formatMediaTypeLabel(resolveEntryMediaType(this.entryForMetadata));
-  }
-
-  public get hasMediaDimensions(): boolean {
-    const mf = this.entryForMetadata?.media_fields;
-    return (mf?.width ?? 0) > 0 && (mf?.height ?? 0) > 0;
-  }
-
-  public get hasMediaDuration(): boolean {
-    const mf = this.entryForMetadata?.media_fields;
-    return (mf?.duration ?? 0) > 0;
-  }
-
-  public get hasMediaChannels(): boolean {
-    const mf = this.entryForMetadata?.media_fields;
-    return (mf?.channels ?? 0) > 0;
-  }
-
-  public get hasAnyMediaProperties(): boolean {
-    return this.hasMediaDimensions || this.hasMediaDuration || this.hasMediaChannels;
   }
 
   public onDownload(): void {

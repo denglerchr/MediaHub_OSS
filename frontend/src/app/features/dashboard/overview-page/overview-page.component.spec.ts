@@ -32,11 +32,12 @@ describe('OverviewPageComponent', () => {
     entryCount = 0,
     allowedTypes: readonly MediaType[] = ALL_MEDIA_TYPES,
   ): Database => {
-    const config = createDefaultDatabaseConfig();
-    config.image.allowed = allowedTypes.includes(MediaType.Image);
-    config.audio.allowed = allowedTypes.includes(MediaType.Audio);
-    config.video.allowed = allowedTypes.includes(MediaType.Video);
-    config.generic.allowed = allowedTypes.includes(MediaType.Generic);
+    const config = createDefaultDatabaseConfig({
+      image: { allowed: allowedTypes.includes(MediaType.Image) },
+      audio: { allowed: allowedTypes.includes(MediaType.Audio) },
+      video: { allowed: allowedTypes.includes(MediaType.Video) },
+      generic: { allowed: allowedTypes.includes(MediaType.Generic) },
+    });
     return {
       id,
       name,
@@ -181,10 +182,10 @@ describe('OverviewPageComponent', () => {
     ]);
     createComponent();
 
-    expect(component.dbBadgeById['all']).toBe('All Media');
-    expect(component.dbBadgeById['img']).toBe('Image');
-    expect(component.dbBadgeById['mix']).toBe('Image · Video');
-    expect(component.dbBadgeById['ro']).toBe('Read-only');
+    expect(component.dbMetaById['all'].badge).toBe('All Media');
+    expect(component.dbMetaById['img'].badge).toBe('Image');
+    expect(component.dbMetaById['mix'].badge).toBe('Image · Video');
+    expect(component.dbMetaById['ro'].badge).toBe('Read-only');
 
     const select = fixture.nativeElement.querySelector('select.sort-select') as HTMLSelectElement;
     expect(select).toBeTruthy();

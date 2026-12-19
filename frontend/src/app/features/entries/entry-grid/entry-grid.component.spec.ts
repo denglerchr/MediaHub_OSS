@@ -95,13 +95,14 @@ describe('EntryGridComponent — FE-027 group layout metrics at init', () => {
     expect(gridComp.failedImageIds.size).toBe(0);
   });
 
-  it('M3: onAspectLoaded skips recalculation when loaded ratio matches metadata dimensions', () => {
+  it('M3: onAspectLoaded skips recalculation when loaded ratio matches metadata dimensions', async () => {
     const entryWithDimensions = {
       ...makeEntry(10),
       media_fields: { width: 800, height: 400 },
     } as Entry;
     host.entries = [entryWithDimensions];
     fixture.detectChanges();
+    await Promise.resolve(); // flush ngAfterViewInit deferred measurement
 
     const gridComp = fixture.debugElement.query(By.css('app-entry-grid'))
       .componentInstance as EntryGridComponent;
@@ -112,12 +113,32 @@ describe('EntryGridComponent — FE-027 group layout metrics at init', () => {
 
     // Loaded ratio matches 800 / 400 = 2.0 from metadata
     gridComp.onAspectLoaded(10, 2.0);
+    await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
     expect(recalcSpy).not.toHaveBeenCalled();
     expect(gridComp.aspectRatios.has(10)).toBeFalse();
 
-    // Different ratio triggers recalculation for the owning group only
+    // Different ratio triggers coalesced recalculation for the owning group only
     gridComp.onAspectLoaded(10, 1.5);
+    await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
     expect(recalcSpy).toHaveBeenCalledTimes(1);
     expect(gridComp.aspectRatios.get(10)).toBe(1.5);
+  });
+
+  it('returns empty preview URL when preview_filesize is 0', () => {
+    fixture.detectChanges();
+    const gridComp = fixture.debugElement.query(By.css('app-entry-grid'))
+      .componentInstance as EntryGridComponent;
+    const noPreviewEntry: Entry = {
+      ...makeEntry(55),
+      status: 'ready',
+      preview_filesize: 0,
+    };
+    const withPreviewEntry: Entry = {
+      ...makeEntry(56),
+      status: 'ready',
+      preview_filesize: 1024,
+    };
+    expect(gridComp.getPreviewUrl(noPreviewEntry)).toBe('');
+    expect(gridComp.getPreviewUrl(withPreviewEntry)).toBe('/preview/db1/56');
   });
 });

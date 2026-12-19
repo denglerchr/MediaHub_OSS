@@ -22,13 +22,11 @@ describe('UploadEntryModalComponent — N3 background-upload auto-close', () => 
   let upload$: Subject<void>;
   let uploadEntrySpy: jasmine.Spy;
 
-  const imageOnlyConfig = (() => {
-    const cfg = createDefaultDatabaseConfig();
-    cfg.audio.allowed = false;
-    cfg.video.allowed = false;
-    cfg.generic.allowed = false;
-    return cfg;
-  })();
+  const imageOnlyConfig = createDefaultDatabaseConfig({
+    audio: { allowed: false },
+    video: { allowed: false },
+    generic: { allowed: false },
+  });
 
   const db = {
     id: 'db1',
@@ -535,5 +533,29 @@ describe('UploadEntryModalComponent — N3 background-upload auto-close', () => 
 
     component.handleMultipleFiles([img, doc]);
     expect(component.selectedFiles).toEqual([img, doc]);
+  });
+
+  it('resets form values and custom fields when closed via modalService (ESC/X path)', () => {
+    const schemaDb = {
+      ...db,
+      custom_fields: [{ id: 1, name: 'note', type: 'TEXT' }],
+    } as unknown as Database;
+    selectedDatabase$.next(schemaDb);
+
+    modalService.open(UploadEntryModalComponent.MODAL_ID);
+    fixture.detectChanges();
+
+    component.selectedFile = new File(['a'], 'a.jpg', { type: 'image/jpeg' });
+    component.uploadForm.patchValue({
+      file: component.selectedFile,
+      custom_fields: { note: 'leftover note' },
+    });
+
+    modalService.close(UploadEntryModalComponent.MODAL_ID);
+    fixture.detectChanges();
+
+    expect(component.selectedFile).toBeNull();
+    expect(component.uploadForm.get('file')?.value).toBeNull();
+    expect(component.uploadForm.get(['custom_fields', 'note'])?.value).toBeNull();
   });
 });

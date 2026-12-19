@@ -3,7 +3,7 @@
 // regeneration after a media element error must force an access-token refresh
 // first — the failing Range request carried the *expired* token and its 401 never
 // reaches the interceptor, so nothing else has refreshed it.
-import { ComponentFixture, TestBed } from '@angular/core/testing';
+import { ComponentFixture, TestBed, discardPeriodicTasks, fakeAsync, tick } from '@angular/core/testing';
 import { of, throwError } from 'rxjs';
 import { FullscreenPlayerComponent } from './fullscreen-player.component';
 import { FullscreenSettings } from '../fullscreen-settings-modal/fullscreen-settings-modal.component';
@@ -434,4 +434,80 @@ describe('FullscreenPlayerComponent — FE-011/N-D1 media URL regeneration', () 
     expect(component.currentMediaType).toBe(MediaType.Image);
     expect(startTimerSpy).toHaveBeenCalled();
   });
+
+  it('sends server-side ready and non-generic filters, skips non-streamable mkv, bounds repeat playlist, and avoids refetching single non-repeating image', fakeAsync(() => {
+    const entryService = TestBed.inject(EntryService);
+    const searchSpy = spyOn(entryService, 'searchEntries').and.returnValue(of([]));
+    const internals = component as unknown as {
+      startPolling(): void;
+      handleFetchedEntries(entries: Entry[]): void;
+      playlist: Entry[];
+      currentIndex: number;
+      playNext(): void;
+    };
+
+    internals.startPolling();
+    tick(0);
+    expect(searchSpy).toHaveBeenCalled();
+    const payload = searchSpy.calls.mostRecent().args[1];
+    expect(payload.filter).toEqual({
+      operator: 'and',
+      conditions: [
+        { field: 'status', operator: '=', value: 'ready' },
+        { field: 'media_type', operator: '!=', value: MediaType.Generic },
+      ],
+    });
+    discardPeriodicTasks();
+
+    const startTimerSpy = spyOn(
+      component as unknown as { startDelayTimer(): void },
+      'startDelayTimer',
+    );
+    spyOn(URL, 'createObjectURL').and.returnValue('blob:single-img');
+
+    const mkvEntry: Entry = {
+      id: 201,
+      timestamp: 1000,
+      created_at: 1000,
+      updated_at: 1000,
+      status: 'ready',
+      media_type: 'video',
+      mime_type: 'video/x-matroska',
+      filename: 'clip.mkv',
+    };
+    const img1: Entry = {
+      id: 202,
+      timestamp: 1001,
+      created_at: 1001,
+      updated_at: 1001,
+      status: 'ready',
+      media_type: 'image',
+      mime_type: 'image/jpeg',
+      filename: 'a.jpg',
+    };
+    const img2: Entry = { ...img1, id: 203, timestamp: 1002, filename: 'b.jpg' };
+    const img3: Entry = { ...img1, id: 204, timestamp: 1003, filename: 'c.jpg' };
+
+    component.settings = { ...settings, entryLimit: 2, repeat: true };
+    internals.handleFetchedEntries([mkvEntry, img1, img2]);
+    expect(internals.playlist.map((e) => e.id)).toEqual([202, 203]);
+
+    internals.handleFetchedEntries([img2, img3]);
+    expect(internals.playlist.length).toBe(2);
+    expect(internals.playlist.map((e) => e.id)).toContain(204);
+
+    // Single non-repeating image keeps its current slide without re-fetching blob
+    component.settings = { ...settings, entryLimit: 1, repeat: false };
+    internals.playlist = [img1];
+    internals.currentIndex = 0;
+    component.currentEntry = img1;
+    component.mediaUrl = 'blob:single-img';
+    getEntryFileBlobSpy.calls.reset();
+    startTimerSpy.calls.reset();
+
+    internals.playNext();
+    expect(getEntryFileBlobSpy).not.toHaveBeenCalled();
+    expect(component.mediaUrl as string | null).toBe('blob:single-img');
+    expect(startTimerSpy).not.toHaveBeenCalled();
+  }));
 });

@@ -34,13 +34,11 @@ describe('EntryListComponent — FE-012/FE-015/FE-021 regressions', () => {
   let paramMapSubject: Subject<ReturnType<typeof convertToParamMap>>;
   let user: User;
 
-  const imageOnlyConfig = (() => {
-    const cfg = createDefaultDatabaseConfig();
-    cfg.audio.allowed = false;
-    cfg.video.allowed = false;
-    cfg.generic.allowed = false;
-    return cfg;
-  })();
+  const imageOnlyConfig = createDefaultDatabaseConfig({
+    audio: { allowed: false },
+    video: { allowed: false },
+    generic: { allowed: false },
+  });
 
   const db = {
     id: 'db1',
@@ -503,5 +501,23 @@ describe('EntryListComponent — FE-012/FE-015/FE-021 regressions', () => {
     );
     refreshRequiredSubject.next();
     expect(component.tableColumns).toContain('duration');
+  });
+
+  it('auto-decrements currentPage and reloads when page > 1 comes back empty', () => {
+    searchSpy.and.callFake((_dbId: string, req: { pagination: { offset: number } }) =>
+      req.pagination.offset > 0 ? of([] as Entry[]) : of([makeEntry(1)]),
+    );
+
+    component.ngOnInit();
+    searchSpy.calls.reset();
+    component.currentPage = 2;
+
+    refreshRequiredSubject.next();
+
+    expect(component.currentPage).toBe(1);
+    expect(searchSpy.calls.count()).toBe(2);
+    expect(searchSpy.calls.argsFor(0)[1].pagination.offset).toBe(200);
+    expect(searchSpy.calls.argsFor(1)[1].pagination.offset).toBe(0);
+    expect(component.entriesToShow.map((e) => e.id)).toEqual([1]);
   });
 });

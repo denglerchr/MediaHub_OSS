@@ -112,9 +112,9 @@ export class ModalService {
     // would hang forever. Cancel and complete it before replacing it.
     const existing = this.resultSubjects.get(id);
     if (existing) {
+      this.resultSubjects.delete(id);
       existing.next(null);
       existing.complete();
-      this.resultSubjects.delete(id);
     }
 
     const subject = new Subject<unknown>();

@@ -191,7 +191,10 @@ function findEntriesCsvInCentralDirectory(cdBuf: ArrayBuffer): ZipEntryLocation 
       throw new Error('Invalid ZIP archive: truncated Central Directory entry.');
     }
 
-    const fileName = decoder.decode(new Uint8Array(cdBuf, pos + CD_FIXED_HEADER_SIZE, fileNameLen));
+    const fileName =
+      fileNameLen === 11
+        ? decoder.decode(new Uint8Array(cdBuf, pos + CD_FIXED_HEADER_SIZE, fileNameLen))
+        : '';
 
     if (fileName === 'entries.csv') {
       const needUncompressed = uncompressedSize32 === 0xffffffff;
@@ -323,10 +326,17 @@ export async function extractEntriesCsvHeaderLine(
       return fallbackExtractWithJSZip(file);
     }
 
+    let decompressor: DecompressionStream;
+    try {
+      decompressor = new DecompressionStream('deflate-raw');
+    } catch {
+      return fallbackExtractWithJSZip(file);
+    }
+
     const stream = file
       .slice(dataStart, dataStart + entry.compressedSize)
       .stream()
-      .pipeThrough(new DecompressionStream('deflate-raw'));
+      .pipeThrough(decompressor);
     const reader = stream.getReader();
 
     const chunks: Uint8Array[] = [];

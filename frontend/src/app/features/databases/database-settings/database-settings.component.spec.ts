@@ -337,11 +337,12 @@ describe('DatabaseSettingsComponent — FE-002 regression', () => {
       component.settingsForm.get('housekeeping.interval_value')?.hasError('pattern'),
     ).toBeTrue();
 
-    const genericOnlyConfig = createDefaultDatabaseConfig();
-    genericOnlyConfig.image.allowed = false;
-    genericOnlyConfig.audio.allowed = false;
-    genericOnlyConfig.video.allowed = false;
-    genericOnlyConfig.generic.allowed = true;
+    const genericOnlyConfig = createDefaultDatabaseConfig({
+      image: { allowed: false },
+      audio: { allowed: false },
+      video: { allowed: false },
+      generic: { allowed: true },
+    });
 
     const fileDb: Database = {
       ...musicDb,
@@ -375,8 +376,7 @@ describe('DatabaseSettingsComponent — FE-002 regression', () => {
   });
 
   it('H6: switching from DB A to DB B while updateDatabase(A) is in flight prevents stale PUT A from overwriting or unlocking DB B', () => {
-    const dbBConfig = createDefaultDatabaseConfig();
-    dbBConfig.image.create_preview = false;
+    const dbBConfig = createDefaultDatabaseConfig({ image: { create_preview: false } });
     const dbB: Database = {
       id: 'db2',
       name: 'Photos',

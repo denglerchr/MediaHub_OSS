@@ -90,7 +90,10 @@ func determinePlanForMediaType(mc media.MediaConverter, db repo.Database, mediaT
 // It returns customerrors.ErrBadMimeType if the classified media type is disallowed
 // by the database configuration, or an error if the required conversion is unsupported.
 func DetermineConversionPlan(mc media.MediaConverter, db repo.Database, originalMimeType string, originalFileName string, userFileName string) (ProcessingPlan, error) {
-	normalizedMime := media.NormalizeMimeType(originalMimeType)
+	normalizedMime := media.ResolveUploadMimeType(originalMimeType, originalFileName)
+	if (normalizedMime == "" || normalizedMime == "application/octet-stream") && userFileName != "" {
+		normalizedMime = media.ResolveUploadMimeType(normalizedMime, userFileName)
+	}
 	mediaType := media.ClassifyMimeType(normalizedMime)
 
 	if !db.Config.IsAllowed(mediaType) {
@@ -121,6 +124,7 @@ func DeterminePlanForEntry(mc media.MediaConverter, db repo.Database, entry repo
 
 // GetExtensionForMimeType returns the preferred file extension for a given MIME type (e.g., ".opus")
 func GetExtensionForMimeType(mimeType string) string {
+	mimeType = media.NormalizeMimeType(mimeType)
 	var mimeToExtension = map[string]string{
 		// Images
 		"image/jpeg": "jpg",
@@ -130,18 +134,21 @@ func GetExtensionForMimeType(mimeType string) string {
 		"image/avif": "avif",
 
 		// Audio
-		"audio/mpeg":      "mp3",
-		"audio/wav":       "wav",
-		"audio/flac":      "flac",
-		"audio/x-flac":    "flac",
-		"audio/opus":      "opus",
-		"audio/ogg":       "ogg",
-		"application/ogg": "ogg",
+		"audio/mpeg": "mp3",
+		"audio/wav":  "wav",
+		"audio/flac": "flac",
+		"audio/opus": "opus",
+		"audio/ogg":  "ogg",
+		"audio/mp4":  "m4a",
 
 		// Video
-		"video/mp4":  "mp4",
-		"video/webm": "webm",
-		"video/ogg":  "ogv",
+		"video/mp4":        "mp4",
+		"video/webm":       "webm",
+		"video/ogg":        "ogv",
+		"video/x-matroska": "mkv",
+		"video/x-msvideo":  "avi",
+		"video/x-flv":      "flv",
+		"video/quicktime":  "mov",
 	}
 
 	if ext, ok := mimeToExtension[mimeType]; ok {

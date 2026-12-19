@@ -73,18 +73,12 @@
 
             <select formControlName="operator" class="form-control">
               <!-- FE-027: precomputed row state instead of getSelectedFieldType(i) per CD cycle -->
-              <ng-container *ngIf="filterRows[i].fieldType">
-                <option
-                  *ngFor="let op of filterRows[i].operators; trackBy: trackByOperator"
-                  [value]="op"
-                >
-                  {{ op === 'LIKE' ? 'contains' : op === 'in_box' ? 'in box' : op }}
-                </option>
-              </ng-container>
-              <ng-container *ngIf="!filterRows[i].fieldType">
-                <option value="=">=</option>
-                <option value="!=">!=</option>
-              </ng-container>
+              <option
+                *ngFor="let op of filterRows[i].operators; trackBy: trackByOperator"
+                [value]="op"
+              >
+                {{ op === 'LIKE' ? 'contains' : op === 'in_box' ? 'in box' : op }}
+              </option>
             </select>
 
             <ng-container [ngSwitch]="filterRows[i].fieldType">
@@ -94,68 +88,27 @@
               </select>
 
               <select *ngSwitchCase="'STATUS'" formControlName="value" class="form-control">
-                <option value="ready">ready</option>
-                <option value="processing">processing</option>
-                <option value="queued">queued</option>
-                <option value="error">error</option>
-                <option value="deleting">deleting</option>
+                <option *ngFor="let st of statusOptions" [value]="st">{{ st }}</option>
               </select>
 
               <select *ngSwitchCase="'MEDIA_TYPE'" formControlName="value" class="form-control">
-                <option [value]="MediaType.Image">Image</option>
-                <option [value]="MediaType.Audio">Audio</option>
-                <option [value]="MediaType.Video">Video</option>
-                <option [value]="MediaType.Generic">Other files</option>
+                <option *ngFor="let mt of mediaTypeOptions" [value]="mt.value">
+                  {{ mt.label }}
+                </option>
               </select>
 
-              <div
-                *ngSwitchCase="'COORDINATE'"
-                style="display: flex; flex-direction: column; flex: 2 1 260px"
-              >
-                <div class="bbox-input-group" style="flex: 0 0 auto; width: 100%">
+              <div *ngSwitchCase="'COORDINATE'" class="bbox-col">
+                <div class="bbox-input-group" formGroupName="value">
                   <input
+                    *ngFor="let coord of bboxInputs"
                     type="number"
                     step="any"
-                    min="-90"
-                    max="90"
-                    [value]="getBboxCoord(i, 'min_lat')"
-                    (input)="setBboxCoord(i, 'min_lat', $event)"
-                    placeholder="Min Lat"
+                    [min]="coord.min"
+                    [max]="coord.max"
+                    [formControlName]="coord.key"
+                    [placeholder]="coord.placeholder"
                     class="form-control"
-                    title="Min Latitude (-90 to 90)"
-                  />
-                  <input
-                    type="number"
-                    step="any"
-                    min="-90"
-                    max="90"
-                    [value]="getBboxCoord(i, 'max_lat')"
-                    (input)="setBboxCoord(i, 'max_lat', $event)"
-                    placeholder="Max Lat"
-                    class="form-control"
-                    title="Max Latitude (-90 to 90)"
-                  />
-                  <input
-                    type="number"
-                    step="any"
-                    min="-180"
-                    max="180"
-                    [value]="getBboxCoord(i, 'min_lng')"
-                    (input)="setBboxCoord(i, 'min_lng', $event)"
-                    placeholder="Min Lng"
-                    class="form-control"
-                    title="Min Longitude (-180 to 180)"
-                  />
-                  <input
-                    type="number"
-                    step="any"
-                    min="-180"
-                    max="180"
-                    [value]="getBboxCoord(i, 'max_lng')"
-                    (input)="setBboxCoord(i, 'max_lng', $event)"
-                    placeholder="Max Lng"
-                    class="form-control"
-                    title="Max Longitude (-180 to 180)"
+                    [title]="coord.title"
                   />
                 </div>
                 <div

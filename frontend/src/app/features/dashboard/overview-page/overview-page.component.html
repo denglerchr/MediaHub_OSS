@@ -80,13 +80,16 @@
         </ng-container>
 
         <ng-template #fallbackPlaceholder>
-          <div class="db-card-placeholder" [ngClass]="dbPlaceholderClassById[db.id]">
-            <img [src]="dbIconsById[db.id]" class="db-card-placeholder-icon" alt="Database type" />
-            <span class="db-type-badge">{{ dbBadgeById[db.id] }}</span>
+          <div class="db-card-placeholder" [ngClass]="dbMetaById[db.id].placeholderClass">
+            <img
+              [src]="dbMetaById[db.id].icon"
+              class="db-card-placeholder-icon"
+              alt="Database type"
+            />
           </div>
         </ng-template>
 
-        <span class="db-card-badge">{{ dbBadgeById[db.id] }}</span>
+        <span class="db-card-badge">{{ dbMetaById[db.id].badge }}</span>
       </div>
 
       <div class="db-card-info">
@@ -109,7 +112,7 @@
           </ng-template>
 
           <button
-            *ngIf="adminAccessByDbId[db.id]"
+            *ngIf="dbMetaById[db.id].canAdmin"
             class="db-settings-btn"
             (click)="goToSettings($event, db.id)"
             title="Database Settings"

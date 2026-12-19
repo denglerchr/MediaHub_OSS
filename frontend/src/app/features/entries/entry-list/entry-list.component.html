@@ -1,6 +1,6 @@
 <div
-  class="image-list-container page-container"
-  *ngIf="currentUser$ | async as user"
+  class="page-container"
+  *ngIf="currentUser"
   appFileDragDrop
   (filesDropped)="onFilesDropped($event)"
 >
@@ -9,29 +9,17 @@
       [title]="currentDb?.name || 'Loading...'"
       [titleTooltip]="currentDb?.name || ''"
     >
-      <div style="display: flex; align-items: center; gap: 0.75rem">
+      <div class="header-toolbar">
         <!-- Filter Button (FE-015: filtering queries entries → requires can_view) -->
         <button
           *ngIf="canView"
-          class="btn btn-outline"
-          style="padding: 0.5rem 0.75rem"
+          class="btn btn-outline filter-toggle-btn"
           (click)="toggleFilters()"
           title="Toggle Filters"
         >
-          <span
-            class="badge"
-            style="
-              background-color: var(--button-primary-bg);
-              color: var(--text-primary);
-              border-radius: 0.25rem;
-              padding: 0.1rem 0.35rem;
-              margin-right: 0.35rem;
-              font-size: 0.75rem;
-              font-weight: bold;
-            "
-            *ngIf="(entryFilter?.activeFiltersCount ?? 0) > 0"
-            >{{ entryFilter?.activeFiltersCount }}</span
-          >
+          <span class="filter-count-badge" *ngIf="activeFiltersCount > 0">{{
+            activeFiltersCount
+          }}</span>
           Filter
         </button>
 
@@ -106,6 +94,7 @@
       [availableFilters]="availableFilters"
       [isLoading]="isLoading"
       (filterApplied)="onFilterApplied($event)"
+      (activeFiltersCountChange)="activeFiltersCount = $event"
     >
     </app-entry-filter>
 
@@ -152,16 +141,6 @@
             (toggleSelection)="toggleSelection($event)"
           >
           </app-entry-grid>
-
-          <div class="pagination-controls" *ngIf="currentPage > 1 || hasNextPage">
-            <button (click)="prevPage()" *ngIf="currentPage > 1" class="btn btn-secondary">
-              &larr; Previous
-            </button>
-            <span class="page-indicator">Page {{ currentPage }}</span>
-            <button (click)="nextPage()" *ngIf="hasNextPage" class="btn btn-secondary">
-              Next &rarr;
-            </button>
-          </div>
         </ng-container>
 
         <ng-template #emptyState>
@@ -169,6 +148,16 @@
             <p>No entries found that match the current filters.</p>
           </div>
         </ng-template>
+
+        <div class="pagination-controls" *ngIf="currentPage > 1 || hasNextPage">
+          <button (click)="prevPage()" *ngIf="currentPage > 1" class="btn btn-secondary">
+            &larr; Previous
+          </button>
+          <span class="page-indicator">Page {{ currentPage }}</span>
+          <button (click)="nextPage()" *ngIf="hasNextPage" class="btn btn-secondary">
+            Next &rarr;
+          </button>
+        </div>
       </ng-container>
     </div>
 

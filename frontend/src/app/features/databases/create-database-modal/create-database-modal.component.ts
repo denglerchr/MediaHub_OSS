@@ -11,7 +11,7 @@ import {
   Validators,
 } from '@angular/forms';
 import { finalize } from 'rxjs/operators';
-import { DatabaseService } from '../../../core/services/database.service';
+import { DatabaseCreatePayload, DatabaseService } from '../../../core/services/database.service';
 import { ModalService } from '../../../core/services/modal.service';
 import { createDefaultDatabaseConfig } from '../../../core/models';
 import {
@@ -30,10 +30,14 @@ import {
   DatabaseConfigFormGroup,
   DatabaseMediaConfigComponent,
   buildDatabaseConfigFormGroup,
-  extractDatabaseConfig,
-  patchDatabaseConfigFormGroup,
 } from '../database-media-config/database-media-config.component';
 import { HousekeepingFieldsComponent } from '../housekeeping-fields/housekeeping-fields.component';
+
+const NON_NEGATIVE_INT_VALIDATORS = [
+  Validators.required,
+  Validators.min(0),
+  Validators.pattern(HOUSEKEEPING_INTEGER_PATTERN),
+];
 
 @Component({
   selector: 'app-create-database-modal',
@@ -68,39 +72,15 @@ export class CreateDatabaseModalComponent implements OnInit, OnDestroy {
           Validators.pattern(DATABASE_NAME_PATTERN),
         ],
       ],
-      n_max_queued: [
-        0,
-        [Validators.required, Validators.min(0), Validators.pattern(HOUSEKEEPING_INTEGER_PATTERN)],
-      ],
+      n_max_queued: [0, NON_NEGATIVE_INT_VALIDATORS],
       config: buildDatabaseConfigFormGroup(),
 
       housekeeping: this.fb.group({
-        interval_value: [
-          1,
-          [
-            Validators.required,
-            Validators.min(0),
-            Validators.pattern(HOUSEKEEPING_INTEGER_PATTERN),
-          ],
-        ],
+        interval_value: [1, NON_NEGATIVE_INT_VALIDATORS],
         interval_unit: ['h'],
-        disk_space_value: [
-          100,
-          [
-            Validators.required,
-            Validators.min(0),
-            Validators.pattern(HOUSEKEEPING_INTEGER_PATTERN),
-          ],
-        ],
+        disk_space_value: [100, NON_NEGATIVE_INT_VALIDATORS],
         disk_space_unit: ['G'],
-        max_age_value: [
-          0,
-          [
-            Validators.required,
-            Validators.min(0),
-            Validators.pattern(HOUSEKEEPING_INTEGER_PATTERN),
-          ],
-        ],
+        max_age_value: [0, NON_NEGATIVE_INT_VALIDATORS],
         max_age_unit: ['d'],
       }),
       custom_fields: this.fb.array([]),
@@ -135,6 +115,7 @@ export class CreateDatabaseModalComponent implements OnInit, OnDestroy {
       {
         name: '',
         n_max_queued: 0,
+        config: createDefaultDatabaseConfig(),
         housekeeping: {
           interval_value: 1,
           interval_unit: 'h',
@@ -146,7 +127,6 @@ export class CreateDatabaseModalComponent implements OnInit, OnDestroy {
       },
       { emitEvent: false },
     );
-    patchDatabaseConfigFormGroup(this.configGroup, createDefaultDatabaseConfig());
     this.customFields.clear();
   }
 
@@ -172,8 +152,8 @@ export class CreateDatabaseModalComponent implements OnInit, OnDestroy {
     return isDuplicate ? { duplicate: true } : null;
   };
 
-  trackByIndex(index: number): number {
-    return index;
+  trackByControl(_index: number, control: AbstractControl): AbstractControl {
+    return control;
   }
 
   get configGroup(): DatabaseConfigFormGroup {
@@ -222,7 +202,7 @@ export class CreateDatabaseModalComponent implements OnInit, OnDestroy {
 
     this.isLoading = true;
     const formValue = this.createDbForm.value;
-    const config = extractDatabaseConfig(this.configGroup);
+    const config = this.configGroup.getRawValue();
 
     const hkForm = formValue.housekeeping;
     const reconstructedHousekeeping = {
@@ -232,7 +212,7 @@ export class CreateDatabaseModalComponent implements OnInit, OnDestroy {
       max_age: formatHousekeeping(hkForm.max_age_value, hkForm.max_age_unit, 'duration') ?? '0',
     };
 
-    const payload = {
+    const payload: DatabaseCreatePayload = {
       name: formValue.name,
       n_max_queued: formValue.n_max_queued,
       config,

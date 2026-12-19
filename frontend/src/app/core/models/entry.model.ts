@@ -12,8 +12,6 @@ export interface Coordinate {
   longitude: number;
 }
 
-export type CustomFieldValue = string | number | boolean | Coordinate | null;
-
 export interface CoordinateBoundingBox {
   min_lat: number;
   max_lat: number;

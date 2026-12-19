@@ -3,7 +3,7 @@
     <div class="form-section">
       <h4>Basic Information</h4>
       <div class="form-grid">
-        <div class="form-group" style="grid-column: 1 / -1">
+        <div class="form-group">
           <label for="name" class="form-label">Database Name</label>
           <input
             id="name"
@@ -28,7 +28,7 @@
           </div>
         </div>
 
-        <div class="form-group" style="grid-column: 1 / -1">
+        <div class="form-group">
           <label for="n_max_queued" class="form-label">Max Queued Conversions</label>
           <input
             id="n_max_queued"
@@ -63,11 +63,8 @@
     </div>
 
     <div class="form-section">
-      <app-database-media-config
-        [formGroup]="configGroup"
-        headingStyle="h4"
-        headingText="Media Types & Processing"
-      ></app-database-media-config>
+      <h4>Media Types & Processing</h4>
+      <app-database-media-config [formGroup]="configGroup"></app-database-media-config>
     </div>
 
     <div class="form-section">
@@ -85,7 +82,7 @@
       </div>
       <div formArrayName="custom_fields">
         <div
-          *ngFor="let field of customFields.controls; let i = index; trackBy: trackByIndex"
+          *ngFor="let field of customFields.controls; let i = index; trackBy: trackByControl"
           [formGroupName]="i"
           class="custom-field-row"
         >

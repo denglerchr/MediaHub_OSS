@@ -1,6 +1,7 @@
 package media
 
 import (
+	"path/filepath"
 	"slices"
 	"strings"
 
@@ -53,7 +54,7 @@ func NormalizeMimeType(rawMime string) string {
 		return "audio/opus"
 	case "mp3", "audio/mp3", "audio/mpeg":
 		return "audio/mpeg"
-	case "m4a", "audio/m4a":
+	case "m4a", "audio/m4a", "audio/x-m4a", "audio/mp4":
 		return "audio/mp4"
 	case "wav", "wave", "audio/wav", "audio/wave", "audio/x-wav":
 		return "audio/wav"
@@ -69,7 +70,7 @@ func NormalizeMimeType(rawMime string) string {
 		return "video/ogg"
 	case "mkv", "video/x-matroska":
 		return "video/x-matroska"
-	case "avi", "video/x-msvideo":
+	case "avi", "video/x-msvideo", "video/avi", "video/msvideo":
 		return "video/x-msvideo"
 	case "flv", "video/x-flv":
 		return "video/x-flv"
@@ -79,4 +80,21 @@ func NormalizeMimeType(rawMime string) string {
 	default:
 		return clean
 	}
+}
+
+// ResolveUploadMimeType normalizes rawMime and, when rawMime is empty or the
+// generic fallback "application/octet-stream", infers a known media MIME type
+// from filename's extension so direct API clients (e.g. multipart.CreateFormFile
+// or browsers leaving File.type empty) classify media consistently with the UI.
+func ResolveUploadMimeType(rawMime string, filename string) string {
+	norm := NormalizeMimeType(rawMime)
+	if (norm == "" || norm == "application/octet-stream") && filename != "" {
+		if ext := filepath.Ext(filename); ext != "" {
+			extNorm := NormalizeMimeType(ext)
+			if ClassifyMimeType(extNorm) != repo.MediaTypeGeneric {
+				return extNorm
+			}
+		}
+	}
+	return norm
 }

@@ -255,3 +255,64 @@ func TestDetermineConversionPlan_CannotConvertReturnsError(t *testing.T) {
 		t.Fatalf("expected SVG MediaTypeGeneric, got %v", svgPlan.MediaType)
 	}
 }
+
+func TestDetermineConversionPlan_UploadMimeAliasesAndExtensionFallback(t *testing.T) {
+	mc := &mockConverter{}
+	db := repo.Database{
+		Config: repo.DatabaseConfig{
+			Audio:   repo.MediaTypeConfig{Allowed: true},
+			Video:   repo.MediaTypeConfig{Allowed: true},
+			Generic: repo.GenericMediaConfig{Allowed: true},
+		},
+	}
+
+	m4aPlan, err := DetermineConversionPlan(mc, db, "audio/x-m4a", "memo.m4a", "")
+	if err != nil {
+		t.Fatalf("unexpected error for audio/x-m4a: %v", err)
+	}
+	if m4aPlan.MediaType != repo.MediaTypeAudio || m4aPlan.InitMimeType != "audio/mp4" {
+		t.Fatalf("audio/x-m4a got (%v, %q), want (audio, audio/mp4)", m4aPlan.MediaType, m4aPlan.InitMimeType)
+	}
+
+	aviPlan, err := DetermineConversionPlan(mc, db, "video/avi", "clip.avi", "")
+	if err != nil {
+		t.Fatalf("unexpected error for video/avi: %v", err)
+	}
+	if aviPlan.MediaType != repo.MediaTypeVideo || aviPlan.InitMimeType != "video/x-msvideo" {
+		t.Fatalf("video/avi got (%v, %q), want (video, video/x-msvideo)", aviPlan.MediaType, aviPlan.InitMimeType)
+	}
+
+	mkvPlan, err := DetermineConversionPlan(mc, db, "application/octet-stream", "capture.mkv", "")
+	if err != nil {
+		t.Fatalf("unexpected error for octet-stream .mkv: %v", err)
+	}
+	if mkvPlan.MediaType != repo.MediaTypeVideo || mkvPlan.InitMimeType != "video/x-matroska" {
+		t.Fatalf("octet-stream .mkv got (%v, %q), want (video, video/x-matroska)", mkvPlan.MediaType, mkvPlan.InitMimeType)
+	}
+
+	userNamePlan, err := DetermineConversionPlan(mc, db, "application/octet-stream", "", "voice.m4a")
+	if err != nil {
+		t.Fatalf("unexpected error for octet-stream with userFileName voice.m4a: %v", err)
+	}
+	if userNamePlan.MediaType != repo.MediaTypeAudio || userNamePlan.InitMimeType != "audio/mp4" {
+		t.Fatalf("octet-stream userFileName voice.m4a got (%v, %q), want (audio, audio/mp4)", userNamePlan.MediaType, userNamePlan.InitMimeType)
+	}
+
+	binPlan, err := DetermineConversionPlan(mc, db, "application/octet-stream", "blob.bin", "")
+	if err != nil {
+		t.Fatalf("unexpected error for octet-stream .bin: %v", err)
+	}
+	if binPlan.MediaType != repo.MediaTypeGeneric || binPlan.InitMimeType != "application/octet-stream" {
+		t.Fatalf("octet-stream .bin got (%v, %q), want (generic, application/octet-stream)", binPlan.MediaType, binPlan.InitMimeType)
+	}
+
+	if ext := GetExtensionForMimeType("audio/x-m4a"); ext != ".m4a" {
+		t.Errorf("GetExtensionForMimeType(audio/x-m4a) = %q, want .m4a", ext)
+	}
+	if ext := GetExtensionForMimeType("video/avi"); ext != ".avi" {
+		t.Errorf("GetExtensionForMimeType(video/avi) = %q, want .avi", ext)
+	}
+	if ext := GetExtensionForMimeType("video/x-matroska"); ext != ".mkv" {
+		t.Errorf("GetExtensionForMimeType(video/x-matroska) = %q, want .mkv", ext)
+	}
+}

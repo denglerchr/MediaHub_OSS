@@ -287,6 +287,55 @@ describe('ImageCacheService', () => {
     expect(replayBlob).toBe(secondBlob);
     httpMock.expectNone(testUrl);
   });
+
+  it('aborts in-flight HTTP request when all subscribers unsubscribe and refetches on next subscribe', () => {
+    const testUrl = '/api/media/cancel-inflight/preview';
+    const sub = service.getBlobUrl(testUrl).subscribe();
+    const req1 = httpMock.expectOne(testUrl);
+    expect(req1.cancelled).toBeFalse();
+
+    sub.unsubscribe();
+    expect(req1.cancelled).toBeTrue();
+
+    let nextBlob = '';
+    service.getBlobUrl(testUrl).subscribe((b) => (nextBlob = b));
+    const req2 = httpMock.expectOne(testUrl);
+    req2.flush(new Blob(['fresh'], { type: 'image/jpeg' }));
+    expect(nextBlob).toContain('blob:');
+  });
+
+  it('discards stale response without touching resolvedBlobUrls or newer cache slot', () => {
+    const testUrl = '/api/media/stale-poison/preview';
+    const revokeSpy = spyOn(URL, 'revokeObjectURL');
+
+    let firstCompleted = false;
+    service.getBlobUrl(testUrl).subscribe({
+      complete: () => (firstCompleted = true),
+    });
+    const req1 = httpMock.expectOne(testUrl);
+
+    service.invalidate(testUrl);
+
+    let secondBlob = '';
+    service.getBlobUrl(testUrl).subscribe((b) => (secondBlob = b));
+    const req2 = httpMock.expectOne(testUrl);
+
+    // Flush newer request first, then stale request
+    req2.flush(new Blob(['new'], { type: 'image/jpeg' }));
+    expect(secondBlob).toContain('blob:');
+    expect(revokeSpy).not.toHaveBeenCalled();
+
+    req1.flush(new Blob(['stale'], { type: 'image/jpeg' }));
+    expect(firstCompleted).toBeTrue();
+    expect(revokeSpy).toHaveBeenCalledTimes(1);
+    expect(revokeSpy.calls.mostRecent().args[0]).not.toBe(secondBlob);
+
+    // Newer blob remains cached and unrevoked
+    let replayBlob = '';
+    service.getBlobUrl(testUrl).subscribe((b) => (replayBlob = b));
+    expect(replayBlob).toBe(secondBlob);
+    httpMock.expectNone(testUrl);
+  });
 });
 
 describe('ImageCacheService — AuthService user lifecycle clearing', () => {

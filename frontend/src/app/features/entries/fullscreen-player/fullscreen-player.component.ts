@@ -17,13 +17,17 @@ import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { Subscription, of, timer } from 'rxjs';
 import { switchMap, catchError, filter } from 'rxjs/operators';
 import { Entry, SearchRequest } from '../../../core/models';
-import { MediaType } from '../../../core/models/enums';
+import { EntryStatus, MediaType } from '../../../core/models/enums';
 import { EntryService } from '../../../core/services/entry.service';
 import { AuthService } from '../../../core/services/auth.service';
 import { NotificationService } from '../../../core/services/notification.service';
 import { FullscreenSettings } from '../fullscreen-settings-modal/fullscreen-settings-modal.component';
 import { isMimeTypeStreamable } from '../../../shared/utils/mime-types';
-import { isEntryReady, resolveEntryMediaType } from '../../../shared/utils/entry-domain';
+import {
+  isEntryReady,
+  isPlayableMediaType,
+  resolveEntryMediaType,
+} from '../../../shared/utils/entry-domain';
 import { MediaPlaybackController } from '../../../shared/utils/media-playback.controller';
 
 @Component({
@@ -54,7 +58,7 @@ export class FullscreenPlayerComponent implements OnInit, OnDestroy {
   private knownEntryIds = new Set<number>();
 
   private delayTimerSub?: Subscription;
-  private pollingSub?: Subscription;
+  private lastMediaType: MediaType | null = null;
   private isClosing = false;
   private readonly destroyRef = inject(DestroyRef);
 
@@ -114,10 +118,17 @@ export class FullscreenPlayerComponent implements OnInit, OnDestroy {
    */
   private startPolling(): void {
     // Poll every 5 seconds to check for new entries
-    this.pollingSub = timer(0, 5000)
+    timer(0, 5000)
       .pipe(
         switchMap(() => {
           const searchPayload: SearchRequest = {
+            filter: {
+              operator: 'and',
+              conditions: [
+                { field: 'status', operator: '=', value: EntryStatus.Ready },
+                { field: 'media_type', operator: '!=', value: MediaType.Generic },
+              ],
+            },
             pagination: { limit: this.settings.entryLimit, offset: 0 },
             sort: { field: 'timestamp', direction: 'desc' },
           };
@@ -140,18 +151,30 @@ export class FullscreenPlayerComponent implements OnInit, OnDestroy {
     return this.currentEntry ? resolveEntryMediaType(this.currentEntry) : null;
   }
 
+  private isPlayableReadyEntry(entry: Entry): boolean {
+    if (!isEntryReady(entry)) {
+      return false;
+    }
+    const mt = resolveEntryMediaType(entry);
+    return (
+      isPlayableMediaType(mt) &&
+      (mt === MediaType.Image || isMimeTypeStreamable(entry.mime_type || ''))
+    );
+  }
+
   /**
    * Compares newly fetched entries against the current queue and updates if necessary.
    */
   private handleFetchedEntries(entries: Entry[]): void {
+    if (this.isClosing) {
+      return;
+    }
     // N6: drop playlist items that vanished from the fetched window (deleted) or
     // stopped being `ready` (failed / re-processed) mid-presentation.
     this.prunePlaylist(entries);
 
     // Filter out entries that aren't fully processed yet or have no playable media type
-    const readyEntries = entries.filter(
-      (e) => isEntryReady(e) && resolveEntryMediaType(e) !== MediaType.Generic,
-    );
+    const readyEntries = entries.filter((e) => this.isPlayableReadyEntry(e));
 
     if (readyEntries.length === 0) {
       this.isLoading = false;
@@ -167,8 +190,8 @@ export class FullscreenPlayerComponent implements OnInit, OnDestroy {
         this.shuffleArray(this.playlist);
       }
       this.currentIndex = -1;
-      this.playNext();
       this.isLoading = false;
+      this.playNext();
       return;
     }
 
@@ -179,20 +202,41 @@ export class FullscreenPlayerComponent implements OnInit, OnDestroy {
       return;
     }
 
-    if (this.settings.entryLimit === 1 && !this.settings.repeat) {
+    if (this.settings.entryLimit === 1) {
       const newest = newEntries[0];
-      this.knownEntryIds.add(newest.id);
+      this.knownEntryIds = new Set([newest.id]);
       this.playlist = [newest];
       this.currentIndex = -1;
-      this.playNext();
       this.isLoading = false;
+      this.playNext();
       return;
     }
 
     // FE-014: never replace or re-shuffle the playlist mid-presentation. Track the
-    // current entry by id and append the new entries to the tail.
-    newEntries.forEach((e) => this.knownEntryIds.add(e.id));
+    // current entry by id and append the new entries to the tail, bounding size to entryLimit.
     this.playlist = [...this.playlist, ...newEntries];
+    if (this.playlist.length > this.settings.entryLimit) {
+      const latestIds = new Set(readyEntries.map((e) => e.id));
+      const activeId = this.currentEntry?.id ?? null;
+      this.playlist = this.playlist.filter((item) => {
+        if (this.playlist.length <= this.settings.entryLimit) {
+          return true;
+        }
+        return item.id === activeId || latestIds.has(item.id);
+      });
+      if (this.playlist.length > this.settings.entryLimit) {
+        const overflow = this.playlist.length - this.settings.entryLimit;
+        let dropped = 0;
+        this.playlist = this.playlist.filter((item) => {
+          if (dropped < overflow && item.id !== activeId) {
+            dropped++;
+            return false;
+          }
+          return true;
+        });
+      }
+    }
+    this.knownEntryIds = new Set(this.playlist.map((e) => e.id));
 
     const currentIndex = this.currentEntry
       ? this.playlist.findIndex((e) => e.id === this.currentEntry!.id)
@@ -210,10 +254,10 @@ export class FullscreenPlayerComponent implements OnInit, OnDestroy {
     }
 
     // If this is the very first load, start playback
+    this.isLoading = false;
     if (this.currentEntry === null) {
       this.playNext();
     }
-    this.isLoading = false;
   }
 
   /**
@@ -251,7 +295,7 @@ export class FullscreenPlayerComponent implements OnInit, OnDestroy {
     const kept = this.playlist.filter((item) => {
       const fetched = fetchedById.get(item.id);
       if (fetched) {
-        return isEntryReady(fetched) && resolveEntryMediaType(fetched) !== MediaType.Generic;
+        return this.isPlayableReadyEntry(fetched);
       }
       return (item.timestamp || 0) < windowFloor;
     });
@@ -294,7 +338,7 @@ export class FullscreenPlayerComponent implements OnInit, OnDestroy {
   private playNext(): void {
     this.clearDelayTimer();
 
-    if (this.playlist.length === 0) return;
+    if (this.isClosing || this.playlist.length === 0) return;
 
     this.currentIndex++;
 
@@ -305,18 +349,14 @@ export class FullscreenPlayerComponent implements OnInit, OnDestroy {
         if (this.settings.shuffle) {
           this.shuffleArray(this.playlist);
         }
+      } else if (this.settings.entryLimit === 1) {
+        // Keep the current entry displayed; polling replaces it when a newer entry arrives.
+        this.currentIndex = 0;
+        return;
       } else {
-        if (this.settings.entryLimit === 1) {
-          this.currentIndex = 0;
-          const firstEntry = this.playlist[0];
-          if (!firstEntry || resolveEntryMediaType(firstEntry) !== MediaType.Image) {
-            return;
-          }
-        } else {
-          this.notificationService.showInfo('Presentation finished.');
-          this.closePlayer();
-          return;
-        }
+        this.notificationService.showInfo('Presentation finished.');
+        this.closePlayer();
+        return;
       }
     }
 
@@ -326,14 +366,11 @@ export class FullscreenPlayerComponent implements OnInit, OnDestroy {
 
   private loadMedia(entry: Entry): void {
     const entryMediaType = resolveEntryMediaType(entry);
-    const mime = entry.mime_type || 'file';
-    const isStreamable = isMimeTypeStreamable(mime);
 
     if (
       this.playlist.length === 1 &&
       this.settings.repeat &&
       entryMediaType === MediaType.Image &&
-      !isStreamable &&
       this.mediaUrl &&
       this.currentEntry?.id === entry.id
     ) {
@@ -344,7 +381,12 @@ export class FullscreenPlayerComponent implements OnInit, OnDestroy {
     // FE-011: fresh entry → fresh media-URL retry budget.
     this.mediaController.resetForNewEntry();
 
-    if (entryMediaType === MediaType.Image && !isStreamable) {
+    if (this.lastMediaType && this.lastMediaType !== entryMediaType) {
+      this.mediaController.detachMediaElements(this.mediaElement?.nativeElement);
+    }
+    this.lastMediaType = entryMediaType;
+
+    if (entryMediaType === MediaType.Image) {
       this.mediaController.detachMediaElements(this.mediaElement?.nativeElement);
       this.mediaUrl = null;
       this.cdr.detectChanges();
@@ -375,12 +417,18 @@ export class FullscreenPlayerComponent implements OnInit, OnDestroy {
       return;
     }
 
-    if (isStreamable) {
+    if (isMimeTypeStreamable(entry.mime_type || 'file')) {
       const nextUrl = this.mediaController.createStreamUrl(this.dbId, entry.id); // UPDATED: Pass dbId
       const el = this.mediaElement?.nativeElement;
-      if (this.settings.repeat && this.playlist.length === 1 && el && this.mediaUrl === nextUrl) {
+      if (
+        this.settings.repeat &&
+        this.playlist.length === 1 &&
+        el &&
+        !el.error &&
+        this.mediaUrl === nextUrl
+      ) {
         el.currentTime = 0;
-        el.play()?.catch(() => {});
+        el.play()?.catch(() => this.startDelayTimer());
         return;
       }
       this.mediaUrl = nextUrl;
@@ -392,7 +440,7 @@ export class FullscreenPlayerComponent implements OnInit, OnDestroy {
     // Force the screen to redraw with the new URL!
     this.cdr.detectChanges();
 
-    if (entryMediaType === MediaType.Image || !this.mediaUrl) {
+    if (!this.mediaUrl) {
       this.startDelayTimer();
     }
   }
@@ -448,8 +496,8 @@ export class FullscreenPlayerComponent implements OnInit, OnDestroy {
    */
   private startDelayTimer(): void {
     this.clearDelayTimer();
-    // Convert seconds to milliseconds
-    const delayMs = this.settings.delaySeconds * 1000;
+    // Clamp to 32-bit signed setTimeout range so huge values never overflow to 1ms.
+    const delayMs = Math.min(Math.max(1000, this.settings.delaySeconds * 1000), 2_147_483_647);
 
     this.delayTimerSub = timer(delayMs).subscribe(() => {
       this.playNext();
@@ -478,8 +526,10 @@ export class FullscreenPlayerComponent implements OnInit, OnDestroy {
    * `mediaElement` ViewChild exists exactly for this).
    */
   private releaseMedia(): void {
+    this.clearDelayTimer();
     this.mediaController.teardown(this.mediaElement?.nativeElement);
     this.mediaUrl = null;
+    this.lastMediaType = null;
   }
 
   /**
@@ -503,9 +553,6 @@ export class FullscreenPlayerComponent implements OnInit, OnDestroy {
     this.releaseMedia();
     this.mediaController.destroy();
     this.clearDelayTimer();
-    if (this.pollingSub) {
-      this.pollingSub.unsubscribe();
-    }
     if (
       document.fullscreenElement &&
       (!this.playerContainer || document.fullscreenElement === this.playerContainer.nativeElement)

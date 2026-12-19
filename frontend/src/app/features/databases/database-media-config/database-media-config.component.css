@@ -2,19 +2,6 @@
   display: block;
 }
 
-.sub-heading {
-  color: var(--text-muted);
-  margin-top: 2rem;
-  margin-bottom: 1rem;
-  font-weight: 600;
-}
-
-h4:not(.sub-heading) {
-  margin-bottom: 1rem;
-  border-bottom: 1px solid var(--border-color);
-  padding-bottom: 0.5rem;
-}
-
 .media-policy-list {
   display: flex;
   flex-direction: column;

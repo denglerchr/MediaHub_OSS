@@ -2,7 +2,7 @@
 import { DatabaseConfig } from '../../core/models/database.model';
 import { ALL_MEDIA_TYPES, MediaType } from '../../core/models/enums';
 
-export interface MimeConfig {
+interface MimeConfig {
   mime: string;
   streamable: boolean;
 }
@@ -11,7 +11,7 @@ export interface MimeConfig {
  * A centralized map of supported MIME types for each MediaType,
  * including browser compatibility flags like streamability.
  */
-export const ALLOWED_MIME_TYPES: Record<MediaType, MimeConfig[]> = {
+const ALLOWED_MIME_TYPES: Record<MediaType, MimeConfig[]> = {
   [MediaType.Image]: [
     { mime: 'image/jpeg', streamable: false },
     { mime: 'image/png', streamable: false },
@@ -49,8 +49,12 @@ const MIME_ALIASES: Readonly<Record<string, string>> = {
   'audio/wave': 'audio/wav',
   'audio/x-wav': 'audio/wav',
   'audio/x-ogg': 'audio/ogg',
+  'application/ogg': 'audio/ogg',
   'audio/x-flac': 'audio/flac',
   'audio/m4a': 'audio/mp4',
+  'audio/x-m4a': 'audio/mp4',
+  'video/avi': 'video/x-msvideo',
+  'video/msvideo': 'video/x-msvideo',
 };
 
 const EXT_TO_MIME: Readonly<Record<string, string>> = {
@@ -77,9 +81,11 @@ const EXT_TO_MIME: Readonly<Record<string, string>> = {
   flv: 'video/x-flv',
 };
 
-const IMAGE_MIME_SET = new Set(ALLOWED_MIME_TYPES[MediaType.Image].map((c) => c.mime));
-const AUDIO_MIME_SET = new Set(ALLOWED_MIME_TYPES[MediaType.Audio].map((c) => c.mime));
-const VIDEO_MIME_SET = new Set(ALLOWED_MIME_TYPES[MediaType.Video].map((c) => c.mime));
+const MIME_META_MAP = new Map<string, { type: MediaType; streamable: boolean }>(
+  ALL_MEDIA_TYPES.flatMap((type) =>
+    ALLOWED_MIME_TYPES[type].map(({ mime, streamable }) => [mime, { type, streamable }] as const),
+  ),
+);
 
 export function normalizeMimeType(rawMime?: string | null): string {
   const clean = (rawMime ?? '').split(';')[0].trim().toLowerCase();
@@ -89,33 +95,28 @@ export function normalizeMimeType(rawMime?: string | null): string {
   return MIME_ALIASES[clean] ?? clean;
 }
 
+export function resolveUploadMimeType(file: Pick<File, 'type' | 'name'>): string {
+  const normalized = normalizeMimeType(file.type);
+  if ((!normalized || normalized === 'application/octet-stream') && file.name) {
+    const idx = file.name.lastIndexOf('.');
+    if (idx >= 0 && idx < file.name.length - 1) {
+      const ext = file.name.slice(idx + 1).trim().toLowerCase();
+      if (EXT_TO_MIME[ext]) {
+        return EXT_TO_MIME[ext];
+      }
+    }
+  }
+  return normalized;
+}
+
 /**
  * Classifies a MIME type (with optional filename fallback for browsers that leave
  * File.type empty or 'application/octet-stream') into one of the four canonical
  * MediaTypes using strict disjoint matching matching the backend.
  */
 export function classifyMimeType(mimeType?: string | null, filename?: string | null): MediaType {
-  let normalized = normalizeMimeType(mimeType);
-  if ((!normalized || normalized === 'application/octet-stream') && filename) {
-    const idx = filename.lastIndexOf('.');
-    if (idx >= 0 && idx < filename.length - 1) {
-      const ext = filename.slice(idx + 1).trim().toLowerCase();
-      if (EXT_TO_MIME[ext]) {
-        normalized = EXT_TO_MIME[ext];
-      }
-    }
-  }
-
-  if (IMAGE_MIME_SET.has(normalized)) {
-    return MediaType.Image;
-  }
-  if (AUDIO_MIME_SET.has(normalized)) {
-    return MediaType.Audio;
-  }
-  if (VIDEO_MIME_SET.has(normalized)) {
-    return MediaType.Video;
-  }
-  return MediaType.Generic;
+  const normalized = resolveUploadMimeType({ type: mimeType ?? '', name: filename ?? '' });
+  return MIME_META_MAP.get(normalized)?.type ?? MediaType.Generic;
 }
 
 /**
@@ -132,25 +133,11 @@ export function isFileAllowedForConfig(
   return isMediaTypeAllowedForConfig(config, mt);
 }
 
-export function isMediaTypeAllowedForConfig(
+function isMediaTypeAllowedForConfig(
   config: DatabaseConfig | null | undefined,
   mt: MediaType,
 ): boolean {
-  if (!config) {
-    return true;
-  }
-  switch (mt) {
-    case MediaType.Image:
-      return Boolean(config.image?.allowed);
-    case MediaType.Audio:
-      return Boolean(config.audio?.allowed);
-    case MediaType.Video:
-      return Boolean(config.video?.allowed);
-    case MediaType.Generic:
-      return Boolean(config.generic?.allowed);
-    default:
-      return false;
-  }
+  return !config || Boolean(config[mt]?.allowed);
 }
 
 export function getAllowedMediaTypes(config: DatabaseConfig | null | undefined): MediaType[] {
@@ -165,16 +152,7 @@ export function getAllowedMediaTypes(config: DatabaseConfig | null | undefined):
  */
 export function isMimeTypeStreamable(mimeType: string): boolean {
   if (!mimeType) return false;
-  const normalized = normalizeMimeType(mimeType);
-
-  for (const mt of ALL_MEDIA_TYPES) {
-    const found = ALLOWED_MIME_TYPES[mt].find((c) => c.mime === normalized || c.mime === mimeType);
-    if (found) {
-      return found.streamable;
-    }
-  }
-
-  return false; // Default to false for unknown or generic files
+  return MIME_META_MAP.get(normalizeMimeType(mimeType))?.streamable ?? false;
 }
 
 /**
@@ -191,13 +169,15 @@ export function getFileAcceptStringForConfig(
   const parts: string[] = [];
   if (config.image?.allowed) {
     parts.push(...ALLOWED_MIME_TYPES[MediaType.Image].map((c) => c.mime));
+    parts.push('.jpg', '.jpeg', '.png', '.gif', '.webp', '.avif');
   }
   if (config.audio?.allowed) {
     parts.push(...ALLOWED_MIME_TYPES[MediaType.Audio].map((c) => c.mime));
-    parts.push('.m4a', '.mp3', '.flac', '.wav', '.ogg', '.opus');
+    parts.push('.mp3', '.wav', '.wave', '.flac', '.opus', '.ogg', '.oga', '.m4a');
   }
   if (config.video?.allowed) {
     parts.push(...ALLOWED_MIME_TYPES[MediaType.Video].map((c) => c.mime));
+    parts.push('.mp4', '.webm', '.ogv', '.mkv', '.mov', '.avi', '.flv');
   }
 
   return parts.length > 0 ? parts.join(',') : null;

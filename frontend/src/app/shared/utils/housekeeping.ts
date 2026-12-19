@@ -136,7 +136,8 @@ export function parseHousekeepingString(
     if (!match) {
       return null;
     }
-    const rawUnit = (match[2] || fallbackUnit).toLowerCase();
+    const bareUnit = !match[2] && type === 'size' && defaultUnit === undefined ? 'b' : fallbackUnit;
+    const rawUnit = (match[2] || bareUnit).toLowerCase();
     const canonical = Object.prototype.hasOwnProperty.call(aliases, rawUnit)
       ? aliases[rawUnit]
       : undefined;

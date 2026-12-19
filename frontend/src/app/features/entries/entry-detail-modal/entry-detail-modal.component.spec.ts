@@ -741,4 +741,47 @@ describe('EntryDetailModalComponent — FE-012/FE-023/FE-024 regressions', () =>
     expect(genericText).toContain('location_note');
     expect(genericText).toContain('N/A');
   });
+
+  it('refreshes generic entry metadata in place without re-fetching getEntryMeta', () => {
+    const genericEntry: Entry = {
+      ...makeEntry('application/pdf'),
+      id: 15,
+      media_type: 'generic',
+      filename: 'old-doc.pdf',
+      custom_fields: {},
+    };
+    getEntryMetaSpy.and.returnValue(of(genericEntry));
+
+    modalService.open(EntryDetailModalComponent.MODAL_ID);
+    selectedEntry$.next(genericEntry);
+    fixture.detectChanges();
+
+    const metaCallsAfterLoad = getEntryMetaSpy.calls.count();
+    selectedEntry$.next({ ...genericEntry, filename: 'new-doc.pdf' });
+    fixture.detectChanges();
+
+    expect(getEntryMetaSpy.calls.count()).toBe(metaCallsAfterLoad);
+    expect(component.entryForMetadata?.filename).toBe('new-doc.pdf');
+  });
+
+  it('skips /file loading when the selected entry is still queued', () => {
+    const queuedEntry: Entry = {
+      ...makeEntry('image/jpeg'),
+      id: 22,
+      status: 'queued',
+      media_type: 'image',
+    };
+    getEntryMetaSpy.and.returnValue(of(queuedEntry));
+    getEntryFileBlobSpy.calls.reset();
+    getEntryFileUrlSpy.calls.reset();
+
+    modalService.open(EntryDetailModalComponent.MODAL_ID);
+    selectedEntry$.next(queuedEntry);
+    fixture.detectChanges();
+
+    expect(getEntryFileBlobSpy).not.toHaveBeenCalled();
+    expect(getEntryFileUrlSpy).not.toHaveBeenCalled();
+    expect(component.isLoadingFile).toBeFalse();
+    expect(component.entryForMetadata?.status).toBe('queued');
+  });
 });

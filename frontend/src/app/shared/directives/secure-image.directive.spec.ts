@@ -120,10 +120,8 @@ describe('SecureImageDirective', () => {
     fixture.detectChanges();
     expect(imgEl.nativeElement.getAttribute('src')).toBeNull();
 
-    // The stale response must NOT be applied any more (the old `filter` dropped the
-    // null, switchMap never cancelled, and this late response re-set the previous
-    // entry's image).
-    req.flush(new Blob(['data1'], { type: 'image/jpeg' }));
+    // The HTTP request itself is now cancelled on unsubscribe.
+    expect(req.cancelled).toBeTrue();
     fixture.detectChanges();
     expect(imgEl.nativeElement.getAttribute('src')).toBeNull();
   });
@@ -134,8 +132,8 @@ describe('SecureImageDirective', () => {
     component.src = '/api/test/image2';
     fixture.detectChanges();
 
-    // The stale first response must not overwrite the image while the new one loads.
-    req1.flush(new Blob(['data1'], { type: 'image/jpeg' }));
+    // The previous HTTP request is cancelled when switching URLs.
+    expect(req1.cancelled).toBeTrue();
     fixture.detectChanges();
     expect(imgEl.nativeElement.getAttribute('src')).toBeNull();
 
@@ -185,8 +183,9 @@ describe('SecureImageDirective', () => {
 
     expect(releaseSpy).not.toHaveBeenCalledWith('/api/test/image');
 
+    // /api/test/image2 was cancelled when switching back to /api/test/image.
+    expect(req2.cancelled).toBeTrue();
     // Once /api/test/image3 resolves and replaces displayedUrl, /api/test/image is released.
-    req2.flush(new Blob(['data2'], { type: 'image/jpeg' }));
     httpMock.expectOne('/api/test/image3').flush(new Blob(['data3'], { type: 'image/jpeg' }));
     fixture.detectChanges();
     expect(releaseSpy).toHaveBeenCalledWith('/api/test/image');

@@ -179,7 +179,7 @@
   gap: 0.75rem;
 }
 
-.btn.disabled {
+.btn:disabled {
   opacity: 0.6;
   cursor: not-allowed;
 }

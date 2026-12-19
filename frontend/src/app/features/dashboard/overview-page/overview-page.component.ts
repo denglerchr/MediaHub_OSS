@@ -16,8 +16,7 @@ import { EntryService } from '../../../core/services/entry.service';
 import { AuthService } from '../../../core/services/auth.service';
 import { ModalService } from '../../../core/services/modal.service';
 import { CreateDatabaseModalComponent } from '../../databases/create-database-modal/create-database-modal.component';
-import { Database, User } from '../../../core/models';
-import { MediaType } from '../../../core/models/enums';
+import { ALL_MEDIA_TYPES, Database, MediaType, User } from '../../../core/models';
 import { Router } from '@angular/router';
 import { SecureImageDirective } from '../../../shared/directives/secure-image.directive';
 import { FormatBytesPipe } from '../../../shared/pipes/format-bytes.pipe';
@@ -26,6 +25,34 @@ import { formatMediaTypeLabel } from '../../../shared/utils/entry-domain';
 
 export type OverviewSortMode = 'name' | 'latest';
 export const OVERVIEW_SORT_STORAGE_KEY = 'mediahub_overview_sort';
+
+export interface DbCardMeta {
+  canAdmin: boolean;
+  icon: string;
+  badge: string;
+  placeholderClass: string;
+}
+
+const SINGLE_TYPE_CARD_STYLE: Readonly<
+  Record<MediaType, { icon: string; placeholderClass: string }>
+> = {
+  [MediaType.Image]: {
+    icon: 'assets/icons/image-icon.svg',
+    placeholderClass: 'image-placeholder',
+  },
+  [MediaType.Audio]: {
+    icon: 'assets/icons/audio-icon.svg',
+    placeholderClass: 'audio-placeholder',
+  },
+  [MediaType.Video]: {
+    icon: 'assets/icons/video-icon.svg',
+    placeholderClass: 'video-placeholder',
+  },
+  [MediaType.Generic]: {
+    icon: 'assets/icons/file-icon.svg',
+    placeholderClass: 'file-placeholder',
+  },
+};
 
 @Component({
   selector: 'app-overview-page',
@@ -41,10 +68,7 @@ export class OverviewPageComponent implements OnInit, OnDestroy {
   public currentUser: User | null = null;
   public dbPreviews: Record<string, string> = {};
   public failedPreviews = new Set<string>();
-  public adminAccessByDbId: Record<string, boolean> = {};
-  public dbIconsById: Record<string, string> = {};
-  public dbBadgeById: Record<string, string> = {};
-  public dbPlaceholderClassById: Record<string, string> = {};
+  public dbMetaById: Record<string, DbCardMeta> = {};
 
   private rawDatabases: Database[] = [];
   private latestCreatedAtByDbId: Record<string, number> = {};
@@ -219,20 +243,25 @@ export class OverviewPageComponent implements OnInit, OnDestroy {
   }
 
   private updateDbMetadata(): void {
-    const adminAccess: Record<string, boolean> = {};
-    const icons: Record<string, string> = {};
-    const badges: Record<string, string> = {};
-    const placeholderClasses: Record<string, string> = {};
+    const metaById: Record<string, DbCardMeta> = {};
     for (const db of this.databases) {
-      adminAccess[db.id] = this.hasAdminAccess(db.id);
-      icons[db.id] = this.getIconForDb(db);
-      badges[db.id] = this.getBadgeLabelForDb(db);
-      placeholderClasses[db.id] = this.getPlaceholderClassForDb(db);
+      const allowed = getAllowedMediaTypes(db.config);
+      const singleStyle = allowed.length === 1 ? SINGLE_TYPE_CARD_STYLE[allowed[0]] : null;
+      metaById[db.id] = {
+        canAdmin: this.authService.hasDatabasePermission(db.id, 'can_admin'),
+        icon: singleStyle?.icon ?? 'assets/icons/db-icon.svg',
+        placeholderClass:
+          singleStyle?.placeholderClass ??
+          (allowed.length === 0 ? 'readonly-placeholder' : 'unified-placeholder'),
+        badge:
+          allowed.length === 0
+            ? 'Read-only'
+            : allowed.length === ALL_MEDIA_TYPES.length
+              ? 'All Media'
+              : allowed.map(formatMediaTypeLabel).join(' · '),
+      };
     }
-    this.adminAccessByDbId = adminAccess;
-    this.dbIconsById = icons;
-    this.dbBadgeById = badges;
-    this.dbPlaceholderClassById = placeholderClasses;
+    this.dbMetaById = metaById;
   }
 
   private pruneRemovedDatabases(): void {
@@ -394,51 +423,6 @@ export class OverviewPageComponent implements OnInit, OnDestroy {
     }
   }
 
-  public getIconForDb(db: Database): string {
-    const allowed = getAllowedMediaTypes(db.config);
-    if (allowed.length === 1) {
-      switch (allowed[0]) {
-        case MediaType.Image:
-          return 'assets/icons/image-icon.svg';
-        case MediaType.Audio:
-          return 'assets/icons/audio-icon.svg';
-        case MediaType.Video:
-          return 'assets/icons/video-icon.svg';
-        case MediaType.Generic:
-          return 'assets/icons/file-icon.svg';
-      }
-    }
-    return 'assets/icons/db-icon.svg';
-  }
-
-  public getPlaceholderClassForDb(db: Database): string {
-    const allowed = getAllowedMediaTypes(db.config);
-    if (allowed.length === 1) {
-      switch (allowed[0]) {
-        case MediaType.Image:
-          return 'image-placeholder';
-        case MediaType.Audio:
-          return 'audio-placeholder';
-        case MediaType.Video:
-          return 'video-placeholder';
-        case MediaType.Generic:
-          return 'file-placeholder';
-      }
-    }
-    return allowed.length === 0 ? 'readonly-placeholder' : 'unified-placeholder';
-  }
-
-  public getBadgeLabelForDb(db: Database): string {
-    const allowed = getAllowedMediaTypes(db.config);
-    if (allowed.length === 0) {
-      return 'Read-only';
-    }
-    if (allowed.length === 4) {
-      return 'All Media';
-    }
-    return allowed.map(formatMediaTypeLabel).join(' · ');
-  }
-
   /** FE-028: stable trackBy key for the database cards. */
   public trackByDbId(index: number, db: Database): string {
     return db.id;
@@ -461,9 +445,5 @@ export class OverviewPageComponent implements OnInit, OnDestroy {
     event.preventDefault();
     event.stopPropagation();
     this.router.navigate(['/dashboard/settings', dbId]);
-  }
-
-  public hasAdminAccess(dbId: string): boolean {
-    return this.authService.hasDatabasePermission(dbId, 'can_admin');
   }
 }

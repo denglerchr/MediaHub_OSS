@@ -4,6 +4,7 @@ import {
   EventEmitter,
   HostBinding,
   Input,
+  OnChanges,
   Output,
 } from '@angular/core';
 import { CommonModule } from '@angular/common';
@@ -28,7 +29,7 @@ import {
   styleUrls: ['./entry-thumbnail.component.css'],
   changeDetection: ChangeDetectionStrategy.OnPush,
 })
-export class EntryThumbnailComponent {
+export class EntryThumbnailComponent implements OnChanges {
   @Input() entry!: Entry;
   @Input() previewUrl = '';
   @Input() variant: 'grid' | 'list' = 'grid';
@@ -41,23 +42,28 @@ export class EntryThumbnailComponent {
   public readonly EntryStatus = EntryStatus;
   public readonly MediaType = MediaType;
 
-  get resolvedMediaType(): MediaType {
-    return resolveEntryMediaType(this.entry);
-  }
+  public resolvedMediaType: MediaType = MediaType.Generic;
+  public showMediaOverlay = false;
+  public overlayText = '';
+  public placeholderClass = 'grid-card-placeholder';
 
-  get showMediaOverlay(): boolean {
-    return this.variant === 'grid' && this.resolvedMediaType !== MediaType.Image;
-  }
+  ngOnChanges(): void {
+    this.placeholderClass =
+      this.variant === 'grid' ? 'grid-card-placeholder' : 'list-preview-placeholder';
+    this.resolvedMediaType = resolveEntryMediaType(this.entry);
+    this.showMediaOverlay = this.variant === 'grid' && this.resolvedMediaType !== MediaType.Image;
 
-  get overlayText(): string {
     switch (this.resolvedMediaType) {
       case MediaType.Video:
       case MediaType.Audio:
-        return formatMediaDuration(this.entry.media_fields?.duration);
+        this.overlayText = formatMediaDuration(this.entry?.media_fields?.duration);
+        break;
       case MediaType.Generic:
-        return getGenericFileBadgeLabel(this.entry);
+        this.overlayText = getGenericFileBadgeLabel(this.entry);
+        break;
       default:
-        return '';
+        this.overlayText = '';
+        break;
     }
   }
 

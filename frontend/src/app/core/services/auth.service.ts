@@ -374,11 +374,21 @@ export class AuthService {
    * in `logout()` runs regardless of the outcome.
    */
   private prepareAccessTokenForLogout(): Observable<void> {
+    const gen = this.sessionGeneration;
     const inFlight = this.refreshInFlight$;
     const settled: Observable<void> = inFlight
       ? inFlight.pipe(
           map(() => undefined),
-          catchError(() => of(undefined)),
+          catchError((err) => {
+            if (
+              err instanceof HttpErrorResponse &&
+              err.status === 401 &&
+              gen === this.sessionGeneration
+            ) {
+              this.clearTokens();
+            }
+            return of(undefined);
+          }),
         )
       : of(undefined);
     return settled.pipe(switchMap(() => this.ensureAccessToken(true)));
