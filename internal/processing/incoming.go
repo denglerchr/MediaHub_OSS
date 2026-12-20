@@ -93,7 +93,7 @@ func (p *Processor) processSynchronously(
 	plan ProcessingPlan,
 ) (repo.Entry, error) {
 	if plan.NeedsConversion && !plan.CanConvert {
-		return repo.Entry{}, fmt.Errorf("cannot convert %v to the database mime type %v", plan.InitMimeType, db.Config.AutoConversion)
+		return repo.Entry{}, fmt.Errorf("cannot convert %v to target mime type %v", plan.InitMimeType, plan.TargetMimeType)
 	}
 	if p.isShuttingDown() {
 		return repo.Entry{}, customerrors.ErrUnavailable
@@ -142,19 +142,19 @@ func (p *Processor) processSynchronously(
 		}
 	}()
 
-	// Extract media metadata if the database content type defines fields.
+	// Extract media metadata when the classified media type has structured fields.
 	// A converted file is probed from disk, the original stream via loopback.
-	if mf, err := media.GetMetadataFields(db.ContentType); err == nil && len(mf) > 0 {
-		var meta map[string]any
+	if plan.MediaType.SupportsAutoProcessing() {
+		var meta repo.MediaFields
 		var metaErr error
 		if tempStream != nil {
-			meta, metaErr = p.MediaConverter.ReadMediaFieldsFromFile(ctx, tempStream.Name(), db.ContentType)
+			meta, metaErr = p.MediaConverter.ReadMediaFieldsFromFile(ctx, tempStream.Name(), plan.MediaType)
 		} else {
 			if _, err := streamToStore.Seek(0, io.SeekStart); err != nil {
 				p.failUploadEntry(ctx, db, createdEntry, err)
 				return repo.Entry{}, fmt.Errorf("failed to seek file for probing: %w", err)
 			}
-			meta, metaErr = p.MediaConverter.ReadMediaFieldsFromStream(ctx, streamToStore, db.ContentType)
+			meta, metaErr = p.MediaConverter.ReadMediaFieldsFromStream(ctx, streamToStore, plan.MediaType)
 		}
 		if metaErr != nil {
 			p.Logger.Warn("Could not extract metadata from file", "entry", createdEntry.ID, "error", metaErr)
@@ -204,7 +204,7 @@ func (p *Processor) processAsynchronously(
 	plan ProcessingPlan,
 ) (repo.Entry, error) {
 	if plan.NeedsConversion && !plan.CanConvert {
-		return repo.Entry{}, fmt.Errorf("cannot convert %v to the database mime type %v", plan.InitMimeType, db.Config.AutoConversion)
+		return repo.Entry{}, fmt.Errorf("cannot convert %v to target mime type %v", plan.InitMimeType, plan.TargetMimeType)
 	}
 	if p.isShuttingDown() {
 		return repo.Entry{}, customerrors.ErrUnavailable
@@ -270,7 +270,7 @@ func (p *Processor) queueIncomingFile(
 	plan ProcessingPlan,
 ) (repo.Entry, error) {
 	if plan.NeedsConversion && !plan.CanConvert {
-		return repo.Entry{}, fmt.Errorf("cannot convert %v to the database mime type %v", plan.InitMimeType, db.Config.AutoConversion)
+		return repo.Entry{}, fmt.Errorf("cannot convert %v to target mime type %v", plan.InitMimeType, plan.TargetMimeType)
 	}
 	if p.isShuttingDown() {
 		return repo.Entry{}, customerrors.ErrUnavailable

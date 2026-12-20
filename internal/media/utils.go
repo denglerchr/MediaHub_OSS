@@ -1,80 +1,37 @@
 package media
 
 import (
-	"mediahub_oss/internal/shared/customerrors"
+	"path/filepath"
 	"slices"
 	"strings"
+
+	repo "mediahub_oss/internal/repository"
 )
 
-// GetContentType determines the primary content category ("image", "video", "audio", "file")
-// based on the provided MIME type.
-func GetContentType(mimeType string) string {
+// ClassifyMimeType determines the canonical MediaType using strict allowlist
+// matching (image, audio, video) and classifies all other formats (including
+// image/svg+xml or arbitrary binary formats) as MediaTypeGeneric.
+func ClassifyMimeType(mimeType string) repo.MediaType {
 	normType := NormalizeMimeType(mimeType)
 
-	if strings.HasPrefix(normType, "image/") {
-		return "image"
-	} else if strings.HasPrefix(normType, "video/") {
-		return "video"
-	} else if strings.HasPrefix(normType, "audio/") {
-		return "audio"
-	}
-
-	// If it doesn't match known media prefixes, it defaults to the generic "file" type
-	return "file"
-}
-
-func GetContentTypes() []string {
-	return []string{"image", "video", "audio", "file"}
-}
-
-// check if mime type belongs to contentType
-func IsMimeOfType(contentType, mimeType string) (bool, error) {
-	normType := NormalizeMimeType(mimeType)
-
-	switch contentType {
-	case "image":
-		return slices.Contains(imageMimeTypes, normType), nil
-	case "video":
-		return slices.Contains(videoMimeTypes, normType), nil
-	case "audio":
-		return slices.Contains(audioMimeTypes, normType), nil
-	case "file":
-		return true, nil
+	switch {
+	case slices.Contains(imageMimeTypes, normType):
+		return repo.MediaTypeImage
+	case slices.Contains(audioMimeTypes, normType):
+		return repo.MediaTypeAudio
+	case slices.Contains(videoMimeTypes, normType):
+		return repo.MediaTypeVideo
 	default:
-		return false, customerrors.ErrNotFound
-	}
-}
-
-// a list of provided metadata fields per contentType
-// the MediaConverter has to return those in their MediaFields... methods
-func GetMetadataFields(contentType string) ([]FieldDef, error) {
-	switch contentType {
-	case "image":
-		return []FieldDef{
-			{"width", "uint64"},
-			{"height", "uint64"},
-		}, nil
-	case "video":
-		return []FieldDef{
-			{"width", "uint64"},
-			{"height", "uint64"},
-			{"duration", "float64"},
-		}, nil
-	case "audio":
-		return []FieldDef{
-			{"duration", "float64"},
-			{"channels", "uint8"},
-		}, nil
-	case "file":
-		return []FieldDef{}, nil
-	default:
-		return []FieldDef{}, customerrors.ErrNotFound
+		return repo.MediaTypeGeneric
 	}
 }
 
 // convert mime aliases into a common type
-func NormalizeMimeType(mime string) string {
-	clean := strings.ToLower(strings.TrimSpace(mime))
+func NormalizeMimeType(rawMime string) string {
+	clean := strings.ToLower(strings.TrimSpace(rawMime))
+	if idx := strings.IndexByte(clean, ';'); idx >= 0 {
+		clean = strings.TrimSpace(clean[:idx])
+	}
 	clean = strings.TrimPrefix(clean, ".")
 
 	switch clean {
@@ -97,7 +54,7 @@ func NormalizeMimeType(mime string) string {
 		return "audio/opus"
 	case "mp3", "audio/mp3", "audio/mpeg":
 		return "audio/mpeg"
-	case "m4a", "audio/m4a":
+	case "m4a", "audio/m4a", "audio/x-m4a", "audio/mp4":
 		return "audio/mp4"
 	case "wav", "wave", "audio/wav", "audio/wave", "audio/x-wav":
 		return "audio/wav"
@@ -113,7 +70,7 @@ func NormalizeMimeType(mime string) string {
 		return "video/ogg"
 	case "mkv", "video/x-matroska":
 		return "video/x-matroska"
-	case "avi", "video/x-msvideo":
+	case "avi", "video/x-msvideo", "video/avi", "video/msvideo":
 		return "video/x-msvideo"
 	case "flv", "video/x-flv":
 		return "video/x-flv"
@@ -123,4 +80,21 @@ func NormalizeMimeType(mime string) string {
 	default:
 		return clean
 	}
+}
+
+// ResolveUploadMimeType normalizes rawMime and, when rawMime is empty or the
+// generic fallback "application/octet-stream", infers a known media MIME type
+// from filename's extension so direct API clients (e.g. multipart.CreateFormFile
+// or browsers leaving File.type empty) classify media consistently with the UI.
+func ResolveUploadMimeType(rawMime string, filename string) string {
+	norm := NormalizeMimeType(rawMime)
+	if (norm == "" || norm == "application/octet-stream") && filename != "" {
+		if ext := filepath.Ext(filename); ext != "" {
+			extNorm := NormalizeMimeType(ext)
+			if ClassifyMimeType(extNorm) != repo.MediaTypeGeneric {
+				return extNorm
+			}
+		}
+	}
+	return norm
 }

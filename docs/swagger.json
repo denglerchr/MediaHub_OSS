@@ -25,13 +25,19 @@
                 },
                 "type": "object"
             },
-            "databasehandler.ConfigPayload": {
+            "databasehandler.ConfigInput": {
                 "properties": {
-                    "auto_conversion": {
-                        "type": "string"
+                    "audio": {
+                        "$ref": "#/components/schemas/databasehandler.MediaTypeConfigInput"
                     },
-                    "create_preview": {
-                        "type": "boolean"
+                    "generic": {
+                        "$ref": "#/components/schemas/databasehandler.MediaTypeConfigInput"
+                    },
+                    "image": {
+                        "$ref": "#/components/schemas/databasehandler.MediaTypeConfigInput"
+                    },
+                    "video": {
+                        "$ref": "#/components/schemas/databasehandler.MediaTypeConfigInput"
                     }
                 },
                 "type": "object"
@@ -39,10 +45,7 @@
             "databasehandler.DatabaseCreatePayload": {
                 "properties": {
                     "config": {
-                        "$ref": "#/components/schemas/databasehandler.ConfigPayload"
-                    },
-                    "content_type": {
-                        "type": "string"
+                        "$ref": "#/components/schemas/databasehandler.ConfigInput"
                     },
                     "custom_fields": {
                         "items": {
@@ -83,10 +86,7 @@
             "databasehandler.DatabaseResponse": {
                 "properties": {
                     "config": {
-                        "$ref": "#/components/schemas/databasehandler.ConfigPayload"
-                    },
-                    "content_type": {
-                        "type": "string"
+                        "$ref": "#/components/schemas/repository.DatabaseConfig"
                     },
                     "custom_fields": {
                         "items": {
@@ -147,7 +147,7 @@
             "databasehandler.DatabaseUpdatePayload": {
                 "properties": {
                     "config": {
-                        "$ref": "#/components/schemas/databasehandler.ConfigPayload"
+                        "$ref": "#/components/schemas/databasehandler.ConfigInput"
                     },
                     "housekeeping": {
                         "$ref": "#/components/schemas/databasehandler.HousekeepingPayload"
@@ -191,6 +191,20 @@
                     },
                     "space_freed_bytes": {
                         "type": "integer"
+                    }
+                },
+                "type": "object"
+            },
+            "databasehandler.MediaTypeConfigInput": {
+                "properties": {
+                    "allowed": {
+                        "type": "boolean"
+                    },
+                    "auto_conversion": {
+                        "type": "string"
+                    },
+                    "create_preview": {
+                        "type": "boolean"
                     }
                 },
                 "type": "object"
@@ -249,8 +263,10 @@
                         "type": "integer"
                     },
                     "media_fields": {
-                        "additionalProperties": {},
-                        "type": "object"
+                        "$ref": "#/components/schemas/repository.MediaFields"
+                    },
+                    "media_type": {
+                        "type": "string"
                     },
                     "mime_type": {
                         "type": "string"
@@ -325,6 +341,9 @@
                     },
                     "id": {
                         "type": "integer"
+                    },
+                    "media_type": {
+                        "type": "string"
                     },
                     "mime_type": {
                         "type": "string"
@@ -469,6 +488,23 @@
                 },
                 "type": "object"
             },
+            "repository.DatabaseConfig": {
+                "properties": {
+                    "audio": {
+                        "$ref": "#/components/schemas/repository.MediaTypeConfig"
+                    },
+                    "generic": {
+                        "$ref": "#/components/schemas/repository.GenericMediaConfig"
+                    },
+                    "image": {
+                        "$ref": "#/components/schemas/repository.MediaTypeConfig"
+                    },
+                    "video": {
+                        "$ref": "#/components/schemas/repository.MediaTypeConfig"
+                    }
+                },
+                "type": "object"
+            },
             "repository.FilterGroup": {
                 "properties": {
                     "conditions": {
@@ -481,6 +517,45 @@
                     "operator": {
                         "description": "e.g., \"and\", \"or\"",
                         "type": "string"
+                    }
+                },
+                "type": "object"
+            },
+            "repository.GenericMediaConfig": {
+                "properties": {
+                    "allowed": {
+                        "type": "boolean"
+                    }
+                },
+                "type": "object"
+            },
+            "repository.MediaFields": {
+                "properties": {
+                    "channels": {
+                        "type": "integer"
+                    },
+                    "duration": {
+                        "type": "number"
+                    },
+                    "height": {
+                        "type": "integer"
+                    },
+                    "width": {
+                        "type": "integer"
+                    }
+                },
+                "type": "object"
+            },
+            "repository.MediaTypeConfig": {
+                "properties": {
+                    "allowed": {
+                        "type": "boolean"
+                    },
+                    "auto_conversion": {
+                        "type": "string"
+                    },
+                    "create_preview": {
+                        "type": "boolean"
                     }
                 },
                 "type": "object"
@@ -681,9 +756,6 @@
             "synchandler.SyncTestResponse": {
                 "properties": {
                     "can_create": {
-                        "type": "boolean"
-                    },
-                    "content_type_match": {
                         "type": "boolean"
                     },
                     "error": {
@@ -1177,7 +1249,7 @@
         },
         "description": "This is a server for a image, audio and file storage with integrated web-ui.",
         "title": "SWCD MediaHub-API",
-        "version": "3.4.0"
+        "version": "4.0.0"
     },
     "externalDocs": {
         "description": "",

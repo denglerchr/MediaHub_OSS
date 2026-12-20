@@ -31,15 +31,19 @@ const config = {
           path: '../manual',
           routeBasePath: '/',
           sidebarPath: require.resolve('./sidebars.js'),
-          lastVersion: '3.4',
+          lastVersion: '4.0',
           versions: {
             current: {
               label: 'Development (Next)',
               path: 'next',
             },
+            '4.0': {
+              label: 'v4.0',
+              path: '',
+            },
             '3.4': {
               label: 'v3.4',
-              path: '',
+              path: '3.4',
             },
             '3.3': {
               label: 'v3.3',

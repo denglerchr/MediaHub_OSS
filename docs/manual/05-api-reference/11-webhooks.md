@@ -23,7 +23,7 @@ Manage per-database outbound webhook integrations stored in `database_webhooks`.
 * Bulk ZIP imports (`POST /api/database/{database_id}/entries/import`) skip webhook dispatch by default.
 
 ### Filtering & Delivery Format
-* Optional `filter` predicates reuse the `FilterGroup` schema and operator rules from [Entries Querying](./09-entries-querying.md) (`POST .../entries/search`). Deleted custom fields referenced in a filter evaluate to `false` at runtime, and saving (`POST`/`PATCH`) validates fields against the current schema.
+* Optional `filter` predicates reuse the `FilterGroup` schema and operator rules from [Entries Querying](./09-entries-querying.md) (`POST .../entries/search`), including `media_type` (`=`/`!=` with alias normalization) and all unified media fields (`width`, `height`, `duration`, `channels`). Deleted custom fields referenced in a filter evaluate to `false` at runtime, and saving (`POST`/`PATCH`) validates fields against the current schema.
 * Outbound requests follow the Standard Webhooks header convention:
   * `webhook-id`: Delivery ULID (stable across retries).
   * `webhook-timestamp`: Integer **Unix epoch in seconds** when sent *(whereas JSON body timestamps use Unix milliseconds)*.
@@ -48,6 +48,7 @@ Manage per-database outbound webhook integrations stored in `database_webhooks`.
     "updated_at": 1780713655123,
     "filesize": 8945000,
     "preview_filesize": 800,
+    "media_type": "audio",
     "mime_type": "audio/flac",
     "filename": "my_song.wav",
     "status": "ready",
@@ -63,7 +64,7 @@ Manage per-database outbound webhook integrations stored in `database_webhooks`.
 }
 ```
 
-For synthetic test calls (`POST .../test`), `"event"` is `"webhook.test"` and `"entry"` is a sample metadata payload (`"id": 0`, `"filename": "webhook_test_sample"`, `"status": "ready"`, `"filesize": 0`, `"mime_type": "application/octet-stream"`).
+For synthetic test calls (`POST .../test`), `"event"` is `"webhook.test"` and `"entry"` is a sample metadata payload (`"id": 0`, `"filename": "webhook_test_sample"`, `"status": "ready"`, `"filesize": 0`, `"media_type": "generic"`, `"mime_type": "application/octet-stream"`).
 
 ---
 

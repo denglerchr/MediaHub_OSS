@@ -154,7 +154,7 @@ Deletes a sync rule and removes its local `entries_sync_out` rows. **Never delet
 
 ## `POST /api/database/{database_id}/sync/{syncID}/test`
 
-Validates Central reachability, API key permissions (`GET /api/me` checking effective `can_create` on `remote_database_id` or global `is_admin`), target database existence, `content_type` compatibility, custom/static field schema warnings (`GET /api/database/{remote_database_id}`), and target MediaHub major version compatibility (`GET /api/info`, emitting a warning if major versions differ).
+Validates Central reachability, API key permissions (`GET /api/me` checking effective `can_create` on `remote_database_id` or global `is_admin`), target database existence, per-media-type `config` compatibility warnings (flagging media types allowed on Edge that are disallowed on Central unless excluded by `filter`, and differing non-empty `auto_conversion` targets), custom/static field schema warnings (`GET /api/database/{remote_database_id}`), and target MediaHub major version compatibility (`GET /api/info`, emitting a warning if major versions differ).
 
 * **Role Required**: `IsAdmin` OR database `can_admin` (`scope_admin` required for API keys)
 * **Response (`200 OK`)**:
@@ -163,9 +163,8 @@ Validates Central reachability, API key permissions (`GET /api/me` checking effe
     "success": true,
     "latency_ms": 58,
     "remote_database_name": "Central_Quality_Inspections",
-    "remote_version": "3.4.0",
+    "remote_version": "4.0.0",
     "can_create": true,
-    "content_type_match": true,
     "warnings": [],
     "error": ""
   }

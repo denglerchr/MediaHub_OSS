@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	repo "mediahub_oss/internal/repository"
+	"mediahub_oss/internal/repository/sqlutil"
 	"mediahub_oss/internal/shared/customerrors"
 	"mediahub_oss/internal/shared/ulid"
 	"strings"
@@ -54,10 +55,13 @@ func (r *PostgresRepository) CreateDatabase(ctx context.Context, db repo.Databas
 	}
 
 	for i := range db.CustomFields {
+		if repo.IsReservedCustomFieldName(db.CustomFields[i].Name) {
+			return repo.Database{}, fmt.Errorf("%w: custom field name %q is reserved", customerrors.ErrValidation, db.CustomFields[i].Name)
+		}
 		db.CustomFields[i].ID = i
 	}
 
-	createTableSQL, err := r.BuildDynamicTableSchema(db.ID, db.ContentType, db.CustomFields)
+	createTableSQL, err := r.BuildDynamicTableSchema(db.ID, db.CustomFields)
 	if err != nil {
 		return repo.Database{}, fmt.Errorf("%w: %v", customerrors.ErrValidation, err)
 	}
@@ -70,16 +74,31 @@ func (r *PostgresRepository) CreateDatabase(ctx context.Context, db repo.Databas
 	defer tx.Rollback()
 
 	query, args, err := r.Builder.Insert("databases").
-		Columns("id", "name", "content_type", "hk_interval", "hk_disk_space", "hk_max_age", "create_preview", "auto_conversion", "n_max_queued", "hk_last_run").
+		Columns(
+			"id", "name",
+			"hk_interval", "hk_disk_space", "hk_max_age",
+			"image_allowed", "image_create_preview", "image_auto_conversion",
+			"audio_allowed", "audio_create_preview", "audio_auto_conversion",
+			"video_allowed", "video_create_preview", "video_auto_conversion",
+			"generic_allowed",
+			"n_max_queued", "hk_last_run",
+		).
 		Values(
 			db.ID,
 			db.Name,
-			db.ContentType,
 			db.Housekeeping.Interval.Milliseconds(),
 			db.Housekeeping.DiskSpace,
 			db.Housekeeping.MaxAge.Milliseconds(),
-			db.Config.CreatePreview,
-			db.Config.AutoConversion,
+			db.Config.Image.Allowed,
+			db.Config.Image.CreatePreview,
+			db.Config.Image.AutoConversion,
+			db.Config.Audio.Allowed,
+			db.Config.Audio.CreatePreview,
+			db.Config.Audio.AutoConversion,
+			db.Config.Video.Allowed,
+			db.Config.Video.CreatePreview,
+			db.Config.Video.AutoConversion,
+			db.Config.Generic.Allowed,
 			db.NMaxQueued,
 			hkLastRunMs,
 		).
@@ -128,7 +147,7 @@ func (r *PostgresRepository) CreateDatabase(ctx context.Context, db repo.Databas
 
 // GetDatabase retrieves a single database configuration by its ULID.
 func (r *PostgresRepository) GetDatabase(ctx context.Context, dbID repo.ULID) (repo.Database, error) {
-	query, args, err := r.Builder.Select("id", "name", "content_type", "hk_interval", "hk_disk_space", "hk_max_age", "create_preview", "auto_conversion", "n_max_queued", "hk_last_run", "entry_count", "total_disk_space_bytes", "queued_count").
+	query, args, err := r.Builder.Select(sqlutil.DatabaseSelectColumns...).
 		From("databases").
 		Where(squirrel.Eq{"id": dbID}).
 		ToSql()
@@ -137,7 +156,7 @@ func (r *PostgresRepository) GetDatabase(ctx context.Context, dbID repo.ULID) (r
 	}
 
 	row := r.DB.QueryRowContext(ctx, query, args...)
-	db, err := scanDatabaseRow(row)
+	db, err := sqlutil.ScanDatabaseRow(row)
 	if err != nil {
 		return repo.Database{}, err
 	}
@@ -153,7 +172,7 @@ func (r *PostgresRepository) GetDatabase(ctx context.Context, dbID repo.ULID) (r
 
 // GetDatabases retrieves all available database configurations.
 func (r *PostgresRepository) GetDatabases(ctx context.Context) ([]repo.Database, error) {
-	query, args, err := r.Builder.Select("id", "name", "content_type", "hk_interval", "hk_disk_space", "hk_max_age", "create_preview", "auto_conversion", "n_max_queued", "hk_last_run", "entry_count", "total_disk_space_bytes", "queued_count").
+	query, args, err := r.Builder.Select(sqlutil.DatabaseSelectColumns...).
 		From("databases").
 		OrderBy("LOWER(name) ASC", "name ASC", "id ASC").
 		ToSql()
@@ -169,7 +188,7 @@ func (r *PostgresRepository) GetDatabases(ctx context.Context) ([]repo.Database,
 
 	var databases []repo.Database
 	for rows.Next() {
-		db, err := scanDatabaseRow(rows)
+		db, err := sqlutil.ScanDatabaseRow(rows)
 		if err != nil {
 			return nil, err
 		}
@@ -240,8 +259,16 @@ func (r *PostgresRepository) UpdateDatabase(ctx context.Context, db repo.Databas
 		Set("hk_disk_space", db.Housekeeping.DiskSpace).
 		Set("hk_max_age", db.Housekeeping.MaxAge.Milliseconds()).
 		Set("hk_last_run", hkLastRunMs).
-		Set("create_preview", db.Config.CreatePreview).
-		Set("auto_conversion", db.Config.AutoConversion).
+		Set("image_allowed", db.Config.Image.Allowed).
+		Set("image_create_preview", db.Config.Image.CreatePreview).
+		Set("image_auto_conversion", db.Config.Image.AutoConversion).
+		Set("audio_allowed", db.Config.Audio.Allowed).
+		Set("audio_create_preview", db.Config.Audio.CreatePreview).
+		Set("audio_auto_conversion", db.Config.Audio.AutoConversion).
+		Set("video_allowed", db.Config.Video.Allowed).
+		Set("video_create_preview", db.Config.Video.CreatePreview).
+		Set("video_auto_conversion", db.Config.Video.AutoConversion).
+		Set("generic_allowed", db.Config.Generic.Allowed).
 		Set("n_max_queued", db.NMaxQueued).
 		Where(squirrel.Eq{"id": db.ID}).
 		ToSql()

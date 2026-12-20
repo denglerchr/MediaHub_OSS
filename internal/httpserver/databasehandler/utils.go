@@ -1,12 +1,17 @@
 package databasehandler
 
 import (
+	"bytes"
+	"encoding/json"
 	"fmt"
+	"io"
 	"mediahub_oss/internal/httpserver/utils"
+	"mediahub_oss/internal/media"
 	"mediahub_oss/internal/repository"
 	"mediahub_oss/internal/shared"
 	"mediahub_oss/internal/shared/ulid"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -55,17 +60,108 @@ func parseDatabaseIDParam(w http.ResponseWriter, r *http.Request) (repository.UL
 	return dbID, true
 }
 
+// UnmarshalJSON strictly decodes ConfigInput while rejecting any unknown config keys.
+func (c *ConfigInput) UnmarshalJSON(data []byte) error {
+	trimmed := bytes.TrimSpace(data)
+	if bytes.Equal(trimmed, []byte("null")) {
+		*c = ConfigInput{}
+		return nil
+	}
+
+	type alias ConfigInput
+	var raw alias
+	dec := json.NewDecoder(bytes.NewReader(trimmed))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&raw); err != nil {
+		return err
+	}
+	if err := dec.Decode(&struct{}{}); err != io.EOF {
+		return fmt.Errorf("unexpected trailing tokens in config")
+	}
+
+	*c = ConfigInput(raw)
+	return nil
+}
+
+func resolveMediaTypeConfig(mt repository.MediaType, in MediaTypeConfigInput, def repository.MediaTypeConfig, mc media.MediaConverter) (repository.MediaTypeConfig, error) {
+	cfg := def
+	if in.Allowed != nil {
+		cfg.Allowed = *in.Allowed
+	}
+	if in.CreatePreview != nil {
+		cfg.CreatePreview = *in.CreatePreview
+	}
+	if in.AutoConversion != nil {
+		raw := strings.TrimSpace(*in.AutoConversion)
+		if raw == "" {
+			cfg.AutoConversion = ""
+		} else {
+			normalized := media.NormalizeMimeType(raw)
+			if mc == nil || !mc.IsFFmpegAvailable() {
+				return repository.MediaTypeConfig{}, fmt.Errorf("config.%s.auto_conversion cannot be enabled because FFmpeg is unavailable", mt.String())
+			}
+			if !slices.Contains(mc.GetOutputMimeTypes(mt), normalized) {
+				return repository.MediaTypeConfig{}, fmt.Errorf("unsupported auto_conversion MIME type %q for %s", raw, mt.String())
+			}
+			cfg.AutoConversion = normalized
+		}
+	}
+	return cfg, nil
+}
+
+func (c ConfigInput) toModelWithBase(mc media.MediaConverter, base repository.DatabaseConfig) (repository.DatabaseConfig, error) {
+	cfg := base
+
+	var err error
+	if cfg.Image, err = resolveMediaTypeConfig(repository.MediaTypeImage, c.Image, cfg.Image, mc); err != nil {
+		return repository.DatabaseConfig{}, err
+	}
+	if cfg.Audio, err = resolveMediaTypeConfig(repository.MediaTypeAudio, c.Audio, cfg.Audio, mc); err != nil {
+		return repository.DatabaseConfig{}, err
+	}
+	if cfg.Video, err = resolveMediaTypeConfig(repository.MediaTypeVideo, c.Video, cfg.Video, mc); err != nil {
+		return repository.DatabaseConfig{}, err
+	}
+
+	if c.Generic.CreatePreview != nil && *c.Generic.CreatePreview {
+		return repository.DatabaseConfig{}, fmt.Errorf("config.generic.create_preview cannot be enabled")
+	}
+	if c.Generic.AutoConversion != nil && strings.TrimSpace(*c.Generic.AutoConversion) != "" {
+		return repository.DatabaseConfig{}, fmt.Errorf("config.generic.auto_conversion is not supported")
+	}
+	if c.Generic.Allowed != nil {
+		cfg.Generic.Allowed = *c.Generic.Allowed
+	}
+
+	return cfg, nil
+}
+
+func (c ConfigInput) toModel(mc media.MediaConverter) (repository.DatabaseConfig, error) {
+	return c.toModelWithBase(mc, repository.DefaultDatabaseConfig())
+}
+
 // toModel parses the string-based API payload into the Repository model
-func (dbc DatabaseCreatePayload) toModel() (repository.Database, error) {
+func (dbc DatabaseCreatePayload) toModel(mc media.MediaConverter) (repository.Database, error) {
 
 	// convert from package internal model to repository model
 	customFields := make([]repository.CustomFieldDef, len(dbc.CustomFields))
+	seenNames := make(map[string]struct{}, len(dbc.CustomFields))
 	for i, cf := range dbc.CustomFields {
 		modelCF, err := cf.toModel()
 		if err != nil {
 			return repository.Database{}, err
 		}
+		lowerName := strings.ToLower(modelCF.Name)
+		if _, dup := seenNames[lowerName]; dup {
+			return repository.Database{}, fmt.Errorf("duplicate custom field name %q", modelCF.Name)
+		}
+		seenNames[lowerName] = struct{}{}
 		customFields[i] = modelCF
+	}
+
+	cfg, err := dbc.Config.toModel(mc)
+	if err != nil {
+		return repository.Database{}, err
 	}
 
 	hk, err := dbc.Housekeeping.toModel()
@@ -75,13 +171,9 @@ func (dbc DatabaseCreatePayload) toModel() (repository.Database, error) {
 
 	// create return object (ID will be generated automatically by the repository)
 	return repository.Database{
-		Name:        dbc.Name,
-		ContentType: dbc.ContentType,
-		NMaxQueued:  dbc.NMaxQueued,
-		Config: repository.DatabaseConfig{
-			CreatePreview:  dbc.Config.CreatePreview,
-			AutoConversion: dbc.Config.AutoConversion,
-		},
+		Name:         dbc.Name,
+		NMaxQueued:   dbc.NMaxQueued,
+		Config:       cfg,
 		Housekeeping: hk,
 		CustomFields: customFields,
 		Stats: repository.DatabaseStats{
@@ -135,12 +227,9 @@ func (cf DatabaseCustomField) toModel() (repository.CustomFieldDef, error) {
 	}, nil
 }
 
-// Extract the config part from the payload and return the repository type
-func (upd DatabaseUpdatePayload) getConfig() repository.DatabaseConfig {
-	return repository.DatabaseConfig{
-		CreatePreview:  upd.Config.CreatePreview,
-		AutoConversion: upd.Config.AutoConversion,
-	}
+// Extract the config part from the payload merged onto the existing database config.
+func (upd DatabaseUpdatePayload) getConfig(mc media.MediaConverter, base repository.DatabaseConfig) (repository.DatabaseConfig, error) {
+	return upd.Config.toModelWithBase(mc, base)
 }
 
 // Extract the housekeeping part from the payload and return the repository type
@@ -196,14 +285,10 @@ func (hk HousekeepingPayload) toModel() (repository.DatabaseHK, error) {
 func mapToDatabaseResponse(db repository.Database) DatabaseResponse {
 	// create return object
 	return DatabaseResponse{
-		ID:          db.ID.String(),
-		Name:        db.Name,
-		ContentType: db.ContentType,
-		NMaxQueued:  db.NMaxQueued,
-		Config: ConfigPayload{
-			CreatePreview:  db.Config.CreatePreview,
-			AutoConversion: db.Config.AutoConversion,
-		},
+		ID:         db.ID.String(),
+		Name:       db.Name,
+		NMaxQueued: db.NMaxQueued,
+		Config:     db.Config,
 		Housekeeping: DatabaseResponseHK{
 			Interval:  shared.DurationToString(db.Housekeeping.Interval),
 			DiskSpace: shared.BytesToString(db.Housekeeping.DiskSpace),

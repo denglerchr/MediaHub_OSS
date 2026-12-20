@@ -20,7 +20,6 @@ Retrieves a list of all databases accessible to the current user (filtered by us
     {
       "id": "01HGFB9Z5W7ABCDEFGHJKMNPQR",
       "name": "Audio_Archive",
-      "content_type": "audio",
       "n_max_queued": 0,
       "housekeeping": {
         "interval": "24h",
@@ -28,8 +27,10 @@ Retrieves a list of all databases accessible to the current user (filtered by us
         "max_age": "730d"
       },
       "config": {
-        "create_preview": true,
-        "auto_conversion": "audio/flac"
+        "image": { "allowed": false, "create_preview": false, "auto_conversion": "" },
+        "audio": { "allowed": true, "create_preview": true, "auto_conversion": "audio/flac" },
+        "video": { "allowed": false, "create_preview": false, "auto_conversion": "" },
+        "generic": { "allowed": false }
       },
       "custom_fields": [
         { "id": 0, "name": "description", "type": "TEXT", "is_indexed": false }
@@ -54,7 +55,6 @@ Creates a new database along with its dedicated entries storage table.
   ```json
   {
     "name": "MyAudioDatabase",
-    "content_type": "audio",
     "n_max_queued": 0,
     "housekeeping": {
       "interval": "1h",
@@ -62,8 +62,10 @@ Creates a new database along with its dedicated entries storage table.
       "max_age": "0d"
     },
     "config": {
-      "create_preview": true,
-      "auto_conversion": "audio/flac"
+      "image": { "allowed": true, "create_preview": true, "auto_conversion": "" },
+      "audio": { "allowed": true, "create_preview": true, "auto_conversion": "audio/flac" },
+      "video": { "allowed": true, "create_preview": true, "auto_conversion": "" },
+      "generic": { "allowed": true }
     },
     "custom_fields": [
       { "name": "artist", "type": "TEXT", "is_indexed": true },
@@ -72,13 +74,14 @@ Creates a new database along with its dedicated entries storage table.
     ]
   }
   ```
-  *(Note: Supported `content_type` values are `image`, `audio`, `video`, and `file`).*
+  * **Defaults & Validation:**
+    * When `config` or any sub-field is omitted, defaults are `allowed: true`, `create_preview: true`, `auto_conversion: ""` for `image`, `audio`, and `video`, and `allowed: true` for `generic`.
+    * Returns `400 Bad Request` for unknown keys inside `config`, setting `create_preview: true` or non-empty `auto_conversion` under `config.generic`, or specifying an `auto_conversion` MIME type not supported for that media type (or when FFmpeg is unavailable).
 * **Response (`201 Created`)**:
   ```json
   {
     "id": "01HGFB9Z5W7ABCDEFGHJKMNPQR",
     "name": "MyAudioDatabase",
-    "content_type": "audio",
     "n_max_queued": 0,
     "housekeeping": { ... },
     "config": { ... },
@@ -101,7 +104,7 @@ Retrieves details, custom field schema, and live stats for a specific database.
 
 ## `PUT /api/database/{id}`
 
-Updates settings for an existing database (`name`, `n_max_queued`, `housekeeping`, `config`). `content_type` cannot be changed after creation.
+Updates settings for an existing database (`name`, `n_max_queued`, `housekeeping`, `config`). Setting `allowed: false` for a media type blocks new uploads and imports of that type (`415 Unsupported Media Type`) without modifying, hiding, or deleting existing entries.
 
 * **Role Required**: Global `IsAdmin` OR `can_admin` on database
 * **Path Parameters**:
@@ -112,8 +115,10 @@ Updates settings for an existing database (`name`, `n_max_queued`, `housekeeping
     "name": "MyUpdatedAudioDatabase",
     "n_max_queued": 0,
     "config": {
-      "create_preview": false,
-      "auto_conversion": ""
+      "image": { "allowed": false, "create_preview": false, "auto_conversion": "" },
+      "audio": { "allowed": true, "create_preview": false, "auto_conversion": "" },
+      "video": { "allowed": false, "create_preview": false, "auto_conversion": "" },
+      "generic": { "allowed": true }
     },
     "housekeeping": {
       "interval": "2h",

@@ -12,7 +12,6 @@ type ULID = ulid.ULID
 type Database struct {
 	ID           ULID
 	Name         string
-	ContentType  string
 	NMaxQueued   int
 	Config       DatabaseConfig
 	Housekeeping DatabaseHK
@@ -20,9 +19,66 @@ type Database struct {
 	Stats        DatabaseStats
 }
 
+// MediaTypeConfig holds per-media-type settings for image, audio, and video entries.
+type MediaTypeConfig struct {
+	Allowed        bool   `json:"allowed"`
+	CreatePreview  bool   `json:"create_preview"`
+	AutoConversion string `json:"auto_conversion"`
+}
+
+// GenericMediaConfig holds per-media-type settings for generic entries.
+type GenericMediaConfig struct {
+	Allowed bool `json:"allowed"`
+}
+
+// DatabaseConfig holds the per-media-type ingestion, preview, and conversion configuration.
 type DatabaseConfig struct {
-	CreatePreview  bool
-	AutoConversion string
+	Image   MediaTypeConfig    `json:"image"`
+	Audio   MediaTypeConfig    `json:"audio"`
+	Video   MediaTypeConfig    `json:"video"`
+	Generic GenericMediaConfig `json:"generic"`
+}
+
+// DefaultDatabaseConfig returns the default v4.0 configuration where all media types
+// are allowed, automatic previews are enabled for media types, and auto-conversion is disabled.
+func DefaultDatabaseConfig() DatabaseConfig {
+	return DatabaseConfig{
+		Image:   MediaTypeConfig{Allowed: true, CreatePreview: true},
+		Audio:   MediaTypeConfig{Allowed: true, CreatePreview: true},
+		Video:   MediaTypeConfig{Allowed: true, CreatePreview: true},
+		Generic: GenericMediaConfig{Allowed: true},
+	}
+}
+
+// IsAllowed reports whether creating or importing entries of mt is allowed.
+func (c DatabaseConfig) IsAllowed(mt MediaType) bool {
+	return c.TypeConfig(mt).Allowed
+}
+
+// PreviewEnabled reports whether automatic preview generation is enabled for mt.
+func (c DatabaseConfig) PreviewEnabled(mt MediaType) bool {
+	return c.TypeConfig(mt).CreatePreview
+}
+
+// AutoConversionFor returns the configured target MIME type for mt (empty if disabled).
+func (c DatabaseConfig) AutoConversionFor(mt MediaType) string {
+	return c.TypeConfig(mt).AutoConversion
+}
+
+// TypeConfig returns the effective MediaTypeConfig for mt.
+func (c DatabaseConfig) TypeConfig(mt MediaType) MediaTypeConfig {
+	switch mt {
+	case MediaTypeImage:
+		return c.Image
+	case MediaTypeAudio:
+		return c.Audio
+	case MediaTypeVideo:
+		return c.Video
+	case MediaTypeGeneric:
+		return MediaTypeConfig{Allowed: c.Generic.Allowed}
+	default:
+		return MediaTypeConfig{}
+	}
 }
 
 // Struct for housekeeping settings
@@ -56,8 +112,9 @@ type Entry struct {
 	CreatedAt    time.Time
 	UpdatedAt    time.Time
 	MimeType     string
-	Status       EntryStatus    // "processing" 0x01 or "ready" 0x00 for now
-	MediaFields  map[string]any // contains fields that are related to the filetype, e.g., image size
+	MediaType    MediaType
+	Status       EntryStatus // "processing" 0x01 or "ready" 0x00 for now
+	MediaFields  MediaFields // typed, nullable media metadata fields
 	CustomFields map[string]any
 }
 

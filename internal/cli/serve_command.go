@@ -316,11 +316,12 @@ func buildHandlers(cfg *config.Config, repo repository.Repository, storageProvid
 			SyncNotifier:           syncNotifier,
 		},
 		DatabaseHandler: dbh.DatabaseHandler{
-			Logger:      logger,
-			Auditor:     svcs.auditLogger,
-			Repo:        repo,
-			Storage:     storageProvider,
-			HouseKeeper: svcs.houseKeeper,
+			Logger:         logger,
+			Auditor:        svcs.auditLogger,
+			Repo:           repo,
+			Storage:        storageProvider,
+			HouseKeeper:    svcs.houseKeeper,
+			MediaConverter: svcs.mediaConverter,
 		},
 		WebhookHandler: wh.WebhookHandler{
 			Logger:     logger,

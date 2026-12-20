@@ -22,6 +22,7 @@ import (
 	"mediahub_oss/internal/processing"
 	repo "mediahub_oss/internal/repository"
 	"mediahub_oss/internal/repository/sqlite"
+	"mediahub_oss/internal/shared/ulid"
 	"mediahub_oss/internal/storage/localstorage"
 )
 
@@ -45,8 +46,8 @@ func setupFileTestEnvironment(t *testing.T, contentType string, conv *mockMediaC
 	store := &localstorage.LocalStorage{RootPath: storageRoot}
 
 	db, err := r.CreateDatabase(ctx, repo.Database{
-		Name:        "test_" + contentType,
-		ContentType: contentType,
+		Name:   "test_" + contentType,
+		Config: repo.DefaultDatabaseConfig(),
 	})
 	if err != nil {
 		t.Fatalf("failed to create db: %v", err)
@@ -69,29 +70,33 @@ func setupFileTestEnvironment(t *testing.T, contentType string, conv *mockMediaC
 
 	mimeType := "image/jpeg"
 	filename := "photo.jpg"
-	if contentType == "audio" {
+	mediaType := repo.MediaTypeImage
+	var mediaFields repo.MediaFields
+
+	switch contentType {
+	case "image":
+		mediaType = repo.MediaTypeImage
+		mediaFields = repo.MediaFields{Width: 800, Height: 600}
+	case "audio":
 		mimeType = "audio/wav"
 		filename = "track.wav"
-	} else if contentType == "video" {
+		mediaType = repo.MediaTypeAudio
+		mediaFields = repo.MediaFields{Duration: 120.0, Channels: 2}
+	case "video":
 		mimeType = "video/mp4"
 		filename = "movie.mp4"
-	} else if contentType == "file" {
+		mediaType = repo.MediaTypeVideo
+		mediaFields = repo.MediaFields{Width: 1920, Height: 1080, Duration: 60.0}
+	case "file":
 		mimeType = "application/pdf"
 		filename = "doc.pdf"
-	}
-
-	var mediaFields map[string]any
-	if contentType == "image" {
-		mediaFields = map[string]any{"width": 800, "height": 600}
-	} else if contentType == "audio" {
-		mediaFields = map[string]any{"duration": 120.0, "channels": 2}
-	} else if contentType == "video" {
-		mediaFields = map[string]any{"width": 1920, "height": 1080, "duration": 60.0}
+		mediaType = repo.MediaTypeGeneric
 	}
 
 	entryData := []byte("original-file-payload-content")
 	entry, err := r.CreateEntry(ctx, db, repo.Entry{
 		Timestamp:   time.Now(),
+		MediaType:   mediaType,
 		MimeType:    mimeType,
 		FileName:    filename,
 		Size:        uint64(len(entryData)),
@@ -614,4 +619,59 @@ func TestGetEntryFile_XSSHardeningAndContentDisposition(t *testing.T) {
 			t.Errorf("preview response expected nosniff, got %q", got)
 		}
 	})
+}
+
+type noDBLookupRepo struct {
+	repo.Repository
+	entry          repo.Entry
+	getDBCallCount int
+}
+
+func (r *noDBLookupRepo) GetDatabase(_ context.Context, _ repo.ULID) (repo.Database, error) {
+	r.getDBCallCount++
+	return repo.Database{}, fmt.Errorf("GetDatabase should not be called on transformed file download")
+}
+
+func (r *noDBLookupRepo) GetEntry(_ context.Context, _ repo.ULID, _ int64) (repo.Entry, error) {
+	return r.entry, nil
+}
+
+func TestGetEntryFile_TransformAvoidsGetDatabase(t *testing.T) {
+	ctx := context.Background()
+	store := &localstorage.LocalStorage{RootPath: t.TempDir()}
+	dbID := ulid.MustParse("01HGFB9Z5W7ABCDEFGHJKMNPQR")
+	entry := repo.Entry{
+		ID:        1,
+		Timestamp: time.Now(),
+		MediaType: repo.MediaTypeImage,
+		MimeType:  "image/jpeg",
+		FileName:  "photo.jpg",
+		Size:      11,
+		Status:    repo.EntryStatusReady,
+	}
+	_, _ = store.Write(ctx, dbID, entry.ID, strings.NewReader("image-bytes"))
+
+	spyR := &noDBLookupRepo{entry: entry}
+	h := &entryhandler.EntryHandler{
+		Repo:           spyR,
+		Storage:        store,
+		MediaConverter: &mockMediaConverter{},
+		Processor:      processing.NewProcessor(spyR, store, &mockMediaConverter{}, 1, 2, slog.New(slog.NewTextHandler(io.Discard, nil))),
+		Auditor:        &mockAuditor{},
+		Logger:         slog.New(slog.NewTextHandler(io.Discard, nil)),
+	}
+
+	req := httptest.NewRequest(http.MethodGet, fmt.Sprintf("/api/database/%s/entry/1/file?format=webp", dbID), nil)
+	req.SetPathValue("database_id", dbID.String())
+	req.SetPathValue("id", "1")
+	req = req.WithContext(context.WithValue(req.Context(), utils.UserKey, &repo.User{Username: "admin", IsAdmin: true}))
+	rec := httptest.NewRecorder()
+
+	h.GetEntryFile(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("expected 200 OK, got %d: %s", rec.Code, rec.Body.String())
+	}
+	if spyR.getDBCallCount != 0 {
+		t.Fatalf("expected 0 GetDatabase calls during transformed download, got %d", spyR.getDBCallCount)
+	}
 }

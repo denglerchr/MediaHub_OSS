@@ -10,15 +10,13 @@ import (
 	"github.com/Masterminds/squirrel"
 
 	repo "mediahub_oss/internal/repository"
+	"mediahub_oss/internal/repository/sqlutil"
 	"mediahub_oss/internal/shared/customerrors"
 )
 
 // HouseKeepingRequired returns a list of databases where a housekeeping run is required.
 func (r *PostgresRepository) HouseKeepingRequired(ctx context.Context) ([]repo.Database, error) {
-	query, args, err := r.Builder.Select(
-		"id", "name", "content_type", "hk_interval", "hk_disk_space", "hk_max_age",
-		"create_preview", "auto_conversion", "n_max_queued", "hk_last_run",
-		"entry_count", "total_disk_space_bytes", "queued_count").
+	query, args, err := r.Builder.Select(sqlutil.DatabaseSelectColumns...).
 		From("databases").
 		Where("hk_interval > 0 AND hk_last_run + hk_interval <= CAST(EXTRACT(EPOCH FROM clock_timestamp()) * 1000 AS BIGINT)").
 		ToSql()
@@ -34,7 +32,7 @@ func (r *PostgresRepository) HouseKeepingRequired(ctx context.Context) ([]repo.D
 
 	var databases []repo.Database
 	for rows.Next() {
-		db, err := scanDatabaseRow(rows)
+		db, err := sqlutil.ScanDatabaseRow(rows)
 		if err != nil {
 			return nil, err
 		}

@@ -1,6 +1,6 @@
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { Subject, of, throwError } from 'rxjs';
-import { ContentType, Database, DatabaseWebhook } from '../../../core/models';
+import { createDefaultDatabaseConfig, Database, DatabaseWebhook } from '../../../core/models';
 import { ModalEvent, ModalService } from '../../../core/services/modal.service';
 import { WebhookService } from '../../../core/services/webhook.service';
 import { WebhookModalComponent } from './webhook-modal.component';
@@ -15,9 +15,8 @@ describe('WebhookModalComponent', () => {
   const db: Database = {
     id: '01HGFB9Z5W7ABCDEFGHJKMNPQR',
     name: 'Inspections',
-    content_type: ContentType.Image,
     n_max_queued: 0,
-    config: { create_preview: true, auto_conversion: '' },
+    config: createDefaultDatabaseConfig(),
     housekeeping: { interval: '0', disk_space: '0', max_age: '0' },
     custom_fields: [{ id: 1, name: 'anomaly', type: 'BOOLEAN' }],
   };

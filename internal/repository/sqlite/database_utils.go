@@ -1,61 +1,14 @@
 package sqlite
 
 import (
-	"database/sql"
-	"errors"
 	"fmt"
 	repo "mediahub_oss/internal/repository"
 	"mediahub_oss/internal/shared/customerrors"
 	"strings"
-	"time"
 )
 
-// scanner defines an interface satisfied by both *sql.Row and *sql.Rows
-type scanner interface {
-	Scan(dest ...any) error
-}
-
-// scanDatabaseRow maps an SQL row from the databases table into the repository.Database struct.
-func scanDatabaseRow(s scanner) (repo.Database, error) {
-	var db repo.Database
-	var intervalMs, maxAgeMs, HKLastRun int64 // Intermediate variables for millisecond values
-
-	// Make sure ID is the first scanned column matching the modified Select queries
-	err := s.Scan(
-		&db.ID,
-		&db.Name,
-		&db.ContentType,
-		&intervalMs, // Scan into intermediate variable
-		&db.Housekeeping.DiskSpace,
-		&maxAgeMs, // Scan into intermediate variable
-		&db.Config.CreatePreview,
-		&db.Config.AutoConversion,
-		&db.NMaxQueued,
-		&HKLastRun,
-		&db.Stats.EntryCount,
-		&db.Stats.TotalDiskSpaceBytes,
-		&db.Stats.QueuedCount,
-	)
-
-	if err != nil {
-		if errors.Is(err, sql.ErrNoRows) {
-			return repo.Database{}, customerrors.ErrNotFound
-		}
-		return repo.Database{}, fmt.Errorf("failed to scan row: %w", err)
-	}
-
-	// Convert the scanned milliseconds back to Go's time.Duration (nanoseconds)
-	db.Housekeeping.Interval = time.Duration(intervalMs) * time.Millisecond
-	db.Housekeeping.MaxAge = time.Duration(maxAgeMs) * time.Millisecond
-	if HKLastRun > 0 {
-		db.Housekeeping.LastHkRun = time.UnixMilli(HKLastRun)
-	}
-
-	return db, nil
-}
-
-// BuildDynamicTableSchema generates the CREATE TABLE statement using the database ID.
-func (r *SQLiteRepository) BuildDynamicTableSchema(dbID repo.ULID, contentType string, customFields []repo.CustomFieldDef) (string, error) {
+// BuildDynamicTableSchema generates the unified CREATE TABLE statement using the database ID.
+func (r *SQLiteRepository) BuildDynamicTableSchema(dbID repo.ULID, customFields []repo.CustomFieldDef) (string, error) {
 	if dbID.IsZero() {
 		return "", fmt.Errorf("%w: invalid database id", customerrors.ErrValidation)
 	}
@@ -72,30 +25,19 @@ func (r *SQLiteRepository) BuildDynamicTableSchema(dbID repo.ULID, contentType s
 	sb.WriteString("\tpreview_filesize INTEGER NOT NULL,\n")
 	sb.WriteString("\tfilename TEXT NOT NULL DEFAULT '',\n")
 
-	// 1. Add Status constraint
 	var statusStrs []string
 	for _, s := range r.AllowedStatuses {
 		statusStrs = append(statusStrs, fmt.Sprintf("%d", s))
 	}
-
-	// Join them into a comma-separated list: "0, 1, 2, 3"
 	statusList := strings.Join(statusStrs, ", ")
-	sb.WriteString(fmt.Sprintf("\n\tstatus INTEGER NOT NULL DEFAULT %d CHECK(status IN (%s))", repo.EntryStatusReady, statusList))
+	sb.WriteString(fmt.Sprintf("\n\tstatus INTEGER NOT NULL DEFAULT %d CHECK(status IN (%s)),", repo.EntryStatusReady, statusList))
+	sb.WriteString("\n\tmime_type TEXT NOT NULL,")
+	sb.WriteString(fmt.Sprintf("\n\tmedia_type INTEGER NOT NULL CHECK(media_type IN (%d, %d, %d, %d)),", repo.MediaTypeImage, repo.MediaTypeAudio, repo.MediaTypeVideo, repo.MediaTypeGeneric))
+	sb.WriteString("\n\twidth INTEGER,")
+	sb.WriteString("\n\theight INTEGER,")
+	sb.WriteString("\n\tduration REAL,")
+	sb.WriteString("\n\tchannels INTEGER")
 
-	// 2. Add Media-specific fields dynamically!
-	fields, typeExists := r.MediaFields[contentType]
-	if !typeExists {
-		return "", fmt.Errorf("unsupported content type: %s", contentType)
-	}
-
-	for _, field := range fields {
-		sb.WriteString(fmt.Sprintf(",\n\t%s %s NOT NULL", field.Name, field.SQLiteType))
-	}
-
-	// 3. Add Mime Type constraint
-	sb.WriteString(",\n\tmime_type TEXT NOT NULL")
-
-	// 4. Add User Custom Fields
 	for _, cf := range customFields {
 		switch cf.Type {
 		case repo.CustomFieldTypeText, repo.CustomFieldTypeInteger, repo.CustomFieldTypeReal, repo.CustomFieldTypeBoolean:
@@ -136,6 +78,7 @@ func BuildIndexesSQL(dbID repo.ULID, customFields []repo.CustomFieldDef) []strin
 	sqls = append(sqls, fmt.Sprintf(`CREATE INDEX IF NOT EXISTS "idx_entries_%s_status" ON %s(status);`, idStr, tableName))
 	sqls = append(sqls, fmt.Sprintf(`CREATE INDEX IF NOT EXISTS "idx_entries_%s_created" ON %s(created_at);`, idStr, tableName))
 	sqls = append(sqls, fmt.Sprintf(`CREATE INDEX IF NOT EXISTS "idx_entries_%s_updated" ON %s(updated_at);`, idStr, tableName))
+	sqls = append(sqls, fmt.Sprintf(`CREATE INDEX IF NOT EXISTS "idx_entries_%s_media_type_time" ON %s(media_type, timestamp);`, idStr, tableName))
 
 	for _, cf := range customFields {
 		if cf.IsIndexed {

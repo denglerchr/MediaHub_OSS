@@ -1,9 +1,9 @@
-<app-modal [modalId]="'createDatabaseModal'" [modalTitle]="'Create New Database'">
+<app-modal [modalId]="'createDatabaseModal'" [modalTitle]="'Create New Database'" [size]="'lg'">
   <form [formGroup]="createDbForm" (ngSubmit)="onSubmit()">
     <div class="form-section">
       <h4>Basic Information</h4>
       <div class="form-grid">
-        <div class="form-group" style="grid-column: 1 / -1">
+        <div class="form-group">
           <label for="name" class="form-label">Database Name</label>
           <input
             id="name"
@@ -28,17 +28,7 @@
           </div>
         </div>
 
-        <div class="form-group" style="grid-column: 1 / -1">
-          <label for="content_type" class="form-label">Content Type</label>
-          <select id="content_type" formControlName="content_type" class="form-control">
-            <option value="image">Image</option>
-            <option value="audio">Audio</option>
-            <option value="video">Video</option>
-            <option value="file">Generic File</option>
-          </select>
-        </div>
-
-        <div class="form-group" style="grid-column: 1 / -1">
+        <div class="form-group">
           <label for="n_max_queued" class="form-label">Max Queued Conversions</label>
           <input
             id="n_max_queued"
@@ -73,13 +63,8 @@
     </div>
 
     <div class="form-section">
-      <app-database-media-config
-        [formGroup]="createDbForm"
-        [contentType]="createDbForm.get('content_type')?.value"
-        layout="grid"
-        headingStyle="h4"
-        headingSuffix="Configuration"
-      ></app-database-media-config>
+      <h4>Media Types & Processing</h4>
+      <app-database-media-config [formGroup]="configGroup"></app-database-media-config>
     </div>
 
     <div class="form-section">
@@ -97,7 +82,7 @@
       </div>
       <div formArrayName="custom_fields">
         <div
-          *ngFor="let field of customFields.controls; let i = index; trackBy: trackByIndex"
+          *ngFor="let field of customFields.controls; let i = index; trackBy: trackByControl"
           [formGroupName]="i"
           class="custom-field-row"
         >

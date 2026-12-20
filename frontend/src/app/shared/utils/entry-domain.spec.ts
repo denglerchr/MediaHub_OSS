@@ -1,87 +1,135 @@
-import { ContentType, EntryStatus } from '../../core/models/enums';
+import { createDefaultDatabaseConfig } from '../../core/models/database.model';
+import { EntryStatus, MediaType } from '../../core/models/enums';
 import {
-  CONTENT_TYPE_MEDIA_FIELDS,
+  MEDIA_TYPE_OPTIONS,
   canDeleteEntry,
   canEditEntry,
-  getAutoConversionOptions,
-  getMediaConfigHint,
-  getMediaFieldsForContentType,
+  formatAllowedMediaTypes,
+  formatEntryMediaType,
+  formatMediaDuration,
+  getGenericFileBadgeLabel,
+  getPositiveMediaField,
+  getVisibleMediaFields,
   isEntryBusy,
   isEntryDeleting,
   isEntryError,
   isEntryProcessing,
   isEntryQueued,
   isEntryReady,
-  supportsAutoPreview,
+  isPlayableMediaType,
+  resolveEntryMediaType,
 } from './entry-domain';
 
 describe('entry-domain utilities', () => {
-  describe('CONTENT_TYPE_MEDIA_FIELDS & getMediaFieldsForContentType', () => {
-    it('maps every ContentType to its media metadata fields', () => {
-      expect(CONTENT_TYPE_MEDIA_FIELDS).toEqual({
-        [ContentType.Image]: ['width', 'height'],
-        [ContentType.Audio]: ['duration', 'channels'],
-        [ContentType.Video]: ['width', 'height', 'duration'],
-        [ContentType.File]: [],
+  describe('media fields, labels, and predicates', () => {
+    it('computes visible media fields from allowed types and present entries', () => {
+      const cfg = createDefaultDatabaseConfig({
+        audio: { allowed: false },
+        video: { allowed: false },
       });
 
-      expect(getMediaFieldsForContentType(ContentType.Image)).toEqual(['width', 'height']);
-      expect(getMediaFieldsForContentType('audio')).toEqual(['duration', 'channels']);
-      expect(getMediaFieldsForContentType('video')).toEqual(['width', 'height', 'duration']);
-      expect(getMediaFieldsForContentType('file')).toEqual([]);
-      expect(getMediaFieldsForContentType(undefined)).toEqual([]);
-      expect(getMediaFieldsForContentType('toString')).toEqual([]);
+      expect(getVisibleMediaFields(cfg, [])).toEqual(['width', 'height']);
+      expect(
+        getVisibleMediaFields(cfg, [
+          { media_type: MediaType.Audio, media_fields: { duration: 12, channels: 2 } },
+        ]),
+      ).toEqual(['width', 'height', 'duration', 'channels']);
+      expect(
+        getVisibleMediaFields(
+          createDefaultDatabaseConfig({
+            image: { allowed: false },
+            audio: { allowed: false },
+            video: { allowed: false },
+          }),
+          [],
+        ),
+      ).toEqual([]);
+      expect(
+        getVisibleMediaFields(
+          createDefaultDatabaseConfig({
+            image: { allowed: false },
+            audio: { allowed: false },
+          }),
+          [],
+        ),
+      ).toEqual(['width', 'height', 'duration']);
+    });
+
+    it('exposes canonical media type options and formats allowed types', () => {
+      expect(MEDIA_TYPE_OPTIONS).toEqual([
+        { value: MediaType.Image, label: 'Image' },
+        { value: MediaType.Audio, label: 'Audio' },
+        { value: MediaType.Video, label: 'Video' },
+        { value: MediaType.Generic, label: 'Other files' },
+      ]);
+      expect(formatAllowedMediaTypes(null)).toBe('any');
+      expect(
+        formatAllowedMediaTypes(
+          createDefaultDatabaseConfig({
+            image: { allowed: false },
+            audio: { allowed: false },
+            video: { allowed: false },
+            generic: { allowed: false },
+          }),
+        ),
+      ).toBe('none (read-only)');
+      expect(
+        formatAllowedMediaTypes(
+          createDefaultDatabaseConfig({
+            audio: { allowed: false },
+            video: { allowed: false },
+          }),
+        ),
+      ).toBe('Image, Other files');
+    });
+
+    it('formats entry media type, checks playable types, and filters positive media fields', () => {
+      expect(formatEntryMediaType({ media_type: MediaType.Generic })).toBe('Other files');
+      expect(isPlayableMediaType(MediaType.Image)).toBeTrue();
+      expect(isPlayableMediaType(MediaType.Audio)).toBeTrue();
+      expect(isPlayableMediaType(MediaType.Video)).toBeTrue();
+      expect(isPlayableMediaType(MediaType.Generic)).toBeFalse();
+
+      expect(getPositiveMediaField({ media_fields: { width: 1200, duration: 0 } }, 'width')).toBe(
+        1200,
+      );
+      expect(
+        getPositiveMediaField({ media_fields: { width: 1200, duration: 0 } }, 'duration'),
+      ).toBeNull();
+      expect(getPositiveMediaField(null, 'channels')).toBeNull();
     });
   });
 
-  describe('supportsAutoPreview', () => {
-    it('returns true for image, audio, and video, and false for file/unknown', () => {
-      expect(supportsAutoPreview(ContentType.Image)).toBeTrue();
-      expect(supportsAutoPreview('audio')).toBeTrue();
-      expect(supportsAutoPreview('video')).toBeTrue();
-      expect(supportsAutoPreview(ContentType.File)).toBeFalse();
-      expect(supportsAutoPreview(undefined)).toBeFalse();
-      expect(supportsAutoPreview('other')).toBeFalse();
-    });
-  });
-
-  describe('getAutoConversionOptions & getMediaConfigHint', () => {
-    it('returns expected conversion options per content type', () => {
-      expect(getAutoConversionOptions(ContentType.Image)).toEqual([
-        { value: '', label: 'None' },
-        { value: 'image/jpeg', label: 'JPEG' },
-        { value: 'image/webp', label: 'WebP' },
-        { value: 'image/avif', label: 'AVIF' },
-      ]);
-      expect(getAutoConversionOptions('audio')).toEqual([
-        { value: '', label: 'None' },
-        { value: 'audio/flac', label: 'FLAC' },
-        { value: 'audio/opus', label: 'Opus' },
-      ]);
-      expect(getAutoConversionOptions('video')).toEqual([
-        { value: '', label: 'None' },
-        { value: 'video/mp4', label: 'MP4 (H.264 codec)' },
-        { value: 'video/webm', label: 'WebM (AV1 codec)' },
-      ]);
-      expect(getAutoConversionOptions(ContentType.File)).toEqual([]);
-      expect(getAutoConversionOptions(null)).toEqual([]);
-      expect(getAutoConversionOptions(undefined)).toEqual([]);
-      expect(getAutoConversionOptions('toString')).toEqual([]);
+  describe('resolveEntryMediaType, formatMediaDuration, and getGenericFileBadgeLabel', () => {
+    it('resolves explicit media_type or falls back cleanly to MIME classification', () => {
+      expect(resolveEntryMediaType({ media_type: 'video', mime_type: 'application/pdf' })).toBe(
+        MediaType.Video,
+      );
+      expect(resolveEntryMediaType({ mime_type: 'image/png' })).toBe(MediaType.Image);
+      expect(resolveEntryMediaType({ mime_type: 'image/svg+xml' })).toBe(MediaType.Generic);
+      expect(resolveEntryMediaType({ mime_type: 'audio/mpeg' })).toBe(MediaType.Audio);
+      expect(resolveEntryMediaType({ mime_type: 'application/pdf' })).toBe(MediaType.Generic);
     });
 
-    it('returns video-specific hint for video and generic hint otherwise', () => {
-      expect(getMediaConfigHint(ContentType.Video)).toBe(
-        'Converts uploads to the selected format. Transcoding video files can take significant time.',
+    it('formats durations into M:SS (< 60 min) or H:MM:SS (>= 60 min) truncated to seconds', () => {
+      expect(formatMediaDuration(undefined)).toBe('');
+      expect(formatMediaDuration(null)).toBe('');
+      expect(formatMediaDuration(0)).toBe('');
+      expect(formatMediaDuration(5)).toBe('0:05');
+      expect(formatMediaDuration(142.9)).toBe('2:22');
+      expect(formatMediaDuration(3599.9)).toBe('59:59');
+      expect(formatMediaDuration(7920)).toBe('2:12:00');
+    });
+
+    it('derives uppercase generic file labels from filename, MIME map, or fallback', () => {
+      expect(getGenericFileBadgeLabel({ filename: 'archive.zip', mime_type: '' })).toBe('ZIP');
+      expect(getGenericFileBadgeLabel({ filename: 'report.pdf', mime_type: 'application/pdf' })).toBe(
+        'PDF',
       );
-      expect(getMediaConfigHint('video')).toBe(
-        'Converts uploads to the selected format. Transcoding video files can take significant time.',
-      );
-      expect(getMediaConfigHint(ContentType.Image)).toBe(
-        'Converts uploads to the selected format.',
-      );
-      expect(getMediaConfigHint('audio')).toBe('Converts uploads to the selected format.');
-      expect(getMediaConfigHint(null)).toBe('Converts uploads to the selected format.');
-      expect(getMediaConfigHint(undefined)).toBe('Converts uploads to the selected format.');
+      expect(getGenericFileBadgeLabel({ filename: '', mime_type: 'application/pdf' })).toBe('PDF');
+      expect(
+        getGenericFileBadgeLabel({ filename: 'noext', mime_type: 'application/octet-stream' }),
+      ).toBe('FILE');
     });
   });
 

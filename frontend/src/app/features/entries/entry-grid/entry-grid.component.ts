@@ -20,7 +20,7 @@ import { Entry } from '../../../core/models';
 import { EntryService } from '../../../core/services/entry.service';
 import { CommonModule } from '@angular/common';
 import { EntryThumbnailComponent } from '../entry-thumbnail/entry-thumbnail.component';
-import { fromEvent, Subject, Subscription } from 'rxjs';
+import { fromEvent, Subject } from 'rxjs';
 import { debounceTime } from 'rxjs/operators';
 
 export interface DateGroup {
@@ -54,11 +54,14 @@ export class EntryGridComponent implements OnInit, OnChanges, AfterViewInit, OnD
   public dateGroups: DateGroup[] = [];
   public aspectRatios = new Map<number, number>();
   private previewUrls = new Map<number, string>();
+  private entryGroupMap = new Map<number, { group: DateGroup; entry: Entry }>();
+  private pendingGroups = new Set<DateGroup>();
+  private aspectRafId: number | null = null;
+  private initMeasureScheduled = false;
   private _maxRowAspectRatio = 8;
 
   private resizeObserver: ResizeObserver | null = null;
   private resizeEvents$ = new Subject<void>();
-  private resizeSub: Subscription | null = null;
   private readonly destroyRef = inject(DestroyRef);
 
   constructor(
@@ -89,7 +92,7 @@ export class EntryGridComponent implements OnInit, OnChanges, AfterViewInit, OnD
         });
         this.resizeObserver.observe(this.el.nativeElement);
       } else if (typeof window !== 'undefined') {
-        this.resizeSub = fromEvent(window, 'resize')
+        fromEvent(window, 'resize')
           .pipe(debounceTime(50), takeUntilDestroyed(this.destroyRef))
           .subscribe(() => {
             this.handleResize();
@@ -97,11 +100,17 @@ export class EntryGridComponent implements OnInit, OnChanges, AfterViewInit, OnD
       }
     });
 
-    this.updateContainerWidth();
-    // FE-027: the element is in the DOM now — the real width (and therefore the
-    // real wrap threshold) may differ from the ngOnInit guess.
-    this.recalculateGroupAspectRatios();
-    this.cdr.markForCheck();
+    // FE-027: measure real container width after the initial CD pass to avoid NG0100.
+    this.initMeasureScheduled = true;
+    Promise.resolve().then(() => {
+      if (!this.initMeasureScheduled) {
+        return;
+      }
+      this.initMeasureScheduled = false;
+      this.updateContainerWidth();
+      this.recalculateGroupAspectRatios();
+      this.cdr.markForCheck();
+    });
   }
 
   ngOnChanges(changes: SimpleChanges): void {
@@ -128,7 +137,12 @@ export class EntryGridComponent implements OnInit, OnChanges, AfterViewInit, OnD
       this.previewUrls.clear();
       if (this.dbId && this.entries) {
         for (const entry of this.entries) {
-          this.previewUrls.set(entry.id, this.entryService.getEntryPreviewUrl(this.dbId, entry.id));
+          this.previewUrls.set(
+            entry.id,
+            entry.preview_filesize === 0
+              ? ''
+              : this.entryService.getEntryPreviewUrl(this.dbId, entry.id),
+          );
         }
       }
       this.groupEntries();
@@ -181,6 +195,12 @@ export class EntryGridComponent implements OnInit, OnChanges, AfterViewInit, OnD
       aspectRatio: 1.0,
       isLarge: false,
     }));
+    this.entryGroupMap.clear();
+    for (const group of this.dateGroups) {
+      for (const entry of group.entries) {
+        this.entryGroupMap.set(entry.id, { group, entry });
+      }
+    }
   }
 
   // FE-027: precompute the per-group layout metrics (sum of entry aspect ratios and
@@ -202,7 +222,7 @@ export class EntryGridComponent implements OnInit, OnChanges, AfterViewInit, OnD
   }
 
   public getPreviewUrl(entry: Entry): string {
-    if (!this.dbId) return '';
+    if (!this.dbId || entry.preview_filesize === 0) return '';
     const cached = this.previewUrls.get(entry.id);
     if (cached !== undefined) {
       return cached;
@@ -244,10 +264,6 @@ export class EntryGridComponent implements OnInit, OnChanges, AfterViewInit, OnD
     return this.selectedIds.has(entry.id);
   }
 
-  public getEntryTitle(entry: Entry): string {
-    return entry.filename || `ID: ${entry.id}`;
-  }
-
   public getAspectRatio(entry: Entry): number {
     // 1. Check if we have dynamically loaded aspect ratio
     if (this.aspectRatios.has(entry.id)) {
@@ -271,27 +287,35 @@ export class EntryGridComponent implements OnInit, OnChanges, AfterViewInit, OnD
 
   public onAspectLoaded(entryId: number, ar: number): void {
     const clamped = this.clampAspectRatio(ar);
-    let owningGroup: DateGroup | undefined;
-    let owningEntry: Entry | undefined;
-    for (const group of this.dateGroups) {
-      const found = group.entries.find((e) => e.id === entryId);
-      if (found) {
-        owningGroup = group;
-        owningEntry = found;
-        break;
-      }
-    }
-
-    const current = owningEntry ? this.getAspectRatio(owningEntry) : this.aspectRatios.get(entryId);
-    if (current !== undefined && Math.abs(current - clamped) <= 0.001) {
+    const meta = this.entryGroupMap.get(entryId);
+    const hasMetadataDims =
+      (meta?.entry.media_fields?.width ?? 0) > 0 && (meta?.entry.media_fields?.height ?? 0) > 0;
+    const current = meta ? this.getAspectRatio(meta.entry) : this.aspectRatios.get(entryId);
+    const tolerance = hasMetadataDims ? 0.03 : 0.001;
+    if (current !== undefined && Math.abs(current - clamped) <= tolerance) {
       return;
     }
 
     this.aspectRatios.set(entryId, clamped);
-    if (owningGroup) {
-      this.recalculateGroupAspectRatio(owningGroup);
+    if (meta) {
+      this.pendingGroups.add(meta.group);
     }
-    this.cdr.markForCheck();
+    if (this.aspectRafId === null && typeof requestAnimationFrame === 'function') {
+      this.aspectRafId = requestAnimationFrame(() => {
+        this.aspectRafId = null;
+        for (const group of this.pendingGroups) {
+          this.recalculateGroupAspectRatio(group);
+        }
+        this.pendingGroups.clear();
+        this.cdr.markForCheck();
+      });
+    } else if (typeof requestAnimationFrame !== 'function') {
+      for (const group of this.pendingGroups) {
+        this.recalculateGroupAspectRatio(group);
+      }
+      this.pendingGroups.clear();
+      this.cdr.markForCheck();
+    }
   }
 
   private handleResize(): void {
@@ -317,7 +341,7 @@ export class EntryGridComponent implements OnInit, OnChanges, AfterViewInit, OnD
     }
     if (width <= 0) {
       const isSidebarShown =
-        window.location.pathname === '/dashboard' || window.location.pathname === '/';
+        window.location.pathname.startsWith('/dashboard') || window.location.pathname === '/';
       const sidebarWidth = isSidebarShown ? 260 : 0;
       const padding = 48;
       width = window.innerWidth - sidebarWidth - padding;
@@ -327,14 +351,16 @@ export class EntryGridComponent implements OnInit, OnChanges, AfterViewInit, OnD
   }
 
   ngOnDestroy(): void {
+    this.initMeasureScheduled = false;
+    if (this.aspectRafId !== null && typeof cancelAnimationFrame === 'function') {
+      cancelAnimationFrame(this.aspectRafId);
+      this.aspectRafId = null;
+    }
+    this.pendingGroups.clear();
     this.resizeEvents$.complete();
     if (this.resizeObserver) {
       this.resizeObserver.disconnect();
       this.resizeObserver = null;
-    }
-    if (this.resizeSub) {
-      this.resizeSub.unsubscribe();
-      this.resizeSub = null;
     }
   }
 }

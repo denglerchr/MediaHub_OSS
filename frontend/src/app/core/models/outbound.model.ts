@@ -106,7 +106,6 @@ export interface SyncTestResult {
   remote_database_name: string;
   remote_version?: string;
   can_create: boolean;
-  content_type_match: boolean;
   warnings: string[];
   error: string;
 }

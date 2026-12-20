@@ -1,0 +1,121 @@
+:host {
+  display: block;
+}
+
+.media-policy-list {
+  display: flex;
+  flex-direction: column;
+  gap: 0.875rem;
+}
+
+.media-policy-card {
+  border: 1px solid var(--border-color-light);
+  border-radius: 0.5rem;
+  background-color: var(--input-bg);
+  padding: 0.9rem 1.1rem;
+  transition:
+    border-color 0.2s ease,
+    opacity 0.2s ease;
+}
+
+.media-policy-card.is-blocked {
+  border-color: var(--border-color);
+  opacity: 0.78;
+}
+
+.policy-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+  flex-wrap: wrap;
+}
+
+.policy-identity {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  min-width: 0;
+}
+
+.policy-icon-badge {
+  width: 2.25rem;
+  height: 2.25rem;
+  border-radius: 0.5rem;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.policy-icon-badge svg {
+  width: 1.2rem;
+  height: 1.2rem;
+}
+
+.badge-image {
+  background-color: rgba(66, 153, 225, 0.16);
+  color: #63b3ed;
+}
+
+.badge-audio {
+  background-color: rgba(72, 187, 120, 0.16);
+  color: #48bb78;
+}
+
+.badge-video {
+  background-color: rgba(237, 137, 54, 0.16);
+  color: #ed8936;
+}
+
+.badge-generic {
+  background-color: rgba(160, 174, 192, 0.16);
+  color: var(--text-muted);
+}
+
+.policy-title-group {
+  display: flex;
+  flex-direction: column;
+  gap: 0.15rem;
+  min-width: 0;
+}
+
+.policy-title {
+  font-weight: 600;
+  color: var(--text-primary);
+  font-size: 0.95rem;
+}
+
+.policy-formats {
+  font-size: 0.8rem;
+  color: var(--text-muted);
+}
+
+.processing-bar {
+  margin-top: 0.9rem;
+  padding-top: 0.9rem;
+  border-top: 1px solid var(--border-color);
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
+  gap: 1.25rem;
+}
+
+.processing-bar .form-group {
+  margin-bottom: 0;
+}
+
+.policy-note {
+  margin: 0.7rem 0 0 0;
+  padding-top: 0.65rem;
+  border-top: 1px dashed var(--border-color);
+  font-size: 0.82rem;
+}
+
+.all-blocked-banner {
+  padding: 0.75rem 1rem;
+  border-radius: 0.5rem;
+  border: 1px solid rgba(237, 137, 54, 0.45);
+  background-color: rgba(237, 137, 54, 0.1);
+  color: var(--text-warning);
+  font-size: 0.875rem;
+}

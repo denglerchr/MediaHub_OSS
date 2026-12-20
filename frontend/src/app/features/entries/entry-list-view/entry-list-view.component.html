@@ -4,11 +4,7 @@
       <tr>
         <th class="select-col"></th>
 
-        <th
-          *ngFor="let col of tableColumns; trackBy: trackByColumn"
-          [class.actions-col]="col === 'actions'"
-          [class.preview-col]="col === 'Preview'"
-        >
+        <th *ngFor="let col of tableColumns; trackBy: trackByColumn" [class.preview-col]="col === 'Preview'">
           {{ col }}
         </th>
       </tr>
@@ -81,8 +77,19 @@
               {{ entry.filename || 'N/A' }}
             </ng-container>
 
+            <ng-container *ngSwitchCase="'media_type'">
+              <span class="media-type-badge">{{ formatEntryMediaType(entry) }}</span>
+            </ng-container>
+
             <ng-container *ngSwitchCase="'mime_type'">
-              {{ entry.mime_type || (isEntryQueued(entry) ? 'Queued...' : 'Processing...') }}
+              {{
+                entry.mime_type ||
+                  (isEntryQueued(entry)
+                    ? 'Queued...'
+                    : isEntryProcessing(entry)
+                      ? 'Processing...'
+                      : 'Unknown')
+              }}
             </ng-container>
 
             <ng-container *ngSwitchCase="'filesize'">
@@ -96,21 +103,21 @@
             </ng-container>
 
             <ng-container *ngSwitchCase="'width'">
-              {{ entry.media_fields?.width }}
+              {{ getPositiveMediaField(entry, 'width') }}
             </ng-container>
 
             <ng-container *ngSwitchCase="'height'">
-              {{ entry.media_fields?.height }}
+              {{ getPositiveMediaField(entry, 'height') }}
             </ng-container>
 
             <ng-container *ngSwitchCase="'channels'">
-              {{ entry.media_fields?.channels }}
+              {{ getPositiveMediaField(entry, 'channels') }}
             </ng-container>
 
             <ng-container *ngSwitchCase="'duration'">
-              <ng-container *ngIf="entry.media_fields?.duration !== undefined">
-                {{ entry.media_fields?.duration | number: '1.1-2' }}s
-              </ng-container>
+              @if (getPositiveMediaField(entry, 'duration'); as duration) {
+                {{ duration | number: '1.1-2' }}s
+              }
             </ng-container>
 
             <ng-container *ngSwitchDefault>

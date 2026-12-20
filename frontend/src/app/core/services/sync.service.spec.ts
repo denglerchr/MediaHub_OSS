@@ -165,7 +165,6 @@ describe('SyncService', () => {
       latency_ms: 14,
       remote_database_name: 'Central',
       can_create: true,
-      content_type_match: true,
       warnings: [],
       error: '',
     });

@@ -27,7 +27,6 @@ func (r *SQLiteRepository) buildOutboundDialect() sqlutil.OutboundDialect {
 		},
 		SearchDialect: sqlutil.SearchDialect{
 			CustomFieldsPrefix: customFieldsPrefix,
-			MediaFieldAllowed:  r.isAllowedMediaField,
 			FormatOperator: func(op string) string {
 				upper := strings.ToUpper(op)
 				if upper == "ILIKE" {

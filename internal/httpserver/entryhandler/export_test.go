@@ -102,15 +102,15 @@ type mockImportMediaConverter struct {
 	media.MediaConverter
 }
 
-func (m *mockImportMediaConverter) ReadMediaFieldsFromFile(ctx context.Context, filePath string, contentType string) (map[string]any, error) {
-	return map[string]any{"width": 1920, "height": 1080}, nil
+func (m *mockImportMediaConverter) ReadMediaFieldsFromFile(ctx context.Context, filePath string, mediaType repo.MediaType) (repo.MediaFields, error) {
+	return repo.MediaFields{Width: 1920, Height: 1080}, nil
 }
 
 func TestExportEntries_IncludesMediaSpecificColumns(t *testing.T) {
 	mockDB := repo.Database{
-		ID:          ulid.MustParse("01HGFB9Z5W7ABCDEFGHJKMNPQR"),
-		Name:        "TestImageDB",
-		ContentType: "image",
+		ID:     ulid.MustParse("01HGFB9Z5W7ABCDEFGHJKMNPQR"),
+		Name:   "TestImageDB",
+		Config: repo.DefaultDatabaseConfig(),
 		CustomFields: []repo.CustomFieldDef{
 			{Name: "photographer", Type: repo.CustomFieldTypeText},
 			{Name: "rating", Type: repo.CustomFieldTypeInteger},
@@ -123,11 +123,12 @@ func TestExportEntries_IncludesMediaSpecificColumns(t *testing.T) {
 		Timestamp:   time.Date(2026, 1, 15, 10, 0, 0, 0, time.UTC),
 		Size:        10240,
 		PreviewSize: 512,
+		MediaType:   repo.MediaTypeImage,
 		MimeType:    "image/jpeg",
 		Status:      0,
-		MediaFields: map[string]any{
-			"width":  1920,
-			"height": 1080,
+		MediaFields: repo.MediaFields{
+			Width:  1920,
+			Height: 1080,
 		},
 		CustomFields: map[string]any{
 			"photographer": "John Doe",
@@ -197,8 +198,8 @@ func TestExportEntries_IncludesMediaSpecificColumns(t *testing.T) {
 		t.Fatalf("expected at least 2 rows (header + 1 entry), got %d", len(rows))
 	}
 
-	// Verify Header: id, filename, timestamp, filesize, previewsize, mime_type, status, width, height, photographer, rating
-	expectedHeader := []string{"id", "filename", "timestamp", "filesize", "previewsize", "mime_type", "status", "width", "height", "photographer", "rating"}
+	// Verify unified Header
+	expectedHeader := []string{"id", "filename", "timestamp", "filesize", "previewsize", "mime_type", "media_type", "status", "width", "height", "duration", "channels", "photographer", "rating"}
 	header := rows[0]
 	if len(header) != len(expectedHeader) {
 		t.Fatalf("header length mismatch: expected %d, got %d. Header: %v", len(expectedHeader), len(header), header)
@@ -209,8 +210,8 @@ func TestExportEntries_IncludesMediaSpecificColumns(t *testing.T) {
 		}
 	}
 
-	// Verify Row: 101, photo1.jpg, 2026-01-15T10:00:00Z, 10240, 512, image/jpeg, 0, 1920, 1080, John Doe, 5
-	expectedRow := []string{"101", "photo1.jpg", "2026-01-15T10:00:00Z", "10240", "512", "image/jpeg", "0", "1920", "1080", "John Doe", "5"}
+	// Verify Row: 101, photo1.jpg, 2026-01-15T10:00:00Z, 10240, 512, image/jpeg, image, 0, 1920, 1080, , , John Doe, 5
+	expectedRow := []string{"101", "photo1.jpg", "2026-01-15T10:00:00Z", "10240", "512", "image/jpeg", "image", "0", "1920", "1080", "", "", "John Doe", "5"}
 	row := rows[1]
 	if len(row) != len(expectedRow) {
 		t.Fatalf("row length mismatch: expected %d, got %d. Row: %v", len(expectedRow), len(row), row)
@@ -225,9 +226,9 @@ func TestExportEntries_IncludesMediaSpecificColumns(t *testing.T) {
 
 func TestImportEntries_DiskSpooledMultipartFile(t *testing.T) {
 	mockDB := repo.Database{
-		ID:          ulid.MustParse("01HGFB9Z5W7ABCDEFGHJKMNPQR"),
-		Name:        "TestImageDB",
-		ContentType: "image",
+		ID:     ulid.MustParse("01HGFB9Z5W7ABCDEFGHJKMNPQR"),
+		Name:   "TestImageDB",
+		Config: repo.DefaultDatabaseConfig(),
 		CustomFields: []repo.CustomFieldDef{
 			{Name: "photographer", Type: repo.CustomFieldTypeText},
 		},

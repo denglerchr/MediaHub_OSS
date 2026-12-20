@@ -234,11 +234,6 @@ export class AdminUserListComponent implements OnInit, OnDestroy {
   setListTab(tab: 'standard' | 'service' | 'oidc'): void {
     this.activeListTab = tab;
     this.clearSelection();
-    this.authService.currentUser$?.pipe(takeUntilDestroyed(this.destroyRef)).subscribe(() => {
-      this.updateIsSelectedCurrentUser();
-      this.cdr.markForCheck();
-    });
-
     this.loadData();
   }
 
@@ -531,14 +526,21 @@ export class AdminUserListComponent implements OnInit, OnDestroy {
             this.notificationService.showSuccess(
               `User ${savedUser.username} updated successfully!`,
             );
+            if (!savedUser.is_admin) {
+              this.authService
+                .fetchCurrentUser()
+                .pipe(
+                  take(1),
+                  catchError(() => of(null)),
+                  finalize(() => this.router.navigate(['/dashboard'])),
+                )
+                .subscribe();
+              return;
+            }
             this.authService
               .fetchCurrentUser()
               .pipe(takeUntilDestroyed(this.destroyRef))
               .subscribe();
-            if (!savedUser.is_admin) {
-              this.router.navigate(['/dashboard']);
-              return;
-            }
             if (this.selectedUser?.id === editedUserId) {
               this.selectedUser = savedUser;
               this.updateIsSelectedCurrentUser();

@@ -87,18 +87,19 @@ type PaginationPayload struct {
 
 // Returned in case of sync file handling or entry requests
 type EntryResponse struct {
-	DatabaseID   string         `json:"database_id"`
-	EntryID      int64          `json:"id"`
-	FileName     string         `json:"filename"`
-	Size         uint64         `json:"filesize"`
-	PreviewSize  uint64         `json:"preview_filesize"`
-	Status       string         `json:"status"`
-	Timestamp    int64          `json:"timestamp"`
-	CreatedAt    int64          `json:"created_at"`
-	UpdatedAt    int64          `json:"updated_at"`
-	MimeType     string         `json:"mime_type"`
-	MediaFields  map[string]any `json:"media_fields"`
-	CustomFields map[string]any `json:"custom_fields"`
+	DatabaseID   string                 `json:"database_id"`
+	EntryID      int64                  `json:"id"`
+	FileName     string                 `json:"filename"`
+	Size         uint64                 `json:"filesize"`
+	PreviewSize  uint64                 `json:"preview_filesize"`
+	Status       string                 `json:"status"`
+	Timestamp    int64                  `json:"timestamp"`
+	CreatedAt    int64                  `json:"created_at"`
+	UpdatedAt    int64                  `json:"updated_at"`
+	MediaType    string                 `json:"media_type"`
+	MimeType     string                 `json:"mime_type"`
+	MediaFields  repository.MediaFields `json:"media_fields"`
+	CustomFields map[string]any         `json:"custom_fields"`
 }
 
 // Returned in case of async file handling
@@ -109,6 +110,7 @@ type PartialEntryResponse struct {
 	Timestamp    int64          `json:"timestamp"`
 	CreatedAt    int64          `json:"created_at"`
 	UpdatedAt    int64          `json:"updated_at"`
+	MediaType    string         `json:"media_type"`
 	MimeType     string         `json:"mime_type"`
 	CustomFields map[string]any `json:"custom_fields"`
 }

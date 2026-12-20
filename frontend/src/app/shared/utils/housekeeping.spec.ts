@@ -38,6 +38,8 @@ describe('housekeeping utilities', () => {
       expect(parseHousekeepingString('1024K', 'size')).toEqual({ value: 1, unit: 'M' });
       expect(parseHousekeepingString('512B', 'size')).toEqual({ value: 512, unit: 'B' });
       expect(parseHousekeepingString('2TB', 'size')).toEqual({ value: 2, unit: 'T' });
+      expect(parseHousekeepingString('512', 'size')).toEqual({ value: 512, unit: 'B' });
+      expect(parseHousekeepingString('1024', 'size')).toEqual({ value: 1, unit: 'K' });
     });
 
     it('returns null for unparseable strings or positive sub-unit values that round to zero', () => {

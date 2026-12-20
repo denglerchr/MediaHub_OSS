@@ -153,7 +153,6 @@
       <div class="form-group">
         <span class="form-label">Event Filter (Optional)</span>
         <app-filter-group-editor
-          [contentType]="db.content_type"
           [customFields]="db.custom_fields"
           [initialFilter]="initialFilter()"
           emptyHint="No filter set — webhook fires for all entries matching the selected events."

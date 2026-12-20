@@ -199,8 +199,13 @@ func TestParseInitConfig_CreatePreview(t *testing.T) {
 	tomlData := `
 [[database]]
 name = "ImageDB"
-content_type = "image"
-config = { create_preview = true, auto_conversion = "jpeg" }
+
+[database.config.image]
+create_preview = true
+auto_conversion = "jpeg"
+
+[database.config.audio]
+allowed = false
 `
 	if err := os.WriteFile(configFile, []byte(tomlData), 0644); err != nil {
 		t.Fatalf("failed to write test toml: %v", err)
@@ -215,8 +220,32 @@ config = { create_preview = true, auto_conversion = "jpeg" }
 		t.Fatalf("expected 1 database, got %d", len(cfg.Databases))
 	}
 
-	if !cfg.Databases[0].Config.CreatePreview {
-		t.Errorf("expected CreatePreview to be true, got false")
+	repoCfg, err := cfg.Databases[0].Config.ToRepoConfig()
+	if err != nil {
+		t.Fatalf("ToRepoConfig failed: %v", err)
+	}
+	if !repoCfg.Image.Allowed || !repoCfg.Image.CreatePreview || repoCfg.Image.AutoConversion != "image/jpeg" {
+		t.Errorf("unexpected Image config: %+v", repoCfg.Image)
+	}
+	if repoCfg.Audio.Allowed || !repoCfg.Video.Allowed || !repoCfg.Generic.Allowed {
+		t.Errorf("unexpected default/override config: audio=%+v video=%+v generic=%+v", repoCfg.Audio, repoCfg.Video, repoCfg.Generic)
+	}
+
+	// Unknown TOML key (e.g. legacy content_type) is rejected by ParseInitConfig
+	badTOML := filepath.Join(tmpDir, "init_bad_key.toml")
+	if err := os.WriteFile(badTOML, []byte("[[database]]\nname = \"Bad\"\ncontent_type = \"image\"\n"), 0644); err != nil {
+		t.Fatalf("failed to write bad toml: %v", err)
+	}
+	if _, err := initconfig.ParseInitConfig(badTOML); err == nil {
+		t.Errorf("expected ParseInitConfig to reject unknown TOML key content_type")
+	}
+
+	// Cross-type auto_conversion rejected by ToRepoConfig
+	badConvCfg := initconfig.InitDatabaseConfig{
+		Image: initconfig.InitMediaTypeConfig{AutoConversion: "audio/mpeg"},
+	}
+	if _, err := badConvCfg.ToRepoConfig(); err == nil {
+		t.Errorf("expected ToRepoConfig to reject audio/mpeg on image")
 	}
 }
 
@@ -425,7 +454,6 @@ func TestApply_CustomFieldValidation(t *testing.T) {
 			Databases: []initconfig.InitDatabase{
 				{
 					Name:         "InvalidTypeDB",
-					ContentType:  "image",
 					Housekeeping: validHK,
 					CustomFields: []initconfig.InitCustomField{
 						{Name: "bad_field", Type: "NOT_A_TYPE"},
@@ -444,13 +472,12 @@ func TestApply_CustomFieldValidation(t *testing.T) {
 	})
 
 	t.Run("rejects database with reserved or empty custom field name", func(t *testing.T) {
-		for _, reservedName := range []string{"id", "status", "timestamp", "ID", "  ", ""} {
+		for _, reservedName := range []string{"id", "status", "timestamp", "media_type", "ID", "  ", ""} {
 			repo := newMockRepo()
 			cfg := initconfig.InitConfig{
 				Databases: []initconfig.InitDatabase{
 					{
 						Name:         "ReservedFieldDB",
-						ContentType:  "image",
 						Housekeeping: validHK,
 						CustomFields: []initconfig.InitCustomField{
 							{Name: reservedName, Type: "TEXT"},
@@ -522,7 +549,7 @@ func TestApply_DistributedLockAndDatabaseExistsRecovery(t *testing.T) {
 
 		cfg := initconfig.InitConfig{
 			Databases: []initconfig.InitDatabase{
-				{Name: "SharedDB", ContentType: "file", Housekeeping: validHK},
+				{Name: "SharedDB", Housekeeping: validHK},
 			},
 			Users: []initconfig.InitUser{
 				{
@@ -636,7 +663,7 @@ func TestApply_DistributedLockAndDatabaseExistsRecovery(t *testing.T) {
 
 		cfg := initconfig.InitConfig{
 			Databases: []initconfig.InitDatabase{
-				{Name: "RacedDB", ContentType: "file", Housekeeping: validHK},
+				{Name: "RacedDB", Housekeeping: validHK},
 			},
 			Users: []initconfig.InitUser{
 				{

@@ -1,6 +1,6 @@
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { of } from 'rxjs';
-import { ContentType, Database, DatabaseWebhook } from '../../../core/models';
+import { createDefaultDatabaseConfig, Database, DatabaseWebhook } from '../../../core/models';
 import { ModalService } from '../../../core/services/modal.service';
 import { NotificationService } from '../../../core/services/notification.service';
 import { WebhookService } from '../../../core/services/webhook.service';
@@ -16,9 +16,8 @@ describe('DatabaseWebhooksSectionComponent', () => {
   const db: Database = {
     id: 'db1',
     name: 'Images',
-    content_type: ContentType.Image,
     n_max_queued: 0,
-    config: {},
+    config: createDefaultDatabaseConfig(),
     housekeeping: { interval: '0', disk_space: '0', max_age: '0' },
     custom_fields: [],
   };

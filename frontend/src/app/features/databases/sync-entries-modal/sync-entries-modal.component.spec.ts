@@ -1,6 +1,6 @@
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { Subject, of, throwError } from 'rxjs';
-import { ContentType, Database, DatabaseSync } from '../../../core/models';
+import { createDefaultDatabaseConfig, Database, DatabaseSync } from '../../../core/models';
 import { ModalEvent, ModalService } from '../../../core/services/modal.service';
 import { SyncService } from '../../../core/services/sync.service';
 import { SyncEntriesModalComponent } from './sync-entries-modal.component';
@@ -15,9 +15,8 @@ describe('SyncEntriesModalComponent', () => {
   const db: Database = {
     id: 'db1',
     name: 'EdgeDB',
-    content_type: ContentType.Image,
     n_max_queued: 0,
-    config: {},
+    config: createDefaultDatabaseConfig(),
     housekeeping: { interval: '0', disk_space: '0', max_age: '0' },
     custom_fields: [],
   };

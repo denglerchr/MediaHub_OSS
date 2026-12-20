@@ -8,7 +8,14 @@ import { EntryService } from '../../../core/services/entry.service';
 import { AuthService } from '../../../core/services/auth.service';
 import { ModalService } from '../../../core/services/modal.service';
 import { SecureImageDirective } from '../../../shared/directives/secure-image.directive';
-import { ContentType, Database, Entry, User } from '../../../core/models';
+import {
+  ALL_MEDIA_TYPES,
+  createDefaultDatabaseConfig,
+  Database,
+  Entry,
+  MediaType,
+  User,
+} from '../../../core/models';
 
 describe('OverviewPageComponent', () => {
   let fixture: ComponentFixture<OverviewPageComponent>;
@@ -22,26 +29,33 @@ describe('OverviewPageComponent', () => {
   const makeDb = (
     id: string,
     name: string,
-    contentType: ContentType,
     entryCount = 0,
-  ): Database => ({
-    id,
-    name,
-    content_type: contentType,
-    n_max_queued: 10,
-    config: { create_preview: true, auto_conversion: '' },
-    housekeeping: {
-      interval: '24h',
-      disk_space: '',
-      max_age: '',
-    },
-    custom_fields: [],
-    stats: {
-      entry_count: entryCount,
-      total_disk_space_bytes: entryCount * 1024,
-      queued_count: 0,
-    },
-  });
+    allowedTypes: readonly MediaType[] = ALL_MEDIA_TYPES,
+  ): Database => {
+    const config = createDefaultDatabaseConfig({
+      image: { allowed: allowedTypes.includes(MediaType.Image) },
+      audio: { allowed: allowedTypes.includes(MediaType.Audio) },
+      video: { allowed: allowedTypes.includes(MediaType.Video) },
+      generic: { allowed: allowedTypes.includes(MediaType.Generic) },
+    });
+    return {
+      id,
+      name,
+      n_max_queued: 10,
+      config,
+      housekeeping: {
+        interval: '24h',
+        disk_space: '',
+        max_age: '',
+      },
+      custom_fields: [],
+      stats: {
+        entry_count: entryCount,
+        total_disk_space_bytes: entryCount * 1024,
+        queued_count: 0,
+      },
+    };
+  };
 
   const makeEntry = (id: number, createdAt: number, previewFilesize = 512): Entry =>
     ({
@@ -136,24 +150,21 @@ describe('OverviewPageComponent', () => {
     createComponent();
     expect(fixture.nativeElement.querySelector('.sort-control')).toBeNull();
 
-    databases$.next([makeDb('db1', 'Alpha', ContentType.Image)]);
+    databases$.next([makeDb('db1', 'Alpha')]);
     fixture.detectChanges();
     expect(fixture.nativeElement.querySelector('.sort-control')).toBeNull();
 
-    databases$.next([
-      makeDb('db1', 'Alpha', ContentType.Image),
-      makeDb('db2', 'Beta', ContentType.Video),
-    ]);
+    databases$.next([makeDb('db1', 'Alpha'), makeDb('db2', 'Beta')]);
     fixture.detectChanges();
     expect(fixture.nativeElement.querySelector('.sort-control')).not.toBeNull();
   });
 
   it('defaults to case-insensitive alphabetical sorting with deterministic tie-breaking', () => {
     databases$.next([
-      makeDb('id-z', 'zeta', ContentType.File),
-      makeDb('id-b', 'Beta', ContentType.Audio),
-      makeDb('id-a2', 'alpha', ContentType.Video),
-      makeDb('id-a1', 'alpha', ContentType.Image),
+      makeDb('id-z', 'zeta'),
+      makeDb('id-b', 'Beta'),
+      makeDb('id-a2', 'alpha'),
+      makeDb('id-a1', 'alpha'),
     ]);
     createComponent();
 
@@ -162,26 +173,29 @@ describe('OverviewPageComponent', () => {
     expect(cardTitles()).toEqual(['alpha', 'alpha', 'Beta', 'zeta']);
   });
 
-  it('sorts by media type (image -> video -> audio -> file) then name and persists choice', () => {
+  it('renders config-derived media badges and persists latest sort selection', () => {
     databases$.next([
-      makeDb('f1', 'Docs', ContentType.File),
-      makeDb('a1', 'Podcasts', ContentType.Audio),
-      makeDb('v1', 'Clips', ContentType.Video),
-      makeDb('i2', 'Zebra Shots', ContentType.Image),
-      makeDb('i1', 'Alpha Shots', ContentType.Image),
+      makeDb('all', 'Unified', 0, ALL_MEDIA_TYPES),
+      makeDb('img', 'Shots', 0, [MediaType.Image]),
+      makeDb('mix', 'Clips', 0, [MediaType.Image, MediaType.Video]),
+      makeDb('ro', 'Locked', 0, []),
     ]);
     createComponent();
+
+    expect(component.dbMetaById['all'].badge).toBe('All Media');
+    expect(component.dbMetaById['img'].badge).toBe('Image');
+    expect(component.dbMetaById['mix'].badge).toBe('Image · Video');
+    expect(component.dbMetaById['ro'].badge).toBe('Read-only');
 
     const select = fixture.nativeElement.querySelector('select.sort-select') as HTMLSelectElement;
     expect(select).toBeTruthy();
 
-    select.value = 'type';
+    select.value = 'latest';
     select.dispatchEvent(new Event('change'));
     fixture.detectChanges();
 
-    expect(component.sortMode).toBe('type');
-    expect(localStorage.getItem(OVERVIEW_SORT_STORAGE_KEY)).toBe('type');
-    expect(cardTitles()).toEqual(['Alpha Shots', 'Zebra Shots', 'Clips', 'Podcasts', 'Docs']);
+    expect(component.sortMode).toBe('latest');
+    expect(localStorage.getItem(OVERVIEW_SORT_STORAGE_KEY)).toBe('latest');
   });
 
   it('queries searchEntries by created_at desc and places empty/unviewable DBs last in latest mode', () => {
@@ -195,11 +209,11 @@ describe('OverviewPageComponent', () => {
     });
 
     databases$.next([
-      makeDb('db-empty-z', 'Zebra Empty', ContentType.Image, 0),
-      makeDb('db-older', 'Older DB', ContentType.Image, 3),
-      makeDb('db-restricted', 'Alpha Restricted', ContentType.Video, 4),
-      makeDb('db-newer', 'Newer DB', ContentType.Video, 2),
-      makeDb('db-empty-a', 'Beta Empty', ContentType.Audio, 0),
+      makeDb('db-empty-z', 'Zebra Empty', 0),
+      makeDb('db-older', 'Older DB', 3),
+      makeDb('db-restricted', 'Alpha Restricted', 4),
+      makeDb('db-newer', 'Newer DB', 2),
+      makeDb('db-empty-a', 'Beta Empty', 0),
     ]);
 
     createComponent();
@@ -236,9 +250,9 @@ describe('OverviewPageComponent', () => {
     searchEntriesSpy.and.callFake((dbId: string) => subjects[dbId].asObservable());
 
     databases$.next([
-      makeDb('db-1', 'Alpha', ContentType.Image, 1),
-      makeDb('db-2', 'Beta', ContentType.Image, 1),
-      makeDb('db-3', 'Gamma', ContentType.Image, 1),
+      makeDb('db-1', 'Alpha', 1),
+      makeDb('db-2', 'Beta', 1),
+      makeDb('db-3', 'Gamma', 1),
     ]);
 
     createComponent();
@@ -271,8 +285,8 @@ describe('OverviewPageComponent', () => {
     searchEntriesSpy.and.returnValue(pending.asObservable());
 
     databases$.next([
-      makeDb('db-1', 'Alpha', ContentType.Image, 1),
-      makeDb('db-2', 'Zeta', ContentType.Image, 1),
+      makeDb('db-1', 'Alpha', 1),
+      makeDb('db-2', 'Zeta', 1),
     ]);
 
     createComponent();
@@ -280,18 +294,20 @@ describe('OverviewPageComponent', () => {
     pending.complete();
   });
 
-  it('restores valid sort mode from localStorage and falls back to name on invalid value', () => {
-    localStorage.setItem(OVERVIEW_SORT_STORAGE_KEY, 'type');
-    databases$.next([
-      makeDb('db1', 'Alpha', ContentType.Image),
-      makeDb('db2', 'Beta', ContentType.Video),
-    ]);
+  it('restores valid sort mode from localStorage and falls back to name on legacy or invalid value', () => {
+    localStorage.setItem(OVERVIEW_SORT_STORAGE_KEY, 'latest');
+    databases$.next([makeDb('db1', 'Alpha'), makeDb('db2', 'Beta')]);
     createComponent();
-    expect(component.sortMode).toBe('type');
+    expect(component.sortMode).toBe('latest');
     const restoredSelect = fixture.nativeElement.querySelector(
       'select.sort-select',
     ) as HTMLSelectElement;
-    expect(restoredSelect.value).toBe('type');
+    expect(restoredSelect.value).toBe('latest');
+
+    fixture.destroy();
+    localStorage.setItem(OVERVIEW_SORT_STORAGE_KEY, 'type');
+    createComponent();
+    expect(component.sortMode).toBe('name');
 
     fixture.destroy();
     localStorage.setItem(OVERVIEW_SORT_STORAGE_KEY, 'invalid-mode');
@@ -307,10 +323,7 @@ describe('OverviewPageComponent', () => {
       return of([]);
     });
 
-    databases$.next([
-      makeDb('db-with-prev', 'With Preview', ContentType.Image, 1),
-      makeDb('db-no-prev', 'No Preview', ContentType.File, 1),
-    ]);
+    databases$.next([makeDb('db-with-prev', 'With Preview', 1), makeDb('db-no-prev', 'No Preview', 1)]);
 
     createComponent();
 
@@ -321,7 +334,7 @@ describe('OverviewPageComponent', () => {
 
   it('clears preview state when can_view is revoked and reloads when re-granted', () => {
     searchEntriesSpy.and.returnValue(of([makeEntry(1, 5000, 512)]));
-    databases$.next([makeDb('db-1', 'Alpha', ContentType.Image, 1)]);
+    databases$.next([makeDb('db-1', 'Alpha', 1)]);
 
     createComponent();
     expect(component.dbPreviews['db-1']).toBe('/api/database/db-1/entry/1/preview');

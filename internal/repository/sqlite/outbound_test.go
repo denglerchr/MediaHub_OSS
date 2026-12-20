@@ -29,7 +29,7 @@ func TestOutboundWebhooksCRUDAndCascade(t *testing.T) {
 	ctx := context.Background()
 	r := setupMigratedSQLiteRepo(t)
 
-	db, err := r.CreateDatabase(ctx, repo.Database{Name: "wh_db", ContentType: "image"})
+	db, err := r.CreateDatabase(ctx, repo.Database{Name: "wh_db", Config: repo.DefaultDatabaseConfig()})
 	if err != nil {
 		t.Fatalf("CreateDatabase failed: %v", err)
 	}
@@ -98,8 +98,8 @@ func TestOutboundSyncQueueBackfillAndScopedDelete(t *testing.T) {
 	r := setupMigratedSQLiteRepo(t)
 
 	db1, err := r.CreateDatabase(ctx, repo.Database{
-		Name:        "edge_1",
-		ContentType: "image",
+		Name:   "edge_1",
+		Config: repo.DefaultDatabaseConfig(),
 		CustomFields: []repo.CustomFieldDef{
 			{Name: "anomaly", Type: repo.CustomFieldTypeBoolean, IsIndexed: true},
 		},
@@ -107,15 +107,16 @@ func TestOutboundSyncQueueBackfillAndScopedDelete(t *testing.T) {
 	if err != nil {
 		t.Fatalf("CreateDatabase 1 failed: %v", err)
 	}
-	db2, err := r.CreateDatabase(ctx, repo.Database{Name: "edge_2", ContentType: "image"})
+	db2, err := r.CreateDatabase(ctx, repo.Database{Name: "edge_2", Config: repo.DefaultDatabaseConfig()})
 	if err != nil {
 		t.Fatalf("CreateDatabase 2 failed: %v", err)
 	}
 
 	// Insert matching + non-matching ready entries in db1, and entry ID 1 in db2.
-	imgMeta := map[string]any{"width": 100, "height": 100}
+	imgMeta := repo.MediaFields{Width: 100, Height: 100}
 	e1, err := r.CreateEntry(ctx, db1, repo.Entry{
 		FileName: "a.jpg", Size: 100, MimeType: "image/jpeg", Status: repo.EntryStatusReady,
+		MediaType:    repo.MediaTypeImage,
 		Timestamp:    time.UnixMilli(1000),
 		MediaFields:  imgMeta,
 		CustomFields: map[string]any{"anomaly": true},
@@ -125,6 +126,7 @@ func TestOutboundSyncQueueBackfillAndScopedDelete(t *testing.T) {
 	}
 	e2, err := r.CreateEntry(ctx, db1, repo.Entry{
 		FileName: "b.jpg", Size: 100, MimeType: "image/jpeg", Status: repo.EntryStatusReady,
+		MediaType:    repo.MediaTypeImage,
 		Timestamp:    time.UnixMilli(2000),
 		MediaFields:  imgMeta,
 		CustomFields: map[string]any{"anomaly": false},
@@ -134,6 +136,7 @@ func TestOutboundSyncQueueBackfillAndScopedDelete(t *testing.T) {
 	}
 	e3, err := r.CreateEntry(ctx, db1, repo.Entry{
 		FileName: "c.jpg", Size: 100, MimeType: "image/jpeg", Status: repo.EntryStatusReady,
+		MediaType:    repo.MediaTypeImage,
 		Timestamp:    time.UnixMilli(3000),
 		MediaFields:  imgMeta,
 		CustomFields: map[string]any{"anomaly": true},
@@ -143,6 +146,7 @@ func TestOutboundSyncQueueBackfillAndScopedDelete(t *testing.T) {
 	}
 	otherE1, err := r.CreateEntry(ctx, db2, repo.Entry{
 		FileName: "other.jpg", Size: 50, MimeType: "image/jpeg", Status: repo.EntryStatusReady,
+		MediaType:   repo.MediaTypeImage,
 		MediaFields: imgMeta,
 	})
 	if err != nil {
@@ -279,7 +283,7 @@ func TestIdempotencyLifecycleAndRecovery(t *testing.T) {
 	ctx := context.Background()
 	r := setupMigratedSQLiteRepo(t)
 
-	db, err := r.CreateDatabase(ctx, repo.Database{Name: "idem_db", ContentType: "file"})
+	db, err := r.CreateDatabase(ctx, repo.Database{Name: "idem_db", Config: repo.DefaultDatabaseConfig()})
 	if err != nil {
 		t.Fatalf("CreateDatabase failed: %v", err)
 	}
@@ -422,7 +426,7 @@ func TestSyncCursorDenseBatchingAndEdgeCases(t *testing.T) {
 	ctx := context.Background()
 	r := setupMigratedSQLiteRepo(t)
 
-	db, err := r.CreateDatabase(ctx, repo.Database{Name: "dense_db", ContentType: "file"})
+	db, err := r.CreateDatabase(ctx, repo.Database{Name: "dense_db", Config: repo.DefaultDatabaseConfig()})
 	if err != nil {
 		t.Fatalf("CreateDatabase failed: %v", err)
 	}

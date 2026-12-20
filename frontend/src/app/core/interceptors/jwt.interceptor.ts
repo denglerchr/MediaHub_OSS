@@ -47,8 +47,8 @@ export const jwtInterceptorFn: HttpInterceptorFn = (
         if (request.context.get(SKIP_AUTH_REFRESH)) {
           return throwError(() => error);
         }
-        // If 401, try to refresh the token
-        return handle401Error(authService, authReq, next);
+        // If 401, try to refresh the token (or retry once if already rotated)
+        return handle401Error(authService, authReq, token, next);
       }
       return throwError(() => error);
     }),
@@ -56,6 +56,26 @@ export const jwtInterceptorFn: HttpInterceptorFn = (
 };
 
 function handle401Error(
+  authService: AuthService,
+  request: HttpRequest<unknown>,
+  sentToken: string | null,
+  next: HttpHandlerFn,
+): Observable<HttpEvent<unknown>> {
+  const currentToken = authService.getAccessToken();
+  if (currentToken && currentToken !== sentToken) {
+    return next(addTokenHeader(request, currentToken)).pipe(
+      catchError((retryErr) => {
+        if (retryErr instanceof HttpErrorResponse && retryErr.status === 401) {
+          return refreshAndRetry(authService, request, next);
+        }
+        return throwError(() => retryErr);
+      }),
+    );
+  }
+  return refreshAndRetry(authService, request, next);
+}
+
+function refreshAndRetry(
   authService: AuthService,
   request: HttpRequest<unknown>,
   next: HttpHandlerFn,

@@ -31,10 +31,22 @@ func (p *Processor) finalizeEntryFile(
 	entry repo.Entry,
 	originalTempPath string,
 	plan ProcessingPlan,
+) error {
+	return p.finalizeEntryFileWithCancelMode(ctx, db, entry, originalTempPath, plan, false)
+}
+
+func (p *Processor) finalizeEntryFileWithCancelMode(
+	ctx context.Context,
+	db repo.Database,
+	entry repo.Entry,
+	originalTempPath string,
+	plan ProcessingPlan,
+	requeueOnCancel bool,
 ) (retErr error) {
 	p.Logger.Debug("Worker: Starting finalization pipeline", "entry", entry.ID)
 
 	var processErr error
+	storageOverwritten := false
 	cleanupPaths := []string{originalTempPath}
 
 	defer func() {
@@ -42,8 +54,18 @@ func (p *Processor) finalizeEntryFile(
 			os.Remove(path)
 		}
 		if processErr != nil {
-			p.Logger.Error("Worker: Processing failed", "entry", entry.ID, "error", processErr)
-			p.failProcessedEntry(ctx, db, entry)
+			if requeueOnCancel && !storageOverwritten && (ctx.Err() != nil || p.isShuttingDown()) {
+				p.Logger.Info("Worker: Requeuing claimed entry interrupted by shutdown", "entry", entry.ID)
+				cleanupCtx, cancel := cleanupContext(ctx)
+				defer cancel()
+				entry.Status = repo.EntryStatusQueued
+				if _, err := p.Repo.UpdateEntry(cleanupCtx, db.ID, entry); err != nil {
+					p.Logger.Error("Worker: CRITICAL: Failed to requeue interrupted entry", "entry", entry.ID, "error", err)
+				}
+			} else {
+				p.Logger.Error("Worker: Processing failed", "entry", entry.ID, "error", processErr)
+				p.failProcessedEntry(ctx, db, entry)
+			}
 		}
 		retErr = processErr
 	}()
@@ -53,7 +75,7 @@ func (p *Processor) finalizeEntryFile(
 	// 1. Convert
 	if plan.WantsConversion && plan.NeedsConversion {
 		if !plan.CanConvert {
-			processErr = fmt.Errorf("cannot convert %v to the database mime type %v", plan.InitMimeType, db.Config.AutoConversion)
+			processErr = fmt.Errorf("cannot convert %v to target mime type %v", plan.InitMimeType, plan.TargetMimeType)
 			return
 		}
 
@@ -76,8 +98,8 @@ func (p *Processor) finalizeEntryFile(
 	}
 
 	// 2. Extract metadata
-	if mf, err := media.GetMetadataFields(db.ContentType); err == nil && len(mf) > 0 {
-		if extractedMeta, err := p.MediaConverter.ReadMediaFieldsFromFile(ctx, currentPath, db.ContentType); err != nil {
+	if plan.MediaType.SupportsAutoProcessing() {
+		if extractedMeta, err := p.MediaConverter.ReadMediaFieldsFromFile(ctx, currentPath, plan.MediaType); err != nil {
 			p.Logger.Warn("Worker: Failed to extract metadata", "entry", entry.ID, "error", err)
 		} else {
 			entry.MediaFields = extractedMeta
@@ -108,9 +130,11 @@ func (p *Processor) finalizeEntryFile(
 		processErr = fmt.Errorf("failed to stream file to storage: %w", err)
 		return
 	}
+	storageOverwritten = true
 
 	// 5. Finalize the entry
 	entry.Status = repo.EntryStatusReady
+	entry.MediaType = plan.MediaType
 	entry.Size = uint64(fileSize)
 	entry.MimeType = plan.ResultMimeType
 	entry.FileName = p.resolveFinalFileName(ctx, db.ID, entry, plan)

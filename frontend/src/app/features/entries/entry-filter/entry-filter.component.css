@@ -106,10 +106,17 @@
   background-color: var(--item-bg-hover);
 }
 
+.bbox-col {
+  display: flex;
+  flex-direction: column;
+  flex: 2 1 260px;
+}
+
 .bbox-input-group {
   display: flex;
   gap: 0.25rem;
-  flex: 2 1 260px;
+  flex: 0 0 auto;
+  width: 100%;
 }
 
 .bbox-input-group input {

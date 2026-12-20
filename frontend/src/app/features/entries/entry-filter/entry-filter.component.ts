@@ -25,10 +25,12 @@ import {
 import { Subject } from 'rxjs';
 import { takeUntil } from 'rxjs/operators';
 import { SearchFilter, SearchCondition, CustomFieldType } from '../../../core/models';
-import { EntryStatus } from '../../../core/models/enums';
+import { EntryStatus, MediaType } from '../../../core/models/enums';
 import { DatetimeDefaultDirective } from '../../../shared/directives/datetime-default.directive';
-import { coordinateBoxValidator } from '../../../shared/utils/coordinates';
+import { coordinateBoxValidator, sanitizeCoordinateBox } from '../../../shared/utils/coordinates';
+import { CUSTOM_FIELD_INTEGER_PATTERN } from '../../../shared/utils/custom-fields';
 import { parseDatetimeLocalToMs } from '../../../shared/utils/datetime';
+import { MEDIA_TYPE_OPTIONS } from '../../../shared/utils/entry-domain';
 
 export interface FilterChangedEvent {
   filter: SearchFilter | undefined;
@@ -37,7 +39,7 @@ export interface FilterChangedEvent {
 
 export interface AvailableFilter {
   name: string;
-  type: CustomFieldType | 'STATUS';
+  type: CustomFieldType | 'STATUS' | 'MEDIA_TYPE';
 }
 
 /**
@@ -67,6 +69,7 @@ export class EntryFilterComponent implements OnInit, OnChanges, OnDestroy {
   @Input() isLoading = false;
 
   @Output() filterApplied = new EventEmitter<FilterChangedEvent>();
+  @Output() activeFiltersCountChange = new EventEmitter<number>();
 
   public filterForm: FormGroup;
   public isCollapsed = true;
@@ -76,13 +79,44 @@ export class EntryFilterComponent implements OnInit, OnChanges, OnDestroy {
   // FE-027: precomputed active-filter count (was a per-cycle getter).
   public activeFiltersCount = 0;
 
+  public readonly MediaType = MediaType;
+  public readonly mediaTypeOptions = MEDIA_TYPE_OPTIONS;
+  public readonly statusOptions = Object.values(EntryStatus);
+  public readonly bboxInputs: ReadonlyArray<{
+    key: 'min_lat' | 'max_lat' | 'min_lng' | 'max_lng';
+    min: number;
+    max: number;
+    placeholder: string;
+    title: string;
+  }> = [
+    { key: 'min_lat', min: -90, max: 90, placeholder: 'Min Lat', title: 'Min Latitude (-90 to 90)' },
+    { key: 'max_lat', min: -90, max: 90, placeholder: 'Max Lat', title: 'Max Latitude (-90 to 90)' },
+    {
+      key: 'min_lng',
+      min: -180,
+      max: 180,
+      placeholder: 'Min Lng',
+      title: 'Min Longitude (-180 to 180)',
+    },
+    {
+      key: 'max_lng',
+      min: -180,
+      max: 180,
+      placeholder: 'Max Lng',
+      title: 'Max Longitude (-180 to 180)',
+    },
+  ];
+
   private readonly destroyRef = inject(DestroyRef);
+  private inOnChanges = false;
+  private isDestroyed = false;
 
   constructor(
     private fb: FormBuilder,
     private cdr: ChangeDetectorRef,
   ) {
     this.filterForm = this.fb.group({
+      mediaTypeFilter: [''],
       limitPerPage: [
         200,
         [Validators.required, Validators.min(1), Validators.max(999), Validators.pattern(/^\d+$/)],
@@ -114,6 +148,7 @@ export class EntryFilterComponent implements OnInit, OnChanges, OnDestroy {
     let count = 0;
     const formValue = this.filterForm.value;
 
+    if (formValue.mediaTypeFilter) count++;
     if (formValue.tstart) count++;
     if (formValue.tend) count++;
 
@@ -125,17 +160,7 @@ export class EntryFilterComponent implements OnInit, OnChanges, OnDestroy {
           filter.value !== null &&
           'min_lat' in filter.value
         ) {
-          const { min_lat, max_lat, min_lng, max_lng } = filter.value as Record<string, unknown>;
-          if (
-            min_lat !== '' &&
-            max_lat !== '' &&
-            min_lng !== '' &&
-            max_lng !== '' &&
-            min_lat !== null &&
-            max_lat !== null &&
-            min_lng !== null &&
-            max_lng !== null
-          ) {
+          if (sanitizeCoordinateBox(filter.value) !== null) {
             count++;
           }
         } else if (String(filter.value).trim() !== '') {
@@ -144,14 +169,30 @@ export class EntryFilterComponent implements OnInit, OnChanges, OnDestroy {
       }
     });
 
-    this.activeFiltersCount = count;
+    if (this.activeFiltersCount !== count) {
+      this.activeFiltersCount = count;
+      if (this.inOnChanges) {
+        queueMicrotask(() => {
+          if (!this.isDestroyed && this.activeFiltersCount === count) {
+            this.activeFiltersCountChange.emit(count);
+          }
+        });
+      } else {
+        this.activeFiltersCountChange.emit(count);
+      }
+    }
   }
 
   ngOnChanges(changes: SimpleChanges): void {
     if (changes['availableFilters'] && !changes['availableFilters'].firstChange) {
-      this.clearAllFilters();
-      this.isCollapsed = true;
-      this.cdr.markForCheck();
+      this.inOnChanges = true;
+      try {
+        this.clearAllFilters();
+        this.isCollapsed = true;
+        this.cdr.markForCheck();
+      } finally {
+        this.inOnChanges = false;
+      }
     }
   }
 
@@ -160,14 +201,18 @@ export class EntryFilterComponent implements OnInit, OnChanges, OnDestroy {
   }
 
   addCustomFilter(): void {
-    const newGroup = this.fb.group({
+    const newGroup: FormGroup = this.fb.group({
       field: ['', Validators.required],
       operator: ['='],
       value: this.fb.control<unknown>('', Validators.required),
     });
 
     // FE-033: per-row teardown scope — completed in removeCustomFilter/clearAllFilters.
-    const meta: FilterRowMeta = { fieldType: null, operators: [], destroy$: new Subject<void>() };
+    const meta: FilterRowMeta = {
+      fieldType: null,
+      operators: ['=', '!='],
+      destroy$: new Subject<void>(),
+    };
 
     newGroup
       .get('field')
@@ -184,25 +229,41 @@ export class EntryFilterComponent implements OnInit, OnChanges, OnDestroy {
         const defaultOp = rowMeta.operators[0] || '=';
         newGroup.get('operator')?.setValue(defaultOp);
 
-        const valueControl = newGroup.get('value');
         if (fieldType === 'COORDINATE') {
-          valueControl?.setValidators([coordinateBoxValidator]);
-          valueControl?.setValue({ min_lat: '', max_lat: '', min_lng: '', max_lng: '' });
+          newGroup.setControl(
+            'value',
+            this.fb.group(
+              {
+                min_lat: [''],
+                max_lat: [''],
+                min_lng: [''],
+                max_lng: [''],
+              },
+              { validators: [coordinateBoxValidator] },
+            ),
+          );
         } else {
-          if (fieldType === 'INTEGER') {
-            valueControl?.setValidators([Validators.required, Validators.pattern(/^-?\d+$/)]);
-          } else {
-            valueControl?.setValidators([Validators.required]);
-          }
+          const validators =
+            fieldType === 'INTEGER'
+              ? [Validators.required, Validators.pattern(CUSTOM_FIELD_INTEGER_PATTERN)]
+              : [Validators.required];
+          let defaultValue = '';
           if (fieldType === 'BOOLEAN') {
-            valueControl?.setValue('true');
+            defaultValue = 'true';
           } else if (fieldType === 'STATUS') {
-            valueControl?.setValue(EntryStatus.Ready);
+            defaultValue = EntryStatus.Ready;
+          } else if (fieldType === 'MEDIA_TYPE') {
+            defaultValue = MediaType.Image;
+          }
+          const existingValueControl = newGroup.get('value');
+          if (existingValueControl instanceof FormGroup) {
+            newGroup.setControl('value', this.fb.control<unknown>(defaultValue, validators));
           } else {
-            valueControl?.setValue('');
+            existingValueControl?.setValidators(validators);
+            existingValueControl?.setValue(defaultValue);
+            existingValueControl?.updateValueAndValidity();
           }
         }
-        valueControl?.updateValueAndValidity();
       });
 
     this.customFilters.push(newGroup);
@@ -237,7 +298,7 @@ export class EntryFilterComponent implements OnInit, OnChanges, OnDestroy {
     });
     this.filterRows = [];
     this.customFilters.clear();
-    this.filterForm.patchValue({ limitPerPage: 200, tstart: '', tend: '' });
+    this.filterForm.patchValue({ mediaTypeFilter: '', limitPerPage: 200, tstart: '', tend: '' });
     this.recomputeActiveFilters();
   }
 
@@ -260,7 +321,10 @@ export class EntryFilterComponent implements OnInit, OnChanges, OnDestroy {
     const formValue = this.filterForm.value;
     const conditions: SearchCondition[] = [];
 
-    // 1. Time Filters
+    // 1. Media Type & Time Filters
+    if (formValue.mediaTypeFilter) {
+      conditions.push({ field: 'media_type', operator: '=', value: formValue.mediaTypeFilter });
+    }
     if (formValue.tstart) {
       const tstartUnix = parseDatetimeLocalToMs(formValue.tstart);
       if (tstartUnix !== null) {
@@ -283,46 +347,7 @@ export class EntryFilterComponent implements OnInit, OnChanges, OnDestroy {
 
           if (fieldDefinition) {
             if (fieldDefinition.type === 'COORDINATE' && filter.operator === 'in_box') {
-              if (filterValue && typeof filterValue === 'object') {
-                const { min_lat, max_lat, min_lng, max_lng } = filterValue as Record<
-                  string,
-                  unknown
-                >;
-                if (
-                  min_lat !== '' &&
-                  max_lat !== '' &&
-                  min_lng !== '' &&
-                  max_lng !== '' &&
-                  min_lat !== null &&
-                  max_lat !== null &&
-                  min_lng !== null &&
-                  max_lng !== null
-                ) {
-                  const numMinLat = Number(min_lat);
-                  const numMaxLat = Number(max_lat);
-                  const numMinLng = Number(min_lng);
-                  const numMaxLng = Number(max_lng);
-                  if (
-                    Number.isFinite(numMinLat) &&
-                    Number.isFinite(numMaxLat) &&
-                    Number.isFinite(numMinLng) &&
-                    Number.isFinite(numMaxLng)
-                  ) {
-                    filterValue = {
-                      min_lat: numMinLat,
-                      max_lat: numMaxLat,
-                      min_lng: numMinLng,
-                      max_lng: numMaxLng,
-                    };
-                  } else {
-                    filterValue = null;
-                  }
-                } else {
-                  filterValue = null;
-                }
-              } else {
-                filterValue = null;
-              }
+              filterValue = sanitizeCoordinateBox(filterValue);
             } else {
               filterValue = String(filterValue).trim();
               if (filterValue === '') {
@@ -377,6 +402,7 @@ export class EntryFilterComponent implements OnInit, OnChanges, OnDestroy {
         return ['=', '!=', '>', '>=', '<', '<='];
       case 'BOOLEAN':
       case 'STATUS':
+      case 'MEDIA_TYPE':
         return ['=', '!='];
       case 'TEXT':
         return ['=', '!=', 'LIKE'];
@@ -399,30 +425,6 @@ export class EntryFilterComponent implements OnInit, OnChanges, OnDestroy {
     return op;
   }
 
-  getBboxCoord(index: number, key: 'min_lat' | 'max_lat' | 'min_lng' | 'max_lng'): string | number {
-    const val = this.customFilters.at(index)?.get('value')?.value;
-    return val && typeof val === 'object' && val[key] !== undefined && val[key] !== null
-      ? val[key]
-      : '';
-  }
-
-  setBboxCoord(
-    index: number,
-    key: 'min_lat' | 'max_lat' | 'min_lng' | 'max_lng',
-    event: Event,
-  ): void {
-    const input = event.target as HTMLInputElement;
-    const valueControl = this.customFilters.at(index)?.get('value');
-    const current = valueControl?.value || {};
-    const trimmed = input.value.trim();
-    const updated = {
-      ...current,
-      [key]: trimmed === '' ? null : trimmed,
-    };
-    valueControl?.setValue(updated);
-    valueControl?.markAsTouched();
-  }
-
   private getSelectedFieldTypeForGroup(group: AbstractControl | null): string | null {
     if (!group) return null;
     const fieldName = group.get('field')?.value;
@@ -431,6 +433,7 @@ export class EntryFilterComponent implements OnInit, OnChanges, OnDestroy {
   }
 
   ngOnDestroy(): void {
+    this.isDestroyed = true;
     // FE-033: tear down per-row subscriptions too.
     this.filterRows.forEach((meta) => {
       meta.destroy$.next();

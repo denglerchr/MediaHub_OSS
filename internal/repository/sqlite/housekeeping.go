@@ -8,6 +8,7 @@ import (
 	"github.com/Masterminds/squirrel"
 
 	repo "mediahub_oss/internal/repository"
+	"mediahub_oss/internal/repository/sqlutil"
 	"mediahub_oss/internal/shared/customerrors"
 )
 
@@ -18,10 +19,7 @@ func (r *SQLiteRepository) HouseKeepingRequired(ctx context.Context) ([]repo.Dat
 	// 1. hk_interval > 0 ensures we skip databases where housekeeping is disabled.
 	// 2. We compare (last_run + interval) against the current SQLite millisecond timestamp.
 
-	query, args, err := r.Builder.Select(
-		"id", "name", "content_type", "hk_interval", "hk_disk_space", "hk_max_age",
-		"create_preview", "auto_conversion", "n_max_queued", "hk_last_run",
-		"entry_count", "total_disk_space_bytes", "queued_count").
+	query, args, err := r.Builder.Select(sqlutil.DatabaseSelectColumns...).
 		From("databases").
 		Where("hk_interval > 0 AND hk_last_run + hk_interval <= CAST(unixepoch('subsec') * 1000 AS INTEGER)").
 		ToSql()
@@ -37,8 +35,7 @@ func (r *SQLiteRepository) HouseKeepingRequired(ctx context.Context) ([]repo.Dat
 
 	var databases []repo.Database
 	for rows.Next() {
-		// Leverage your existing scanner helper from database_utils.go
-		db, err := scanDatabaseRow(rows)
+		db, err := sqlutil.ScanDatabaseRow(rows)
 		if err != nil {
 			return nil, err
 		}

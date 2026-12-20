@@ -152,7 +152,7 @@ func (c CustomFieldType) Value() (driver.Value, error) {
 // wrong-filter-column bug FE-049 was filed for.
 var reservedCustomFieldNames = map[string]struct{}{
 	"id": {}, "status": {}, "timestamp": {}, "filename": {}, "filesize": {},
-	"mime_type": {}, "width": {}, "height": {}, "duration": {}, "channels": {},
+	"mime_type": {}, "media_type": {}, "width": {}, "height": {}, "duration": {}, "channels": {},
 	"created_at": {}, "updated_at": {}, "preview_filesize": {},
 }
 

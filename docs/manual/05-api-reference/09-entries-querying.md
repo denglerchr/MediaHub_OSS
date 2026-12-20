@@ -26,6 +26,13 @@ Queries a database for a paginated list of entry metadata with time-range filter
   * `tend` (integer, optional): End timestamp in Unix milliseconds.
   * `idstart` (integer, optional): Inclusive minimum entry ID (`> 0`).
   * `idend` (integer, optional): Inclusive maximum entry ID (`> 0`, must satisfy `idstart <= idend` when both are provided).
+  * `media_type` (string, optional, *New in v4.0*): Filter by one or more comma-separated media types (e.g., `media_type=img` or `media_type=img,video`), matched case-insensitively. Unrecognized values return `400 Bad Request`.
+    | Canonical Value | Accepted Aliases |
+    | :--- | :--- |
+    | `image` | `image`, `img`, `images` |
+    | `audio` | `audio`, `aud` |
+    | `video` | `video`, `vid`, `videos` |
+    | `generic` | `generic`, `gen`, `other`, `file`, `files`, `bin`, `binary` |
 * **Response (`200 OK`)**:
   ```json
   [
@@ -37,6 +44,7 @@ Queries a database for a paginated list of entry metadata with time-range filter
       "updated_at": 1790001000000,
       "filesize": 8945000,
       "preview_filesize": 800,
+      "media_type": "audio",
       "mime_type": "audio/flac",
       "filename": "a_new_name.flac",
       "status": "ready",
@@ -61,8 +69,10 @@ Executes structured, multi-condition search queries across native and custom met
 * **Role Required**: `can_view` on database
 * **Path Parameters**:
   * `database_id` (string, required): Database ULID.
-* **Operators**:
+* **Operators & Available Fields**:
   * Scalar fields (`TEXT`, `INTEGER`, `REAL`, `BOOLEAN`): `=`, `!=`, `>`, `<`, `>=`, `<=`, `LIKE`.
+  * Standard `media_type` field *(New in v4.0)*: supports `=` and `!=` with the same case-insensitive alias table as `GET .../entries` (plus integer codes `1..4`). Invalid operators or values return `400 Bad Request`.
+  * Unified media fields (`width`, `height`, `duration`, `channels`) are available on every database regardless of configuration; rows with `NULL` for inapplicable media fields do not match scalar predicates on those columns.
   * `COORDINATE` fields *(New in v3.2)*: only the spatial operator `in_box`, whose `value` is a bounding box:
     ```json
     {
@@ -79,6 +89,7 @@ Executes structured, multi-condition search queries across native and custom met
     "filter": {
       "operator": "and",
       "conditions": [
+        { "field": "media_type", "operator": "=", "value": "audio" },
         { "field": "duration", "operator": ">", "value": 60.0 },
         { "field": "artist", "operator": "=", "value": "Demo" },
         {
@@ -117,7 +128,9 @@ Streams a ZIP archive containing media files and an `entries.csv` metadata sheet
   }
   ```
 * **Response (`200 OK`)**: Binary stream with `Content-Type: application/zip` and `Content-Disposition: attachment; filename="{database_id}_export.zip"`.
-* **CSV Columns**: one column per custom field; `COORDINATE` fields are serialized as `"<latitude>, <longitude>"` (e.g. `48.137154, 11.576124`).
+* **CSV Columns**: `entries.csv` uses a unified header across all databases:
+  `id, filename, timestamp, filesize, previewsize, mime_type, media_type, status, width, height, duration, channels, <custom_fields...>`
+  `COORDINATE` fields are serialized as `"<latitude>, <longitude>"` (e.g. `48.137154, 11.576124`).
 
 ---
 
@@ -131,6 +144,10 @@ Bulk-imports media files and metadata from an uploaded ZIP archive containing `e
 * **Form Data Parts**:
   * `file` (required): Uploaded ZIP archive.
   * `config` (optional JSON string): Import options (`mode`: `"generate_new"` or `"skip"`, `custom_field_mapping`, `unmapped_fields`: `"ignore"` or `"fail"`).
+* **Compatibility & Validation**:
+  * Accepts the unified v4.0 CSV header as well as legacy v3.4 archives without a `media_type` column (in which case `media_type` is inferred from `mime_type`).
+  * `media_type`, `width`, `height`, `duration`, and `channels` are automatically excluded from custom field mapping.
+  * Each row is checked against `config.<media_type>.allowed`; disallowed media types are skipped/reported per row rather than rejecting the entire archive upfront.
 * **Response (`202 Accepted`)**:
   ```json
   {

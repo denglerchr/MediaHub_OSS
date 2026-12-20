@@ -23,7 +23,7 @@ import { DatabaseService } from '../../../core/services/database.service';
 import { ModalService } from '../../../core/services/modal.service';
 import { NotificationService } from '../../../core/services/notification.service';
 import { UserService } from '../../../core/services/user.service';
-import { ContentType, Database, User, ApiKey } from '../../../core/models';
+import { createDefaultDatabaseConfig, Database, User, ApiKey } from '../../../core/models';
 
 describe('AdminUserListComponent — FE-001 regression', () => {
   let fixture: ComponentFixture<AdminUserListComponent>;
@@ -38,9 +38,8 @@ describe('AdminUserListComponent — FE-001 regression', () => {
   const musicDb: Database = {
     id: 'db1',
     name: 'Music',
-    content_type: ContentType.Audio,
     n_max_queued: 0,
-    config: { create_preview: true, auto_conversion: '' },
+    config: createDefaultDatabaseConfig(),
     housekeeping: { interval: '1h', disk_space: '100G', max_age: '0' },
     custom_fields: [],
   };

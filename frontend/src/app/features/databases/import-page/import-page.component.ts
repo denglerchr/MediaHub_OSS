@@ -18,11 +18,27 @@ import { DatabaseService } from '../../../core/services/database.service';
 import { EntryService } from '../../../core/services/entry.service';
 import { NotificationService } from '../../../core/services/notification.service';
 import { extractEntriesCsvHeaderLine } from '../../../shared/utils/zip-csv-header';
-import { getMediaFieldsForContentType } from '../../../shared/utils/entry-domain';
+import { ALL_MEDIA_FIELDS } from '../../../shared/utils/entry-domain';
 import { extractHttpErrorMessage } from '../../../shared/utils/http-error';
 import { PageHeaderComponent } from '../../../shared/components/page-header/page-header.component';
 import { FileDragDropDirective } from '../../../shared/directives/file-drag-drop.directive';
 import { FormatBytesPipe } from '../../../shared/pipes/format-bytes.pipe';
+
+const STANDARD_PREFIX_HEADERS: readonly string[] = [
+  'id',
+  'filename',
+  'timestamp',
+  'filesize',
+  'previewsize',
+  'mime_type',
+];
+
+const HIDDEN_CSV_HEADERS: ReadonlySet<string> = new Set([
+  ...STANDARD_PREFIX_HEADERS,
+  'media_type',
+  'status',
+  ...ALL_MEDIA_FIELDS,
+]);
 
 @Component({
   selector: 'app-import-page',
@@ -44,6 +60,7 @@ export class ImportPageComponent implements OnInit, OnDestroy {
   private readonly destroyRef = inject(DestroyRef);
   private uploadSub?: Subscription;
   private isDestroyed = false;
+  private parseSeq = 0;
 
   // --- Native Stepper State ---
   public currentStep = 1;
@@ -66,16 +83,6 @@ export class ImportPageComponent implements OnInit, OnDestroy {
   // toast on archives carrying those columns. They are now visible in the mapping
   // step (map them to a custom field or let the config decide). Standard header
   // order matches validateCSVHeaders (utils_import.go:126).
-  private readonly STANDARD_HEADERS = [
-    'id',
-    'filename',
-    'timestamp',
-    'filesize',
-    'previewsize',
-    'mime_type',
-    'status',
-  ];
-
   // Upload State
   public isUploading = false;
   public uploadProgress = 0;
@@ -142,6 +149,7 @@ export class ImportPageComponent implements OnInit, OnDestroy {
   }
 
   private resetImportState(): void {
+    this.parseSeq++;
     this.uploadSub?.unsubscribe();
     this.uploadSub = undefined;
     this.isUploading = false;
@@ -199,6 +207,7 @@ export class ImportPageComponent implements OnInit, OnDestroy {
       return;
     }
 
+    const seq = ++this.parseSeq;
     this.selectedFile = file;
     this.isParsingZip = true;
     if (!this.isDestroyed) {
@@ -207,7 +216,7 @@ export class ImportPageComponent implements OnInit, OnDestroy {
 
     try {
       const csvHeaderLine = await extractEntriesCsvHeaderLine(file);
-      if (this.isDestroyed) {
+      if (this.isDestroyed || seq !== this.parseSeq) {
         return;
       }
 
@@ -219,20 +228,22 @@ export class ImportPageComponent implements OnInit, OnDestroy {
         return;
       }
 
-      await this.extractCsvHeaders(csvHeaderLine);
+      await this.extractCsvHeaders(csvHeaderLine, seq);
     } catch (err) {
+      if (this.isDestroyed || seq !== this.parseSeq) {
+        return;
+      }
       // FE-042: `unknown` instead of `any`.
       console.error('Failed to parse ZIP:', err);
-      if (!this.isDestroyed) {
-        this.notificationService.showError(
-          'Failed to read the ZIP archive. It might be corrupted.',
-        );
-        this.resetFile();
-      }
+      this.notificationService.showError(
+        'Failed to read the ZIP archive. It might be corrupted.',
+      );
+      this.resetFile();
     }
   }
 
   public resetFile(): void {
+    this.parseSeq++;
     this.selectedFile = null;
     this.isParsingZip = false;
     this.customCsvHeaders = [];
@@ -242,10 +253,10 @@ export class ImportPageComponent implements OnInit, OnDestroy {
     }
   }
 
-  private async extractCsvHeaders(csvText: string): Promise<void> {
+  private async extractCsvHeaders(csvText: string, seq: number): Promise<void> {
     const cleanedCsvText = csvText.replace(/^\uFEFF/, '');
     const PapaModule = await import('papaparse');
-    if (this.isDestroyed) {
+    if (this.isDestroyed || seq !== this.parseSeq) {
       return;
     }
     const Papa = PapaModule.default;
@@ -255,18 +266,30 @@ export class ImportPageComponent implements OnInit, OnDestroy {
       preview: 1,
       skipEmptyLines: true,
       complete: (results) => {
-        if (this.isDestroyed) {
+        if (this.isDestroyed || seq !== this.parseSeq) {
           return;
         }
         const allHeaders = results.meta.fields || [];
-        const lowerHeaders = allHeaders.map((h) => h.toLowerCase());
 
-        const hasValidStandardOrder =
-          allHeaders.length >= this.STANDARD_HEADERS.length &&
-          this.STANDARD_HEADERS.every((expected, idx) => lowerHeaders[idx] === expected);
+        if (allHeaders.some((h) => h.trim() === '')) {
+          this.notificationService.showError(
+            'Invalid entries.csv: column header names cannot be empty.',
+          );
+          this.resetFile();
+          return;
+        }
+
+        const prefixLen = STANDARD_PREFIX_HEADERS.length;
+        const hasValidPrefix =
+          allHeaders.length >= prefixLen + 1 &&
+          STANDARD_PREFIX_HEADERS.every((expected, idx) => allHeaders[idx] === expected);
+        const hasV4Trailer =
+          allHeaders[prefixLen] === 'media_type' && allHeaders[prefixLen + 1] === 'status';
+        const hasLegacyTrailer = allHeaders[prefixLen] === 'status';
+        const hasValidStandardOrder = hasValidPrefix && (hasV4Trailer || hasLegacyTrailer);
         if (!hasValidStandardOrder) {
           this.notificationService.showError(
-            `Invalid entries.csv header format. Expected first columns: ${this.STANDARD_HEADERS.join(', ')}.`,
+            `Invalid entries.csv header format. Expected first columns: ${STANDARD_PREFIX_HEADERS.join(', ')}, [media_type], status.`,
           );
           this.resetFile();
           return;
@@ -300,10 +323,7 @@ export class ImportPageComponent implements OnInit, OnDestroy {
           return;
         }
 
-        const hiddenHeaders = this.hiddenCsvHeaders();
-        this.customCsvHeaders = allHeaders.filter(
-          (header) => !hiddenHeaders.has(header.toLowerCase()),
-        );
+        this.customCsvHeaders = allHeaders.filter((header) => !HIDDEN_CSV_HEADERS.has(header));
 
         this.buildMappingForm();
         this.isParsingZip = false;
@@ -312,16 +332,6 @@ export class ImportPageComponent implements OnInit, OnDestroy {
         }
       },
     });
-  }
-
-  /**
-   * FE-050/N-D7: the CSV columns that can never become custom fields — the seven
-   * standard fields plus the media fields of this database's content type
-   * (mirror of Go's mapCustomFields, utils_import.go:282).
-   */
-  private hiddenCsvHeaders(): ReadonlySet<string> {
-    const mediaHeaders = getMediaFieldsForContentType(this.currentDatabase?.content_type);
-    return new Set([...this.STANDARD_HEADERS, ...mediaHeaders]);
   }
 
   private buildMappingForm(): void {

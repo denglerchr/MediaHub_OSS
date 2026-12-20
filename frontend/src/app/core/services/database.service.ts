@@ -21,7 +21,6 @@ export interface DatabaseUpdatePayload {
 
 export interface DatabaseCreatePayload {
   name: string;
-  content_type: string;
   n_max_queued?: number;
   config?: DatabaseConfig;
   housekeeping?: Housekeeping;
@@ -152,8 +151,10 @@ export class DatabaseService {
   public updateDatabase(id: string, updates: DatabaseUpdatePayload): Observable<Database> {
     return this.http.put<Database>(`${this.apiUrl}/database/${id}`, updates).pipe(
       tap((updatedDb) => {
+        this.listRequestSeq++;
         // Update the currently selected DB if it matches the ID
         if (this.selectedDatabaseSubject.value?.id === id) {
+          this.selectRequestSeq++;
           this.selectedDatabaseSubject.next(updatedDb);
         }
 
@@ -190,6 +191,7 @@ export class DatabaseService {
         this.notificationService.showSuccess(res.message);
 
         this.latestEntryCreatedAtByDbId.delete(id);
+        this.selectRequestSeq++;
         if (this.selectedDatabaseSubject.value?.id === id) {
           this.selectedDatabaseSubject.next(null);
         }

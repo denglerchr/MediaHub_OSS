@@ -69,7 +69,7 @@ func (h *SyncHandler) CreateSync(w http.ResponseWriter, r *http.Request) {
 		utils.RespondWithError(w, http.StatusBadRequest, "api_key is required")
 		return
 	}
-	if err := outbound.ValidateFilterGroup(payload.Filter, db.ContentType, db.CustomFields); err != nil {
+	if err := outbound.ValidateFilterGroup(payload.Filter, db.CustomFields); err != nil {
 		utils.RespondWithError(w, http.StatusBadRequest, fmt.Sprintf("invalid filter: %v", err))
 		return
 	}
@@ -209,7 +209,7 @@ func (h *SyncHandler) PatchSync(w http.ResponseWriter, r *http.Request) {
 		existing.APIKeyHint = repo.FormatAPIKeyHint(apiKey)
 	}
 	if payload.Filter.Set {
-		if err := outbound.ValidateFilterGroup(payload.Filter.Value, db.ContentType, db.CustomFields); err != nil {
+		if err := outbound.ValidateFilterGroup(payload.Filter.Value, db.CustomFields); err != nil {
 			utils.RespondWithError(w, http.StatusBadRequest, fmt.Sprintf("invalid filter: %v", err))
 			return
 		}

@@ -214,12 +214,28 @@ account_type = "service_account" # Password not required; authenticates via API 
 
 [[database]]
 name = "CameraDB"
-content_type = "image"
 n_max_queued = 5
-config = { create_preview = true, auto_conversion = "image/webp" }
 housekeeping = { interval = "1h", disk_space = "100G", max_age = "0" }
 custom_fields = [
     {name = "location", type = "COORDINATE"}, # GPS position (New in v3.2)
     {name = "device_id", type = "TEXT"}
 ]
+
+[database.config.image]
+allowed = true
+create_preview = true
+auto_conversion = "image/webp"
+
+[database.config.audio]
+allowed = true
+create_preview = true
+auto_conversion = ""
+
+[database.config.video]
+allowed = true
+create_preview = true
+auto_conversion = "video/mp4"
+
+[database.config.generic]
+allowed = true
 ```

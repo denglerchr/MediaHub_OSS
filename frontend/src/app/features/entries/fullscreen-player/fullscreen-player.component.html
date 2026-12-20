@@ -21,12 +21,12 @@
     </svg>
   </button>
 
-  <div *ngIf="!isLoading && currentEntry" class="media-container" [ngSwitch]="contentType">
+  <div *ngIf="!isLoading && currentEntry" class="media-container" [ngSwitch]="currentMediaType">
     <ng-container *ngSwitchCase="'image'">
       <img
-        *ngIf="mediaUrl"
+        *ngIf="mediaUrl; else unavailable"
         [src]="mediaUrl"
-        class="media-element image-element"
+        class="media-element"
         alt="Fullscreen Image"
         (error)="onMediaError()"
       />
@@ -34,10 +34,10 @@
 
     <ng-container *ngSwitchCase="'video'">
       <video
-        *ngIf="mediaUrl"
+        *ngIf="mediaUrl; else unavailable"
         #mediaElement
         [src]="mediaUrl"
-        class="media-element video-element"
+        class="media-element"
         autoplay
         controls
         (ended)="onMediaEnded()"
@@ -68,7 +68,7 @@
         </div>
 
         <audio
-          *ngIf="mediaUrl"
+          *ngIf="mediaUrl; else unavailable"
           #mediaElement
           [src]="mediaUrl"
           autoplay
@@ -91,4 +91,10 @@
   <div *ngIf="!isLoading && !currentEntry" class="fallback-wrapper">
     <p>No ready media entries available.</p>
   </div>
+
+  <ng-template #unavailable>
+    <div class="fallback-wrapper">
+      <p>Unable to load media.</p>
+    </div>
+  </ng-template>
 </div>

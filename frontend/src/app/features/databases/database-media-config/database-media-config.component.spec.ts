@@ -1,112 +1,88 @@
 import { ComponentFixture, TestBed } from '@angular/core/testing';
-import { FormBuilder, FormGroup, ReactiveFormsModule } from '@angular/forms';
-import { ContentType } from '../../../core/models/enums';
-import { DatabaseMediaConfigComponent } from './database-media-config.component';
+import { ReactiveFormsModule } from '@angular/forms';
+import { createDefaultDatabaseConfig } from '../../../core/models';
+import {
+  buildDatabaseConfigFormGroup,
+  DatabaseConfigFormGroup,
+  DatabaseMediaConfigComponent,
+} from './database-media-config.component';
 
 describe('DatabaseMediaConfigComponent', () => {
   let fixture: ComponentFixture<DatabaseMediaConfigComponent>;
   let component: DatabaseMediaConfigComponent;
-  let formGroup: FormGroup;
+  let formGroup: DatabaseConfigFormGroup;
 
   beforeEach(async () => {
     await TestBed.configureTestingModule({
       imports: [ReactiveFormsModule, DatabaseMediaConfigComponent],
     }).compileComponents();
 
-    const fb = TestBed.inject(FormBuilder);
-    formGroup = fb.group({
-      auto_conversion: [''],
-      create_preview: [true],
-    });
+    formGroup = buildDatabaseConfigFormGroup();
 
     fixture = TestBed.createComponent(DatabaseMediaConfigComponent);
     component = fixture.componentInstance;
     component.formGroup = formGroup;
+    fixture.detectChanges();
   });
 
-  it('renders image configuration with grid layout and h4 heading by default', () => {
-    fixture.componentRef.setInput('contentType', ContentType.Image);
-    fixture.detectChanges();
-
+  it('renders all 4 unified media cards with default allowed states and auto-conversion options', () => {
     const el: HTMLElement = fixture.nativeElement;
-    const heading = el.querySelector('h4') as HTMLElement;
-    expect(heading.textContent?.trim()).toBe('Image Configuration');
-    expect(heading.classList.contains('sub-heading')).toBeFalse();
+    const titles = Array.from(el.querySelectorAll('.policy-title')).map((h) =>
+      h.textContent?.trim(),
+    );
+    expect(titles).toEqual(['Images', 'Audio', 'Video', 'Other files']);
 
-    const container = el.querySelector('[class*="form-grid"]') as HTMLElement;
-    expect(container).not.toBeNull();
-
-    const options = Array.from(el.querySelectorAll('#auto_conversion_image option')).map((opt) =>
+    const imgOpts = Array.from(el.querySelectorAll('#auto_conversion_image option')).map((opt) =>
       opt.getAttribute('value'),
     );
-    expect(options).toEqual(['', 'image/jpeg', 'image/webp', 'image/avif']);
+    expect(imgOpts).toEqual(['', 'image/jpeg', 'image/webp', 'image/avif']);
 
-    const toggle = el.querySelector('#create_previews_image') as HTMLInputElement;
-    expect(toggle.checked).toBeTrue();
-    expect(el.querySelector('small.text-muted')?.textContent?.trim()).toBe(
-      'Converts uploads to the selected format.',
-    );
-  });
-
-  it('renders audio configuration with stacked layout and Settings sub-heading', () => {
-    fixture.componentRef.setInput('contentType', ContentType.Audio);
-    fixture.componentRef.setInput('layout', 'stacked');
-    fixture.componentRef.setInput('headingStyle', 'sub-heading');
-    fixture.componentRef.setInput('headingSuffix', 'Settings');
-    fixture.detectChanges();
-
-    const el: HTMLElement = fixture.nativeElement;
-    const heading = el.querySelector('h4') as HTMLElement;
-    expect(heading.textContent?.trim()).toBe('Audio Settings');
-    expect(heading.classList.contains('sub-heading')).toBeTrue();
-    expect(el.querySelector('.form-grid')).toBeNull();
-
-    const options = Array.from(el.querySelectorAll('#auto_conversion_audio option')).map((opt) =>
+    const audOpts = Array.from(el.querySelectorAll('#auto_conversion_audio option')).map((opt) =>
       opt.getAttribute('value'),
     );
-    expect(options).toEqual(['', 'audio/flac', 'audio/opus']);
+    expect(audOpts).toEqual(['', 'audio/flac', 'audio/opus']);
+
+    const vidOpts = Array.from(el.querySelectorAll('#auto_conversion_video option')).map((opt) =>
+      opt.getAttribute('value'),
+    );
+    expect(vidOpts).toEqual(['', 'video/mp4', 'video/webm']);
+
+    expect(el.textContent).toContain(
+      'Stored as-is. Custom previews can still be uploaded manually per entry.',
+    );
+    expect(el.querySelector('.all-blocked-banner')).toBeNull();
   });
 
-  it('renders video configuration with transcoding warning hint and updates form controls', () => {
-    fixture.componentRef.setInput('contentType', ContentType.Video);
-    fixture.detectChanges();
-
+  it('updates form controls when toggling preview and changing auto-conversion', () => {
     const el: HTMLElement = fixture.nativeElement;
-    expect(el.querySelector('h4')?.textContent?.trim()).toBe('Video Configuration');
-
     const select = el.querySelector('#auto_conversion_video') as HTMLSelectElement;
-    const options = Array.from(select.querySelectorAll('option')).map((opt) =>
-      opt.getAttribute('value'),
-    );
-    expect(options).toEqual(['', 'video/mp4', 'video/webm']);
-
-    expect(el.querySelector('small.text-muted')?.textContent?.trim()).toBe(
-      'Converts uploads to the selected format. Transcoding video files can take significant time.',
-    );
-
     select.value = 'video/mp4';
     select.dispatchEvent(new Event('change'));
-    const toggle = el.querySelector('#create_previews_video') as HTMLInputElement;
-    toggle.click();
+
+    const previewToggle = el.querySelector('#create_previews_video') as HTMLInputElement;
+    previewToggle.click();
     fixture.detectChanges();
 
-    expect(formGroup.get('auto_conversion')?.value).toBe('video/mp4');
-    expect(formGroup.get('create_preview')?.value).toBeFalse();
+    const extracted = formGroup.getRawValue();
+    expect(extracted.video.auto_conversion).toBe('video/mp4');
+    expect(extracted.video.create_preview).toBeFalse();
   });
 
-  it('renders generic file notice when content type does not support auto-preview', () => {
-    fixture.componentRef.setInput('contentType', ContentType.File);
-    fixture.componentRef.setInput('headingStyle', 'sub-heading');
-    fixture.componentRef.setInput('headingSuffix', 'Settings');
+  it('collapses media options when blocked and shows read-only warning when all 4 types are blocked', () => {
+    const cfg = createDefaultDatabaseConfig({
+      image: { allowed: false },
+      audio: { allowed: false },
+      video: { allowed: false },
+      generic: { allowed: false },
+    });
+    formGroup.patchValue(cfg);
     fixture.detectChanges();
 
     const el: HTMLElement = fixture.nativeElement;
-    const heading = el.querySelector('h4') as HTMLElement;
-    expect(heading.textContent?.trim()).toBe('File Settings');
-    expect(heading.classList.contains('sub-heading')).toBeTrue();
-    expect(el.querySelector('p.text-muted')?.textContent?.trim()).toBe(
-      "No specific configuration is available for 'Generic File' databases.",
+    expect(el.querySelector('#auto_conversion_image')).toBeNull();
+    expect(el.querySelector('#create_previews_image')).toBeNull();
+    expect(el.querySelector('.all-blocked-banner')?.textContent).toContain(
+      'All media types are currently blocked',
     );
-    expect(el.querySelector('select')).toBeNull();
   });
 });

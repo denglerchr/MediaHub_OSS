@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log/slog"
 	"os"
+	"path/filepath"
 	"strings"
 	"time"
 
@@ -127,14 +128,16 @@ func Apply(ctx context.Context, config *InitConfig, repo repository.Repository, 
 				continue
 			}
 
+			dbCfg, err := dbInit.Config.ToRepoConfig()
+			if err != nil {
+				logger.Error("Invalid database config in init config", "database", dbInit.Name, "error", err)
+				continue
+			}
+
 			db := repository.Database{
-				Name:        dbInit.Name,
-				ContentType: dbInit.ContentType,
-				NMaxQueued:  dbInit.NMaxQueued,
-				Config: repository.DatabaseConfig{
-					CreatePreview:  dbInit.Config.CreatePreview,
-					AutoConversion: dbInit.Config.AutoConversion,
-				},
+				Name:         dbInit.Name,
+				NMaxQueued:   dbInit.NMaxQueued,
+				Config:       dbCfg,
 				Housekeeping: hk,
 				CustomFields: customFields,
 			}
@@ -259,14 +262,32 @@ func Apply(ctx context.Context, config *InitConfig, repo repository.Repository, 
 	return nil
 }
 
-// redactPasswordsInFile encodes the sanitized configuration back to the file system.
+// redactPasswordsInFile encodes the sanitized configuration back to the file system atomically.
 func redactPasswordsInFile(filePath string, config *InitConfig) error {
-	f, err := os.Create(filePath)
+	dir := filepath.Dir(filePath)
+	tmp, err := os.CreateTemp(dir, ".init-redact-*.toml")
 	if err != nil {
 		return err
 	}
-	defer f.Close()
+	tmpPath := tmp.Name()
+	cleanupTmp := true
+	defer func() {
+		if cleanupTmp {
+			_ = os.Remove(tmpPath)
+		}
+	}()
 
-	encoder := toml.NewEncoder(f)
-	return encoder.Encode(config)
+	_ = tmp.Chmod(0o600)
+	if err := toml.NewEncoder(tmp).Encode(config); err != nil {
+		_ = tmp.Close()
+		return err
+	}
+	if err := tmp.Close(); err != nil {
+		return err
+	}
+	if err := os.Rename(tmpPath, filePath); err != nil {
+		return err
+	}
+	cleanupTmp = false
+	return nil
 }

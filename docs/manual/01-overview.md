@@ -31,17 +31,21 @@ Of course it can also be used to store media in other contexts, but in that case
 * **Database & Storage Flexibility**:
   * **Database Drivers**: Built-in support for **SQLite** (single file / edge) and **PostgreSQL** (production scaling).
   * **Storage Drivers**: Local filesystem storage or **S3-compatible object storage** (AWS S3, MinIO, Wasabi, Ceph).
+* **Unified Multi-Media Databases** *(New in v4.0)*:
+  * Databases are no longer locked to a single media type. Every database can ingest, store, preview, transcode, search, export, and sync any combination of `image`, `audio`, `video`, and `generic` files (*Other files* in the UI).
+  * Configure independent per-media-type policies (`allowed`, `create_preview`, and `auto_conversion` for `image`/`audio`/`video`; `allowed` for `generic`), with each entry storing its own `media_type`.
+  * Filter entries by `media_type` (with convenient aliases such as `img`, `audio`, `video`, `generic`/`file`) across listing, search, webhook, and sync queries.
 * **Dynamic Metadata & Custom Fields**:
   * Define custom typed metadata schemas (e.g., `confidence_score` [REAL], `is_defective` [BOOLEAN], `location` [COORDINATE] for GPS positions) per database.
-  * Fields are indexed directly for fast range, comparison, and wildcard text searches (`>`, `<`, `>=`, `<=`, `!=`, `LIKE`), plus bounding-box (`in_box`) spatial searches on `COORDINATE` fields.
+  * Standard fields (including `media_type`), all unified media fields (`width`, `height`, `duration`, `channels`), and custom fields are indexed directly for fast range, comparison, and wildcard text searches (`>`, `<`, `>=`, `<=`, `!=`, `LIKE`), plus bounding-box (`in_box`) spatial searches on `COORDINATE` fields.
   * Automatic client-side extraction of capture timestamps and GPS coordinates (JPEG EXIF / MP4) during upload, pre-filling `COORDINATE` fields.
 * **Automated Housekeeping**:
   * Background worker periodically enforces retention rules.
   * Configure cleanup based on **maximum entry age** (e.g., 30 days, or `0` to disable) and **disk space limits** (e.g., 100GB, or `0` to disable).
 * **Automated Media Transcoding**:
-  * Automatic FFmpeg-powered media conversion on ingestion (e.g., raw camera frames to `JPEG`/`WebP`/`AVIF`, audio to `FLAC`/`Opus`, video to `WebM`/`MP4`).
-  * On-the-fly format conversion (`image` and `audio`) and dynamic image resizing (`width`, `height`, `fit`) upon download without modifying the stored original.
-  * Automated WebP preview generation for UI thumbnail viewing, plus custom WebP preview upload and management endpoints (`POST`/`PUT`/`DELETE .../preview` or optional `preview` multipart upload).
+  * Automatic FFmpeg-powered media conversion on ingestion configured independently per media type (e.g., images to `JPEG`/`WebP`/`AVIF`, audio to `FLAC`/`Opus`, video to `WebM`/`MP4`).
+  * On-the-fly format conversion (`image` and `audio` entries) and dynamic image resizing (`width`, `height`, `fit`) upon download without modifying the stored original.
+  * Automated per-media-type WebP preview generation for UI thumbnail viewing, plus custom WebP preview upload and management endpoints (`POST`/`PUT`/`DELETE .../preview` or optional `preview` multipart upload) across all entry media types.
 * **Hybrid Authentication & RBAC**:
   * Support for **OpenID Connect (OIDC / SSO)** (e.g., Keycloak, Authentik, Okta) with automatic user provisioning.
   * Local **Basic Auth**, **JWT Access/Refresh tokens**, and long-lived **API Keys** with scope restrictions.

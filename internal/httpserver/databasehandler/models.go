@@ -4,24 +4,25 @@ import (
 	"log/slog"
 	"mediahub_oss/internal/housekeeping"
 	"mediahub_oss/internal/logging/audit"
+	"mediahub_oss/internal/media"
 	"mediahub_oss/internal/repository"
 	"mediahub_oss/internal/storage"
 )
 
 type DatabaseHandler struct {
-	Logger      *slog.Logger
-	Auditor     audit.AuditLogger
-	Repo        repository.Repository
-	Storage     storage.StorageProvider
-	HouseKeeper *housekeeping.HouseKeeper
+	Logger         *slog.Logger
+	Auditor        audit.AuditLogger
+	Repo           repository.Repository
+	Storage        storage.StorageProvider
+	HouseKeeper    *housekeeping.HouseKeeper
+	MediaConverter media.MediaConverter
 }
 
 // DatabaseCreatePayload defines the required JSON payload for POST /api/database.
 type DatabaseCreatePayload struct {
 	Name         string                `json:"name"`
-	ContentType  string                `json:"content_type"`
 	NMaxQueued   int                   `json:"n_max_queued"`
-	Config       ConfigPayload         `json:"config"`
+	Config       ConfigInput           `json:"config"`
 	Housekeeping HousekeepingPayload   `json:"housekeeping"`
 	CustomFields []DatabaseCustomField `json:"custom_fields"`
 }
@@ -37,14 +38,23 @@ type DatabaseCustomField struct {
 type DatabaseUpdatePayload struct {
 	Name         string              `json:"name"`
 	NMaxQueued   int                 `json:"n_max_queued"`
-	Config       ConfigPayload       `json:"config"`
+	Config       ConfigInput         `json:"config"`
 	Housekeeping HousekeepingPayload `json:"housekeeping"`
 }
 
-// ConfigPayload defines the JSON structure for type-specific settings.
-type ConfigPayload struct {
-	CreatePreview  bool   `json:"create_preview"`
-	AutoConversion string `json:"auto_conversion"`
+// MediaTypeConfigInput parses partial per-media-type configuration from request JSON.
+type MediaTypeConfigInput struct {
+	Allowed        *bool   `json:"allowed"`
+	CreatePreview  *bool   `json:"create_preview"`
+	AutoConversion *string `json:"auto_conversion"`
+}
+
+// ConfigInput parses nested per-media-type settings while rejecting unknown keys.
+type ConfigInput struct {
+	Image   MediaTypeConfigInput `json:"image"`
+	Audio   MediaTypeConfigInput `json:"audio"`
+	Video   MediaTypeConfigInput `json:"video"`
+	Generic MediaTypeConfigInput `json:"generic"`
 }
 
 // HousekeepingPayload defines the JSON structure for housekeeping rules.
@@ -68,9 +78,8 @@ type HousekeepingResponse struct {
 type DatabaseResponse struct {
 	ID           string                `json:"id"`
 	Name         string                `json:"name"`
-	ContentType  string                `json:"content_type"`
 	NMaxQueued   int                   `json:"n_max_queued"`
-	Config       ConfigPayload         `json:"config"`
+	Config       repository.DatabaseConfig `json:"config"`
 	Housekeeping DatabaseResponseHK    `json:"housekeeping"`
 	CustomFields []DatabaseCustomField `json:"custom_fields"`
 	Stats        DatabaseResponseStats `json:"stats,omitempty"`

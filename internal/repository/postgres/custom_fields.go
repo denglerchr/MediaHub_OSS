@@ -89,6 +89,9 @@ func (r *PostgresRepository) AddCustomField(ctx context.Context, dbID repo.ULID,
 	if field.Name == "" {
 		return repo.CustomFieldDef{}, fmt.Errorf("%w: field name cannot be empty", customerrors.ErrValidation)
 	}
+	if repo.IsReservedCustomFieldName(field.Name) {
+		return repo.CustomFieldDef{}, fmt.Errorf("%w: field name %q is reserved", customerrors.ErrValidation, field.Name)
+	}
 
 	if !field.Type.IsValid() {
 		return repo.CustomFieldDef{}, fmt.Errorf("%w: invalid custom field type", customerrors.ErrValidation)
@@ -218,6 +221,9 @@ func (r *PostgresRepository) UpdateCustomField(ctx context.Context, dbID repo.UL
 		newName = *name
 		if newName == "" {
 			return repo.CustomFieldDef{}, fmt.Errorf("%w: name cannot be empty", customerrors.ErrValidation)
+		}
+		if repo.IsReservedCustomFieldName(newName) {
+			return repo.CustomFieldDef{}, fmt.Errorf("%w: field name %q is reserved", customerrors.ErrValidation, newName)
 		}
 		if !strings.EqualFold(newName, targetField.Name) {
 			for _, f := range existingFields {

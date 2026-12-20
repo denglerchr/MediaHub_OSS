@@ -9,13 +9,14 @@ import (
 
 	"mediahub_oss/internal/httpserver/infohandler"
 	"mediahub_oss/internal/media"
+	repo "mediahub_oss/internal/repository"
 )
 
 type mockMediaConverter struct {
 	media.MediaConverter
 }
 
-func (m *mockMediaConverter) GetOutputMimeTypes(contentType string) []string {
+func (m *mockMediaConverter) GetOutputMimeTypes(mediaType repo.MediaType) []string {
 	return []string{}
 }
 

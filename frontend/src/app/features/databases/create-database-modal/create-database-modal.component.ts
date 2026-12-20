@@ -10,10 +10,10 @@ import {
   ValidationErrors,
   Validators,
 } from '@angular/forms';
-import { DatabaseService } from '../../../core/services/database.service';
-import { ModalService } from '../../../core/services/modal.service';
 import { finalize } from 'rxjs/operators';
-import { DatabaseConfig } from '../../../core/models';
+import { DatabaseCreatePayload, DatabaseService } from '../../../core/services/database.service';
+import { ModalService } from '../../../core/services/modal.service';
+import { createDefaultDatabaseConfig } from '../../../core/models';
 import {
   CUSTOM_FIELD_NAME_MAX_LENGTH,
   CUSTOM_FIELD_NAME_PATTERN,
@@ -25,10 +25,19 @@ import {
   HOUSEKEEPING_INTEGER_PATTERN,
   formatHousekeeping,
 } from '../../../shared/utils/housekeeping';
-import { supportsAutoPreview } from '../../../shared/utils/entry-domain';
 import { ModalComponent } from '../../../shared/components/modal/modal.component';
-import { DatabaseMediaConfigComponent } from '../database-media-config/database-media-config.component';
+import {
+  DatabaseConfigFormGroup,
+  DatabaseMediaConfigComponent,
+  buildDatabaseConfigFormGroup,
+} from '../database-media-config/database-media-config.component';
 import { HousekeepingFieldsComponent } from '../housekeeping-fields/housekeeping-fields.component';
+
+const NON_NEGATIVE_INT_VALIDATORS = [
+  Validators.required,
+  Validators.min(0),
+  Validators.pattern(HOUSEKEEPING_INTEGER_PATTERN),
+];
 
 @Component({
   selector: 'app-create-database-modal',
@@ -63,41 +72,15 @@ export class CreateDatabaseModalComponent implements OnInit, OnDestroy {
           Validators.pattern(DATABASE_NAME_PATTERN),
         ],
       ],
-      content_type: ['image', Validators.required],
-      n_max_queued: [
-        0,
-        [Validators.required, Validators.min(0), Validators.pattern(HOUSEKEEPING_INTEGER_PATTERN)],
-      ],
-      create_preview: [true],
-      auto_conversion: [''],
+      n_max_queued: [0, NON_NEGATIVE_INT_VALIDATORS],
+      config: buildDatabaseConfigFormGroup(),
 
       housekeeping: this.fb.group({
-        interval_value: [
-          1,
-          [
-            Validators.required,
-            Validators.min(0),
-            Validators.pattern(HOUSEKEEPING_INTEGER_PATTERN),
-          ],
-        ],
+        interval_value: [1, NON_NEGATIVE_INT_VALIDATORS],
         interval_unit: ['h'],
-        disk_space_value: [
-          100,
-          [
-            Validators.required,
-            Validators.min(0),
-            Validators.pattern(HOUSEKEEPING_INTEGER_PATTERN),
-          ],
-        ],
+        disk_space_value: [100, NON_NEGATIVE_INT_VALIDATORS],
         disk_space_unit: ['G'],
-        max_age_value: [
-          0,
-          [
-            Validators.required,
-            Validators.min(0),
-            Validators.pattern(HOUSEKEEPING_INTEGER_PATTERN),
-          ],
-        ],
+        max_age_value: [0, NON_NEGATIVE_INT_VALIDATORS],
         max_age_unit: ['d'],
       }),
       custom_fields: this.fb.array([]),
@@ -112,13 +95,6 @@ export class CreateDatabaseModalComponent implements OnInit, OnDestroy {
         if (event.action === 'open' || event.action === 'close') {
           this.resetForm();
         }
-      });
-
-    this.createDbForm
-      .get('content_type')
-      ?.valueChanges.pipe(takeUntilDestroyed(this.destroyRef))
-      .subscribe(() => {
-        this.createDbForm.get('auto_conversion')?.setValue('');
       });
 
     this.customFields.valueChanges.pipe(takeUntilDestroyed(this.destroyRef)).subscribe(() => {
@@ -138,10 +114,8 @@ export class CreateDatabaseModalComponent implements OnInit, OnDestroy {
     this.createDbForm.reset(
       {
         name: '',
-        content_type: 'image',
         n_max_queued: 0,
-        create_preview: true,
-        auto_conversion: '',
+        config: createDefaultDatabaseConfig(),
         housekeeping: {
           interval_value: 1,
           interval_unit: 'h',
@@ -178,8 +152,12 @@ export class CreateDatabaseModalComponent implements OnInit, OnDestroy {
     return isDuplicate ? { duplicate: true } : null;
   };
 
-  trackByIndex(index: number): number {
-    return index;
+  trackByControl(_index: number, control: AbstractControl): AbstractControl {
+    return control;
+  }
+
+  get configGroup(): DatabaseConfigFormGroup {
+    return this.createDbForm.get('config') as DatabaseConfigFormGroup;
   }
 
   get housekeepingGroup(): FormGroup {
@@ -224,12 +202,7 @@ export class CreateDatabaseModalComponent implements OnInit, OnDestroy {
 
     this.isLoading = true;
     const formValue = this.createDbForm.value;
-
-    const config: DatabaseConfig = {};
-    if (supportsAutoPreview(formValue.content_type)) {
-      config.create_preview = formValue.create_preview;
-      config.auto_conversion = formValue.auto_conversion;
-    }
+    const config = this.configGroup.getRawValue();
 
     const hkForm = formValue.housekeeping;
     const reconstructedHousekeeping = {
@@ -239,11 +212,10 @@ export class CreateDatabaseModalComponent implements OnInit, OnDestroy {
       max_age: formatHousekeeping(hkForm.max_age_value, hkForm.max_age_unit, 'duration') ?? '0',
     };
 
-    const payload = {
+    const payload: DatabaseCreatePayload = {
       name: formValue.name,
-      content_type: formValue.content_type,
       n_max_queued: formValue.n_max_queued,
-      config: config,
+      config,
       housekeeping: reconstructedHousekeeping,
       custom_fields: formValue.custom_fields,
     };

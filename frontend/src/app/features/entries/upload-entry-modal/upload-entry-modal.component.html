@@ -6,11 +6,7 @@
       : 'Upload Entry to ' + (currentDatabase?.name || '')
   "
 >
-  <div
-    *ngIf="currentDatabase && uploadForm"
-    appFileDragDrop
-    (filesDropped)="onFilesDropped($event)"
-  >
+  <div *ngIf="currentDatabase" appFileDragDrop (filesDropped)="onFilesDropped($event)">
     <form [formGroup]="uploadForm" (ngSubmit)="onSubmit()">
       <!-- Info Alert for Multiple Uploads -->
       <div class="info-alert" *ngIf="isMultipleUpload">

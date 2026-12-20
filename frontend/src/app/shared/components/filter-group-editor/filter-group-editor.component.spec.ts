@@ -1,7 +1,7 @@
 import { ComponentFixture, TestBed } from '@angular/core/testing';
-import { ContentType, CustomField, SearchFilter } from '../../../core/models';
+import { CustomField, MediaType, SearchFilter } from '../../../core/models';
 import { FilterGroupEditorComponent } from './filter-group-editor.component';
-import { summarizeFilter } from './filter-group.utils';
+import { buildFilterFieldCatalog, summarizeFilter } from './filter-group.utils';
 
 describe('FilterGroupEditorComponent & utils', () => {
   let fixture: ComponentFixture<FilterGroupEditorComponent>;
@@ -20,9 +20,24 @@ describe('FilterGroupEditorComponent & utils', () => {
 
     fixture = TestBed.createComponent(FilterGroupEditorComponent);
     component = fixture.componentInstance;
-    component.contentType = ContentType.Video;
     component.customFields = customFields;
     fixture.detectChanges();
+  });
+
+  it('includes media_type and all unified media fields in the catalog', () => {
+    const catalog = buildFilterFieldCatalog(customFields);
+    const names = catalog.map((f) => f.name);
+    expect(names).toContain('media_type');
+    expect(names).toContain('width');
+    expect(names).toContain('height');
+    expect(names).toContain('duration');
+    expect(names).toContain('channels');
+
+    component.addCondition();
+    component.conditions.at(0).controls.field.setValue('media_type');
+    fixture.detectChanges();
+    expect(component.rowMeta[0].fieldType).toBe('MEDIA_TYPE');
+    expect(component.conditions.at(0).controls.value.value).toBe(MediaType.Image);
   });
 
   it('hydrates an existing FilterGroup and round-trips typed values', () => {
@@ -118,5 +133,30 @@ describe('FilterGroupEditorComponent & utils', () => {
         },
       ],
     });
+  });
+
+  it('canonicalizes media_type/status aliases and codes, matches operators case-insensitively, and rejects whitespace-only TEXT', () => {
+    component.reset({
+      operator: 'and',
+      conditions: [
+        { field: 'media_type', operator: '=', value: 'IMG' },
+        { field: 'media_type', operator: '!=', value: 3 },
+        { field: 'status', operator: '=', value: 'READY' },
+        { field: 'status', operator: '=', value: 4 },
+        { field: 'filename', operator: 'ilike', value: '%clip%' },
+      ],
+    });
+    fixture.detectChanges();
+
+    expect(component.isValid()).toBeTrue();
+    expect(component.conditions.at(0).controls.value.value).toBe(MediaType.Image);
+    expect(component.conditions.at(1).controls.value.value).toBe(MediaType.Video);
+    expect(component.conditions.at(2).controls.value.value).toBe('ready');
+    expect(component.conditions.at(3).controls.value.value).toBe('queued');
+    expect(component.conditions.at(4).controls.operator.value).toBe('ILIKE');
+
+    component.conditions.at(4).controls.value.setValue('   ');
+    expect(component.conditions.at(4).controls.value.hasError('required')).toBeTrue();
+    expect(component.isValid()).toBeFalse();
   });
 });

@@ -72,3 +72,15 @@
   cursor: not-allowed;
   text-decoration: none;
 }
+
+.media-type-badge {
+  display: inline-block;
+  padding: 0.15rem 0.5rem;
+  border-radius: 9999px;
+  font-size: 0.75rem;
+  font-weight: 600;
+  background-color: var(--input-bg);
+  color: var(--text-secondary);
+  border: 1px solid var(--border-color-light);
+  white-space: nowrap;
+}

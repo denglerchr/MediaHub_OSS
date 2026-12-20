@@ -24,8 +24,8 @@ func TestSQLite_BooleanCustomFieldScanning(t *testing.T) {
 	}
 
 	db, err := r.CreateDatabase(ctx, repo.Database{
-		Name:        "bool_cf_db",
-		ContentType: "image",
+		Name:   "bool_cf_db",
+		Config: repo.DefaultDatabaseConfig(),
 		CustomFields: []repo.CustomFieldDef{
 			{Name: "is_favorite", Type: repo.CustomFieldTypeBoolean, IsIndexed: true},
 			{Name: "is_archived", Type: repo.CustomFieldTypeBoolean, IsIndexed: false},
@@ -40,7 +40,8 @@ func TestSQLite_BooleanCustomFieldScanning(t *testing.T) {
 		MimeType:    "image/jpeg",
 		Size:        1024,
 		Status:      repo.EntryStatusReady,
-		MediaFields: map[string]any{"width": 100, "height": 100},
+		MediaType:   repo.MediaTypeImage,
+		MediaFields: repo.MediaFields{Width: 100, Height: 100},
 		CustomFields: map[string]any{
 			"is_favorite": true,
 			"is_archived": false,
@@ -56,7 +57,8 @@ func TestSQLite_BooleanCustomFieldScanning(t *testing.T) {
 		MimeType:    "image/jpeg",
 		Size:        512,
 		Status:      repo.EntryStatusReady,
-		MediaFields: map[string]any{"width": 50, "height": 50},
+		MediaType:   repo.MediaTypeImage,
+		MediaFields: repo.MediaFields{Width: 50, Height: 50},
 	})
 	if err != nil {
 		t.Fatalf("failed to create null entry: %v", err)
@@ -117,8 +119,8 @@ func TestSQLite_CustomFieldsCache_SliceAliasingImmunity(t *testing.T) {
 	}
 
 	db, err := r.CreateDatabase(ctx, repo.Database{
-		Name:        "alias_test_db",
-		ContentType: "image",
+		Name:   "alias_test_db",
+		Config: repo.DefaultDatabaseConfig(),
 		CustomFields: []repo.CustomFieldDef{
 			{Name: "photographer", Type: repo.CustomFieldTypeText, IsIndexed: true},
 		},
@@ -161,8 +163,8 @@ func TestSQLite_CustomFieldsCache_ConcurrentDDLAndReads(t *testing.T) {
 	}
 
 	db, err := r.CreateDatabase(ctx, repo.Database{
-		Name:        "concurrent_cf_db",
-		ContentType: "image",
+		Name:   "concurrent_cf_db",
+		Config: repo.DefaultDatabaseConfig(),
 	})
 	if err != nil {
 		t.Fatalf("failed to create database: %v", err)

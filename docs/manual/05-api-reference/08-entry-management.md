@@ -32,8 +32,8 @@ Uploads a single media file into a database using `multipart/form-data`.
      }
      ```
      * **`COORDINATE` custom fields** *(New in v3.2)* are sent as an object: `{"location": {"latitude": 48.137154, "longitude": 11.576124}}` (aliases `lat` / `lon` / `lng` are accepted; latitude must be within `-90…90`, longitude within `-180…180`).
-  2. `file` (binary file part): Raw binary content of the file.
-  3. `preview` (optional binary file part, `Content-Type: image/webp`): Custom WebP preview image (static or animated WebP allowed, max **128 KiB** / `131,072` bytes, max **200 × 200** pixels). When provided, automatic preview generation is skipped even if `create_preview` is enabled, and custom previews are accepted across all database `content_type`s (including `file`). Invalid or oversized previews fail with `400`, `413`, or `415`.
+  2. `file` (binary file part): Raw binary content of the file. MediaHub normalizes its `Content-Type` (falling back to the filename extension when `Content-Type` is omitted or `application/octet-stream`), classifies it strictly into `image`, `audio`, `video`, or `generic`, checks `config.<media_type>.allowed` (`415 Unsupported Media Type` if disallowed — disabled `image`/`audio`/`video` types never fall back to `generic`), and applies that media type's `create_preview` and `auto_conversion` settings.
+  3. `preview` (optional binary file part, `Content-Type: image/webp`): Custom WebP preview image (static or animated WebP allowed, max **128 KiB** / `131,072` bytes, max **200 × 200** pixels). When provided, automatic preview generation is skipped even if `create_preview` is enabled, and custom previews are accepted across all entry `media_type`s (including `generic`). Invalid or oversized previews fail with `400`, `413`, or `415`.
 
 ### Response Case 1: Synchronous Processing (`201 Created`)
 Returned for small, synchronous uploads.
@@ -46,6 +46,7 @@ Returned for small, synchronous uploads.
   "updated_at": 1780713655000,
   "filesize": 8945000,
   "preview_filesize": 800,
+  "media_type": "audio",
   "mime_type": "audio/flac",
   "filename": "my_song.flac",
   "status": "ready",
@@ -61,7 +62,7 @@ Returned for small, synchronous uploads.
 ```
 
 ### Response Case 2: Asynchronous Processing (`202 Accepted`)
-Returned for large files (`> max_sync_upload_size`) or queued jobs (`status` is `"processing"` or `"queued"`). Returns a partial metadata object (`database_id`, `id`, `status`, `timestamp`, `created_at`, `updated_at`, `mime_type`, `custom_fields`). The client should poll `GET /api/database/{database_id}/entry/{id}` until `status` becomes `"ready"`.
+Returned for large files (`> max_sync_upload_size`) or queued jobs (`status` is `"processing"` or `"queued"`). Returns a partial metadata object (`database_id`, `id`, `status`, `timestamp`, `created_at`, `updated_at`, `media_type`, `mime_type`, `custom_fields`). The client should poll `GET /api/database/{database_id}/entry/{id}` until `status` becomes `"ready"`.
 
 If all processing slots are occupied and the database queue (`n_max_queued`) is full, the upload is rejected with `503 Service Unavailable`.
 
@@ -86,7 +87,7 @@ Retrieves all metadata for a single entry.
 
 ## `PATCH /api/database/{database_id}/entry/{id}`
 
-Updates mutable metadata (`timestamp`, `filename`, `custom_fields`) of an existing entry.
+Updates mutable metadata (`timestamp`, `filename`, `custom_fields`) of an existing entry. `media_type` (along with `mime_type`, `filesize`, and `media_fields`) is read-only.
 
 * **Role Required**: `can_edit` on database
 * **Path Parameters**:
@@ -119,10 +120,10 @@ Retrieves the raw file binary or an on-the-fly transformed derivative. Supports 
     * **Supported Image Formats**: `jpeg` (`image/jpeg`), `png` (`image/png`), `webp` (`image/webp`), `gif` (`image/gif`), `avif` (`image/avif`).
     * **Supported Audio Formats**: `mp3` (`audio/mpeg`), `wav` (`audio/wav`), `ogg` (`audio/ogg`), `flac` (`audio/flac`), `opus` (`audio/opus`).
     * Any other target format returns `400 Bad Request`.
-  * `width` (integer, `> 0`): Target width in pixels (`image` databases only).
-  * `height` (integer, `> 0`): Target height in pixels (`image` databases only).
+  * `width` (integer, `> 0`): Target width in pixels (`image` entries only).
+  * `height` (integer, `> 0`): Target height in pixels (`image` entries only).
     * If only one of `width` or `height` is provided, the other dimension is calculated automatically to preserve the original aspect ratio (`fit` is ignored).
-  * `fit` (string): Scaling behavior when both `width` and `height` are specified (`image` databases only). Defaults to `cut`:
+  * `fit` (string): Scaling behavior when both `width` and `height` are specified (`image` entries only). Defaults to `cut`:
     * `cut` *(default)*: Scales the image to fill the target `width` × `height` box while preserving aspect ratio, then center-crops any overflowing edges.
     * `stretch`: Scales the image to the exact `width` × `height` dimensions without preserving aspect ratio.
     * `pad-white`: Scales the image to fit inside the `width` × `height` box while preserving aspect ratio, padding any remaining space with white bars.
@@ -131,11 +132,11 @@ Retrieves the raw file binary or an on-the-fly transformed derivative. Supports 
   * `Accept`: `*/*` (default binary download) or `application/json` (Base64 data wrapper).
   * `Range`: `bytes=0-1023` (Triggers `206 Partial Content` streaming response when `Accept` is binary and no transformation is requested).
 
-### Transformation Rules by Database Content Type
+### Transformation Rules by Entry Media Type
 * **`image`**: Supports `format`, `width`, `height`, and `fit`.
 * **`audio`**: Supports `format`. Providing `width`, `height`, or `fit` returns `400 Bad Request`.
 * **`video`**: On-the-fly transformations are not supported; providing any transformation parameter returns `501 Not Implemented`.
-* **`file`**: Transformations are not applicable; providing any transformation parameter returns `400 Bad Request`.
+* **`generic`**: Transformations are not applicable; providing any transformation parameter returns `400 Bad Request`.
 
 > **Note**: On-the-fly transformations do not modify the stored entry in the database or on disk. If the requested `format` matches the stored file's MIME type and no resizing is requested, conversion is bypassed and the stored file is served directly.
 
@@ -154,16 +155,16 @@ When transformed, `filename`, `mime_type`, and `size` reflect the transformed ou
 ```
 
 ### Additional Error Responses
-* `400 Bad Request`: Invalid dimensions, unknown `fit` mode, unsupported target format, or disallowed parameters for the database content type.
+* `400 Bad Request`: Invalid dimensions, unknown `fit` mode, unsupported target format, or disallowed parameters for the entry `media_type`.
 * `409 Conflict`: Entry is still being processed.
-* `501 Not Implemented`: Transformation requested on a `video` database.
+* `501 Not Implemented`: Transformation requested on a `video` entry.
 * `503 Service Unavailable`: Server transformation concurrency limit reached.
 
 ---
 
 ## `GET /api/database/{database_id}/entry/{id}/preview`
 
-Retrieves the generated or manually uploaded WebP preview thumbnail for an entry (`image/webp`). Supported across all database `content_type`s (including `file`). Supports **Content Negotiation**.
+Retrieves the generated or manually uploaded WebP preview thumbnail for an entry (`image/webp`). Supported across all entry `media_type`s (including `generic`). Supports **Content Negotiation**.
 
 * **Role Required**: `can_view` on database
 * **Path Parameters**:
@@ -179,7 +180,7 @@ Returns binary WebP payload (with `Cache-Control: no-cache`) or JSON Base64 stri
 
 ## `POST /api/database/{database_id}/entry/{id}/preview`
 
-Adds a custom WebP preview to an existing entry **only if it does not already have one** (`preview_filesize == 0`). Supported across all database `content_type`s (including `file`), regardless of `create_preview`. Designed for programmatic clients.
+Adds a custom WebP preview to an existing entry **only if it does not already have one** (`preview_filesize == 0`). Supported across all entry `media_type`s (including `generic`), regardless of `create_preview`. Designed for programmatic clients.
 
 * **Role Required**: `can_create` on database
 * **Path Parameters**:

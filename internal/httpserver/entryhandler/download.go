@@ -52,7 +52,7 @@ func (h *EntryHandler) GetEntryFile(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	convOpts, needsConversion, ok := h.parseAndValidateTransform(w, r, dbID, filemeta)
+	convOpts, needsConversion, ok := h.parseAndValidateTransform(w, r, filemeta)
 	if !ok {
 		return
 	}

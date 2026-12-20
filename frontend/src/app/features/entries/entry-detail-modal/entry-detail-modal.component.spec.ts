@@ -13,7 +13,7 @@ import { DatabaseService } from '../../../core/services/database.service';
 import { AuthService } from '../../../core/services/auth.service';
 import { ModalService } from '../../../core/services/modal.service';
 import { NotificationService } from '../../../core/services/notification.service';
-import { Database, Entry, User } from '../../../core/models';
+import { createDefaultDatabaseConfig, Database, Entry, User } from '../../../core/models';
 
 describe('EntryDetailModalComponent — FE-012/FE-023/FE-024 regressions', () => {
   let fixture: ComponentFixture<EntryDetailModalComponent>;
@@ -29,12 +29,14 @@ describe('EntryDetailModalComponent — FE-012/FE-023/FE-024 regressions', () =>
   let clearSelectedEntrySpy: jasmine.Spy;
   let notificationService: jasmine.SpyObj<NotificationService>;
 
-  const db = {
+  const db: Database = {
     id: 'db1',
     name: 'DB One',
-    content_type: 'audio',
+    n_max_queued: 0,
+    config: createDefaultDatabaseConfig(),
+    housekeeping: { interval: '0', disk_space: '0', max_age: '0' },
     custom_fields: [],
-  } as unknown as Database;
+  };
 
   const user = { id: 'u1', username: 'alice', is_admin: true, permissions: [] } as unknown as User;
 
@@ -680,5 +682,106 @@ describe('EntryDetailModalComponent — FE-012/FE-023/FE-024 regressions', () =>
     component.onPreviewFallbackError();
     fixture.detectChanges();
     expect(fixture.nativeElement.querySelector('img.audio-waveform')).toBeNull();
+  });
+
+  it('displays Media Type, hides null/unset Media Properties, and still renders null Custom Metadata', () => {
+    const dbWithFields: Database = {
+      ...db,
+      custom_fields: [
+        { id: 1, name: 'location_note', type: 'TEXT' },
+        { id: 2, name: 'verified', type: 'BOOLEAN' },
+      ],
+    };
+    selectedDatabase$.next(dbWithFields);
+
+    const imgEntry: Entry = {
+      ...makeEntry('image/jpeg'),
+      media_type: 'image',
+      media_fields: { width: 1200, height: 800 },
+      custom_fields: { location_note: null, verified: null },
+    };
+    getEntryMetaSpy.and.returnValue(of(imgEntry));
+    getEntryFileBlobSpy.and.returnValue(of(new Blob(['img'], { type: 'image/jpeg' })));
+    spyOn(URL, 'createObjectURL').and.returnValue('blob:img');
+    spyOn(URL, 'revokeObjectURL');
+
+    modalService.open(EntryDetailModalComponent.MODAL_ID);
+    selectedEntry$.next(imgEntry);
+    fixture.detectChanges();
+
+    const text = (fixture.nativeElement as HTMLElement).textContent ?? '';
+    expect(text).toContain('Media Type');
+    expect(text).toContain('Image');
+    expect(text).toContain('Media Properties');
+    expect(text).toContain('Dimensions');
+    expect(text).toContain('1200 x');
+    expect(text).not.toContain('Duration');
+    expect(text).not.toContain('Channels');
+    expect(text).toContain('Custom Metadata');
+    expect(text).toContain('location_note');
+    expect(text).toContain('verified');
+    expect(text).toContain('N/A');
+
+    // Generic file with no media properties hides the Media Properties section completely
+    const genericEntry: Entry = {
+      ...makeEntry('application/pdf'),
+      id: 9,
+      media_type: 'generic',
+      filename: 'spec.pdf',
+      media_fields: {},
+      custom_fields: {},
+    };
+    getEntryMetaSpy.and.returnValue(of(genericEntry));
+    selectedEntry$.next(genericEntry);
+    fixture.detectChanges();
+
+    const genericText = (fixture.nativeElement as HTMLElement).textContent ?? '';
+    expect(genericText).toContain('Other files');
+    expect(genericText).not.toContain('Media Properties');
+    expect(genericText).toContain('location_note');
+    expect(genericText).toContain('N/A');
+  });
+
+  it('refreshes generic entry metadata in place without re-fetching getEntryMeta', () => {
+    const genericEntry: Entry = {
+      ...makeEntry('application/pdf'),
+      id: 15,
+      media_type: 'generic',
+      filename: 'old-doc.pdf',
+      custom_fields: {},
+    };
+    getEntryMetaSpy.and.returnValue(of(genericEntry));
+
+    modalService.open(EntryDetailModalComponent.MODAL_ID);
+    selectedEntry$.next(genericEntry);
+    fixture.detectChanges();
+
+    const metaCallsAfterLoad = getEntryMetaSpy.calls.count();
+    selectedEntry$.next({ ...genericEntry, filename: 'new-doc.pdf' });
+    fixture.detectChanges();
+
+    expect(getEntryMetaSpy.calls.count()).toBe(metaCallsAfterLoad);
+    expect(component.entryForMetadata?.filename).toBe('new-doc.pdf');
+  });
+
+  it('skips /file loading when the selected entry is still queued', () => {
+    const queuedEntry: Entry = {
+      ...makeEntry('image/jpeg'),
+      id: 22,
+      status: 'queued',
+      media_type: 'image',
+    };
+    getEntryMetaSpy.and.returnValue(of(queuedEntry));
+    getEntryFileBlobSpy.calls.reset();
+    getEntryFileUrlSpy.calls.reset();
+
+    modalService.open(EntryDetailModalComponent.MODAL_ID);
+    selectedEntry$.next(queuedEntry);
+    fixture.detectChanges();
+
+    expect(getEntryFileBlobSpy).not.toHaveBeenCalled();
+    expect(getEntryFileUrlSpy).not.toHaveBeenCalled();
+    expect(component.isLoadingFile).toBeFalse();
+    expect(component.entryForMetadata?.status).toBe('queued');
   });
 });

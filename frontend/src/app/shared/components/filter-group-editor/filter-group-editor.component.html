@@ -46,13 +46,11 @@
                     }
                   </optgroup>
                 }
-                @if (mediaFieldOptions.length > 0) {
-                  <optgroup label="Media Fields">
-                    @for (f of mediaFieldOptions; track f.name) {
-                      <option [value]="f.name">{{ f.label }}</option>
-                    }
-                  </optgroup>
-                }
+                <optgroup label="Media Fields">
+                  @for (f of mediaFieldOptions; track f.name) {
+                    <option [value]="f.name">{{ f.label }}</option>
+                  }
+                </optgroup>
                 <optgroup label="Standard Fields">
                   @for (f of standardFieldOptions; track f.name) {
                     <option [value]="f.name">{{ f.label }}</option>
@@ -93,6 +91,17 @@
                   >
                     @for (st of statusOptions; track st) {
                       <option [value]="st">{{ st }}</option>
+                    }
+                  </select>
+                }
+                @case ('MEDIA_TYPE') {
+                  <select
+                    formControlName="value"
+                    class="form-control form-control-sm"
+                    aria-label="Media type value"
+                  >
+                    @for (mt of mediaTypeOptions; track mt.value) {
+                      <option [value]="mt.value">{{ mt.label }}</option>
                     }
                   </select>
                 }

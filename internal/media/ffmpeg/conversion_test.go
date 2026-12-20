@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"mediahub_oss/internal/media"
+	repo "mediahub_oss/internal/repository"
 )
 
 func TestBuildImageFilter(t *testing.T) {
@@ -146,7 +147,7 @@ func TestCapabilities_RecommendedVsAllSupported(t *testing.T) {
 	c.initConversions()
 
 	// GetOutputMimeTypes should only return IsRecommended profiles
-	imageOutputs := c.GetOutputMimeTypes("image")
+	imageOutputs := c.GetOutputMimeTypes(repo.MediaTypeImage)
 	for _, rec := range []string{"image/jpeg", "image/webp", "image/avif"} {
 		if !slices.Contains(imageOutputs, rec) {
 			t.Errorf("expected recommended image output %q in %v", rec, imageOutputs)
@@ -158,7 +159,7 @@ func TestCapabilities_RecommendedVsAllSupported(t *testing.T) {
 		}
 	}
 
-	audioOutputs := c.GetOutputMimeTypes("audio")
+	audioOutputs := c.GetOutputMimeTypes(repo.MediaTypeAudio)
 	for _, rec := range []string{"audio/flac", "audio/opus"} {
 		if !slices.Contains(audioOutputs, rec) {
 			t.Errorf("expected recommended audio output %q in %v", rec, audioOutputs)
@@ -245,15 +246,15 @@ func TestExtractFields_EdgeCases(t *testing.T) {
 	})
 	probe.Format.Duration = "-0.001" // non-positive format duration should not override valid stream duration
 
-	fields, err := extractFields(probe, "audio")
+	fields, err := extractFields(probe, repo.MediaTypeAudio)
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
-	if fields["channels"] != uint8(math.MaxUint8) {
-		t.Errorf("expected channels clamped to %d, got %v", math.MaxUint8, fields["channels"])
+	if fields.Channels != math.MaxUint8 {
+		t.Errorf("expected channels clamped to %d, got %v", math.MaxUint8, fields.Channels)
 	}
-	if fields["duration"] != 12.5 {
-		t.Errorf("expected duration 12.5, got %v", fields["duration"])
+	if fields.Duration != 12.5 {
+		t.Errorf("expected duration 12.5, got %v", fields.Duration)
 	}
 }
 

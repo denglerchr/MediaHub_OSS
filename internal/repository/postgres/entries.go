@@ -19,13 +19,15 @@ import (
 
 // CreateEntry inserts a new entry into the database's specific table and updates global stats.
 func (r *PostgresRepository) CreateEntry(ctx context.Context, db repo.Database, entry repo.Entry) (repo.Entry, error) {
-	isValidMime, err := media.IsMimeOfType(db.ContentType, entry.MimeType)
-	if err != nil {
-		return repo.Entry{}, err
+	mediaType := entry.MediaType
+	if !mediaType.IsValid() {
+		mediaType = media.ClassifyMimeType(entry.MimeType)
 	}
-	if !isValidMime {
+	if !db.Config.IsAllowed(mediaType) {
 		return repo.Entry{}, customerrors.ErrBadMimeType
 	}
+	entry.MediaType = mediaType
+	entry.MediaFields = entry.MediaFields.RestrictTo(mediaType)
 
 	dbNowExpr := squirrel.Expr("(EXTRACT(EPOCH FROM clock_timestamp()) * 1000)::BIGINT")
 
@@ -36,6 +38,7 @@ func (r *PostgresRepository) CreateEntry(ctx context.Context, db repo.Database, 
 		"preview_filesize": entry.PreviewSize,
 		"filename":         entry.FileName,
 		"status":           entry.Status,
+		"media_type":       uint8(mediaType),
 		"mime_type":        entry.MimeType,
 	}
 
@@ -50,9 +53,7 @@ func (r *PostgresRepository) CreateEntry(ctx context.Context, db repo.Database, 
 		insertData["id"] = entry.ID
 	}
 
-	for key, value := range entry.MediaFields {
-		insertData[key] = value
-	}
+	sqlutil.SetMediaFields(insertData, entry.MediaFields)
 	if err := mapCustomFieldsToPostgresColumns(db.CustomFields, entry.CustomFields, insertData); err != nil {
 		return repo.Entry{}, err
 	}
@@ -166,6 +167,9 @@ func (r *PostgresRepository) GetEntries(ctx context.Context, dbID repo.ULID, opt
 	if len(opts.Statuses) > 0 {
 		builder = builder.Where(squirrel.Eq{"status": opts.Statuses})
 	}
+	if len(opts.MediaTypes) > 0 {
+		builder = builder.Where(squirrel.Eq{"media_type": opts.MediaTypes})
+	}
 	if opts.IDStart > 0 {
 		builder = builder.Where(squirrel.GtOrEq{"id": opts.IDStart})
 	}
@@ -242,18 +246,24 @@ func (r *PostgresRepository) UpdateEntry(ctx context.Context, dbID repo.ULID, en
 		return repo.Entry{}, customerrors.ErrNotFound
 	}
 
+	mediaType := entry.MediaType
+	if !mediaType.IsValid() {
+		mediaType = media.ClassifyMimeType(entry.MimeType)
+	}
+	entry.MediaType = mediaType
+	entry.MediaFields = entry.MediaFields.RestrictTo(mediaType)
+
 	updateData := map[string]any{
 		"updated_at":       squirrel.Expr("(EXTRACT(EPOCH FROM clock_timestamp()) * 1000)::BIGINT"),
 		"filesize":         entry.Size,
 		"preview_filesize": entry.PreviewSize,
 		"filename":         entry.FileName,
 		"status":           entry.Status,
+		"media_type":       uint8(mediaType),
 		"mime_type":        entry.MimeType,
 	}
 
-	for key, value := range entry.MediaFields {
-		updateData[key] = value
-	}
+	sqlutil.SetMediaFields(updateData, entry.MediaFields)
 
 	updateQuery, argsUpdate, err := r.Builder.Update(tableName).
 		SetMap(updateData).
@@ -409,18 +419,24 @@ func (r *PostgresRepository) EnqueueEntry(ctx context.Context, dbID repo.ULID, e
 
 	delta := (int64(entry.Size) + int64(entry.PreviewSize)) - (int64(oldSize) + int64(oldPreviewSize))
 
+	mediaType := entry.MediaType
+	if !mediaType.IsValid() {
+		mediaType = media.ClassifyMimeType(entry.MimeType)
+	}
+	entry.MediaType = mediaType
+	entry.MediaFields = entry.MediaFields.RestrictTo(mediaType)
+
 	updateData := map[string]any{
 		"updated_at":       squirrel.Expr("(EXTRACT(EPOCH FROM clock_timestamp()) * 1000)::BIGINT"),
 		"filesize":         entry.Size,
 		"preview_filesize": entry.PreviewSize,
 		"filename":         entry.FileName,
 		"status":           repo.EntryStatusQueued,
+		"media_type":       uint8(mediaType),
 		"mime_type":        entry.MimeType,
 	}
 
-	for key, value := range entry.MediaFields {
-		updateData[key] = value
-	}
+	sqlutil.SetMediaFields(updateData, entry.MediaFields)
 
 	updateQuery, argsUpdate, err := r.Builder.Update(tableName).
 		SetMap(updateData).

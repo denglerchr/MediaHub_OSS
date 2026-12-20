@@ -282,9 +282,10 @@ func TestFilterValidateAndMatchEntry(t *testing.T) {
 		Timestamp:   time.UnixMilli(1780713653123),
 		CreatedAt:   time.UnixMilli(1780713654000),
 		UpdatedAt:   time.UnixMilli(1780713655000),
+		MediaType:   repo.MediaTypeImage,
 		MimeType:    "image/jpeg",
 		Status:      repo.EntryStatusReady,
-		MediaFields: map[string]any{"width": uint64(1920), "height": uint64(1080)},
+		MediaFields: repo.MediaFields{Width: 1920, Height: 1080},
 		CustomFields: map[string]any{
 			"anomaly": true,
 			"score":   0.92,
@@ -303,6 +304,7 @@ func TestFilterValidateAndMatchEntry(t *testing.T) {
 			{Field: "score", Operator: ">=", Value: 0.9},
 			{Field: "width", Operator: ">", Value: 1000},
 			{Field: "status", Operator: "=", Value: "ready"},
+			{Field: "media_type", Operator: "=", Value: "img"},
 			{Field: "filename", Operator: "ILIKE", Value: "frame_%_01.jpg"},
 			{Field: "camera", Operator: "LIKE", Value: "Line-3\\_Cam"},
 			{
@@ -318,7 +320,7 @@ func TestFilterValidateAndMatchEntry(t *testing.T) {
 		},
 	}
 
-	if err := ValidateFilterGroup(fg, "image", customFields); err != nil {
+	if err := ValidateFilterGroup(fg, customFields); err != nil {
 		t.Fatalf("expected filter to validate, got: %v", err)
 	}
 	if !MatchEntry(fg, entry, customFields) {
@@ -355,26 +357,40 @@ func TestFilterValidateAndMatchEntry(t *testing.T) {
 		Operator:   "and",
 		Conditions: []repo.Condition{{Field: "nonexistent", Operator: "=", Value: 1}},
 	}
-	if err := ValidateFilterGroup(badFG, "image", customFields); err == nil {
+	if err := ValidateFilterGroup(badFG, customFields); err == nil {
 		t.Fatal("expected validation failure for unknown field")
+	}
+	if err := ValidateFilterGroup(&repo.FilterGroup{
+		Operator:   "and",
+		Conditions: []repo.Condition{{Field: "media_type", Operator: ">", Value: "img"}},
+	}, customFields); err == nil {
+		t.Fatal("expected validation failure for '>' operator on media_type")
+	}
+	if err := ValidateFilterGroup(&repo.FilterGroup{
+		Operator:   "and",
+		Conditions: []repo.Condition{{Field: "media_type", Operator: "=", Value: "unknown_type"}},
+	}, customFields); err == nil {
+		t.Fatal("expected validation failure for unknown media_type value")
 	}
 
 	// Audio uint8 channels & json.Number support in MatchEntry
 	audioEntry := repo.Entry{
 		ID:          43,
 		FileName:    "sample.flac",
+		MediaType:   repo.MediaTypeAudio,
 		MimeType:    "audio/flac",
 		Status:      repo.EntryStatusReady,
-		MediaFields: map[string]any{"channels": uint8(2), "duration": 4.5},
+		MediaFields: repo.MediaFields{Channels: 2, Duration: 4.5},
 	}
 	audioFG := &repo.FilterGroup{
 		Operator: "and",
 		Conditions: []repo.Condition{
+			{Field: "media_type", Operator: "!=", Value: "other"},
 			{Field: "channels", Operator: ">=", Value: 2},
 			{Field: "duration", Operator: ">", Value: json.Number("4.0")},
 		},
 	}
-	if err := ValidateFilterGroup(audioFG, "audio", nil); err != nil {
+	if err := ValidateFilterGroup(audioFG, nil); err != nil {
 		t.Fatalf("expected audio FilterGroup to validate, got: %v", err)
 	}
 	if !MatchEntry(audioFG, audioEntry, nil) {

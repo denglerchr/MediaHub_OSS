@@ -1,11 +1,5 @@
 package media
 
-// FieldDef defines a media-specific metadata field and its database type.
-type FieldDef struct {
-	Name string
-	Type string // e.g., "int64", "float64", "string", ...
-}
-
 type ConversionCheck struct {
 	NeedsConversion bool // false if mime types are aliases or are equal and no resize/fit is requested
 	CanConvert      bool // indicates capability to convert to target

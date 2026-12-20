@@ -19,14 +19,15 @@ import (
 
 // CreateEntry inserts a new entry into the database's specific table and updates global stats.
 func (r *SQLiteRepository) CreateEntry(ctx context.Context, db repo.Database, entry repo.Entry) (repo.Entry, error) {
-	// Verify mime type matching DB's content type
-	isValidMime, err := media.IsMimeOfType(db.ContentType, entry.MimeType)
-	if err != nil {
-		return repo.Entry{}, err
+	mediaType := entry.MediaType
+	if !mediaType.IsValid() {
+		mediaType = media.ClassifyMimeType(entry.MimeType)
 	}
-	if !isValidMime {
+	if !db.Config.IsAllowed(mediaType) {
 		return repo.Entry{}, customerrors.ErrBadMimeType
 	}
+	entry.MediaType = mediaType
+	entry.MediaFields = entry.MediaFields.RestrictTo(mediaType)
 
 	// Establish timing (SQLite case, with single client, we take client time)
 	now := time.Now()
@@ -36,7 +37,6 @@ func (r *SQLiteRepository) CreateEntry(ctx context.Context, db repo.Database, en
 	}
 
 	// Map standard columns
-	// Squirrel's SetMap is perfect for our highly dynamic schema
 	insertData := map[string]any{
 		"timestamp":        entryTime.UnixMilli(),
 		"created_at":       now.UnixMilli(),
@@ -46,6 +46,7 @@ func (r *SQLiteRepository) CreateEntry(ctx context.Context, db repo.Database, en
 		"filename":         entry.FileName,
 		"status":           entry.Status,
 		"mime_type":        entry.MimeType,
+		"media_type":       uint8(entry.MediaType),
 	}
 
 	// Conditionally append the explicit ID if provided.
@@ -54,10 +55,7 @@ func (r *SQLiteRepository) CreateEntry(ctx context.Context, db repo.Database, en
 		insertData["id"] = entry.ID
 	}
 
-	// Dynamically append Media and Custom fields
-	for key, value := range entry.MediaFields {
-		insertData[key] = value
-	}
+	sqlutil.SetMediaFields(insertData, entry.MediaFields)
 	if err := mapCustomFieldsToSQLiteColumns(db.CustomFields, entry.CustomFields, insertData); err != nil {
 		return repo.Entry{}, err
 	}
@@ -173,6 +171,9 @@ func (r *SQLiteRepository) GetEntries(ctx context.Context, dbID repo.ULID, opts 
 	if len(opts.Statuses) > 0 {
 		builder = builder.Where(squirrel.Eq{"status": opts.Statuses})
 	}
+	if len(opts.MediaTypes) > 0 {
+		builder = builder.Where(squirrel.Eq{"media_type": opts.MediaTypes})
+	}
 	if opts.IDStart > 0 {
 		builder = builder.Where(squirrel.GtOrEq{"id": opts.IDStart})
 	}
@@ -251,6 +252,13 @@ func (r *SQLiteRepository) UpdateEntry(ctx context.Context, dbID repo.ULID, entr
 	}
 
 	// 3. Update the entry row with new data
+	mediaType := entry.MediaType
+	if !mediaType.IsValid() {
+		mediaType = media.ClassifyMimeType(entry.MimeType)
+	}
+	entry.MediaType = mediaType
+	entry.MediaFields = entry.MediaFields.RestrictTo(mediaType)
+
 	now := time.Now().UnixMilli()
 	updateData := map[string]any{
 		"updated_at":       now,
@@ -258,12 +266,11 @@ func (r *SQLiteRepository) UpdateEntry(ctx context.Context, dbID repo.ULID, entr
 		"preview_filesize": entry.PreviewSize,
 		"filename":         entry.FileName,
 		"status":           entry.Status,
+		"media_type":       uint8(mediaType),
 		"mime_type":        entry.MimeType,
 	}
 
-	for key, value := range entry.MediaFields {
-		updateData[key] = value
-	}
+	sqlutil.SetMediaFields(updateData, entry.MediaFields)
 
 	updateQuery, argsUpdate, err := r.Builder.Update(tableName).
 		SetMap(updateData).
@@ -403,6 +410,13 @@ func (r *SQLiteRepository) EnqueueEntry(ctx context.Context, dbID repo.ULID, ent
 
 	delta := (int64(entry.Size) + int64(entry.PreviewSize)) - (int64(oldSize) + int64(oldPreviewSize))
 
+	mediaType := entry.MediaType
+	if !mediaType.IsValid() {
+		mediaType = media.ClassifyMimeType(entry.MimeType)
+	}
+	entry.MediaType = mediaType
+	entry.MediaFields = entry.MediaFields.RestrictTo(mediaType)
+
 	now := time.Now().UnixMilli()
 	updateData := map[string]any{
 		"updated_at":       now,
@@ -410,12 +424,11 @@ func (r *SQLiteRepository) EnqueueEntry(ctx context.Context, dbID repo.ULID, ent
 		"preview_filesize": entry.PreviewSize,
 		"filename":         entry.FileName,
 		"status":           repo.EntryStatusQueued,
+		"media_type":       uint8(mediaType),
 		"mime_type":        entry.MimeType,
 	}
 
-	for key, value := range entry.MediaFields {
-		updateData[key] = value
-	}
+	sqlutil.SetMediaFields(updateData, entry.MediaFields)
 
 	updateQuery, argsUpdate, err := r.Builder.Update(tableName).
 		SetMap(updateData).

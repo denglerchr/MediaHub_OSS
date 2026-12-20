@@ -126,6 +126,9 @@ func (r *SQLiteRepository) AddCustomField(ctx context.Context, dbID repo.ULID, f
 	if field.Name == "" {
 		return repo.CustomFieldDef{}, fmt.Errorf("%w: field name cannot be empty", customerrors.ErrValidation)
 	}
+	if repo.IsReservedCustomFieldName(field.Name) {
+		return repo.CustomFieldDef{}, fmt.Errorf("%w: field name %q is reserved", customerrors.ErrValidation, field.Name)
+	}
 
 	// Validate type
 	if !field.Type.IsValid() {
@@ -247,6 +250,9 @@ func (r *SQLiteRepository) UpdateCustomField(ctx context.Context, dbID repo.ULID
 		newName = *name
 		if newName == "" {
 			return repo.CustomFieldDef{}, fmt.Errorf("%w: name cannot be empty", customerrors.ErrValidation)
+		}
+		if repo.IsReservedCustomFieldName(newName) {
+			return repo.CustomFieldDef{}, fmt.Errorf("%w: field name %q is reserved", customerrors.ErrValidation, newName)
 		}
 		// Check name uniqueness if changed
 		if !strings.EqualFold(newName, targetField.Name) {

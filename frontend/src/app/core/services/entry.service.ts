@@ -24,6 +24,7 @@ import { NotificationService } from './notification.service';
 import { AuthService } from './auth.service';
 import { ImageCacheService } from './image-cache.service';
 import { catchApiError } from '../../shared/utils/http-error';
+import { resolveUploadMimeType } from '../../shared/utils/mime-types';
 
 @Injectable({
   providedIn: 'root',
@@ -203,8 +204,14 @@ export class EntryService {
   ): Observable<void> {
     const formData = new FormData();
 
+    const resolvedMime = resolveUploadMimeType(file);
+    const fileToSend =
+      resolvedMime && resolvedMime !== file.type
+        ? new File([file], file.name, { type: resolvedMime })
+        : file;
+
     formData.append('metadata', JSON.stringify(metadata));
-    formData.append('file', file, file.name);
+    formData.append('file', fileToSend, file.name);
 
     return this.http
       .post<Entry | PartialEntryResponse>(`${this.apiUrl}/database/${dbId}/entry`, formData, {
@@ -253,9 +260,10 @@ export class EntryService {
                   created_at: partialEntry.created_at ?? Date.now(),
                   updated_at: partialEntry.updated_at ?? Date.now(),
                   database_id: dbId,
-                  filename: file.name,
+                  filename: metadata.filename || file.name,
                   filesize: file.size,
-                  mime_type: partialEntry.mime_type || file.type,
+                  media_type: partialEntry.media_type,
+                  mime_type: partialEntry.mime_type || resolvedMime || file.type,
                   custom_fields: partialEntry.custom_fields ?? metadata.custom_fields,
                   status,
                 };
@@ -352,15 +360,7 @@ export class EntryService {
         // rendering the pre-edit metadata despite the success toast.
         if (updated) {
           this.entryUpdatedNotifier.next(updated);
-          const selected = this.selectedEntrySubject.value;
-          const updatedDb = updated.database_id ?? dbId;
-          if (
-            selected &&
-            selected.id === updated.id &&
-            (selected.database_id ?? dbId) === updatedDb
-          ) {
-            this.selectedEntrySubject.next(updated);
-          }
+          this.syncSelectedEntry(dbId, updated);
         }
       }),
       catchApiError(this.notificationService, {
@@ -492,6 +492,7 @@ export class EntryService {
         const status = entry.status as string;
         if (status !== lastSeenStatus && status !== 'ready' && status !== 'error') {
           this.entryUpdatedNotifier.next(entry);
+          this.syncSelectedEntry(dbId, entry);
         }
         lastSeenStatus = status;
       }),
@@ -505,9 +506,11 @@ export class EntryService {
       tap((entry) => {
         if (entry.status === 'ready') {
           this.entryUpdatedNotifier.next(entry);
+          this.syncSelectedEntry(dbId, entry);
         } else if (entry.status === 'error') {
           this.notificationService.showError(`Entry ${entry.id} failed to process.`);
           this.entryUpdatedNotifier.next(entry);
+          this.syncSelectedEntry(dbId, entry);
         }
       }),
       map(() => void 0),
@@ -517,12 +520,24 @@ export class EntryService {
     );
   }
 
+  private syncSelectedEntry(dbId: string, updated: Entry): void {
+    const selected = this.selectedEntrySubject.value;
+    const updatedDb = updated.database_id ?? dbId;
+    if (selected && selected.id === updated.id && (selected.database_id ?? dbId) === updatedDb) {
+      this.selectedEntrySubject.next(updated);
+    }
+  }
+
   /**
    * FE-013: the entry (or its whole database) vanished mid-processing. Views drop
    * the card via `entryUpdated$` (the terminal `error` placeholder) and the silent
    * list refresh removes the row on the next fetch.
    */
   private handleEntryGone(dbId: string, entryId: number): void {
+    const selected = this.selectedEntrySubject.value;
+    if (selected && selected.id === entryId && (selected.database_id ?? dbId) === dbId) {
+      this.selectedEntrySubject.next(null);
+    }
     this.entryUpdatedNotifier.next({ id: entryId, database_id: dbId, status: 'error' } as Entry);
     this.triggerImageListRefresh();
   }

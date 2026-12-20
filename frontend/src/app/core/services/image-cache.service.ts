@@ -1,8 +1,8 @@
 // frontend/src/app/services/image-cache.service.ts
 import { Injectable, OnDestroy, Optional } from '@angular/core';
 import { HttpClient, HttpHeaders } from '@angular/common/http';
-import { Observable, Subscription } from 'rxjs';
-import { map, shareReplay, tap } from 'rxjs/operators';
+import { Observable, Observer, Subscription } from 'rxjs';
+import { map } from 'rxjs/operators';
 import { AuthService } from './auth.service';
 
 @Injectable({
@@ -60,56 +60,108 @@ export class ImageCacheService implements OnDestroy {
 
     this.evictOldestIfNecessary();
 
-    const stream$: Observable<string> = this.http
-      .get(url, {
-        responseType: 'blob',
-        headers: new HttpHeaders({ Accept: '*/*' }),
-      })
-      .pipe(
-        map((blob) => URL.createObjectURL(blob)),
-        tap({
-          next: (blobUrl) => {
-            if (this.cache.get(url) !== stream$) {
-              if ((this.refCounts.get(url) ?? 0) === 0) {
-                this.evictedWhileInUse.delete(url);
+    let resolved = false;
+    let resolvedUrl = '';
+    let activeSubs = 0;
+    let httpSub: Subscription | null = null;
+    const observers = new Set<Observer<string>>();
+
+    const stream$: Observable<string> = new Observable<string>((observer) => {
+      if (resolved) {
+        observer.next(resolvedUrl);
+        observer.complete();
+        return;
+      }
+
+      activeSubs++;
+      observers.add(observer);
+
+      if (!httpSub) {
+        httpSub = this.http
+          .get(url, {
+            responseType: 'blob',
+            headers: new HttpHeaders({ Accept: '*/*' }),
+          })
+          .pipe(map((blob) => URL.createObjectURL(blob)))
+          .subscribe({
+            next: (blobUrl) => {
+              httpSub = null;
+              const current = this.cache.get(url);
+              if (current !== stream$ && current !== undefined) {
+                // A newer request already owns this cache slot; discard stale blob cleanly.
                 this.revokeBlobUrl(blobUrl);
+                const snapshot = Array.from(observers);
+                observers.clear();
+                snapshot.forEach((o) => o.complete());
                 return;
               }
-              this.evictedWhileInUse.add(url);
-            }
-
-            const previousBlobUrl = this.resolvedBlobUrls.get(url);
-            if (previousBlobUrl && previousBlobUrl !== blobUrl) {
-              // N5: this re-fetch superseded the previous blob for the same source URL.
-              // The old blob may still be on screen (evict-while-referenced → re-fetch),
-              // so remember it and revoke it with the current one instead of orphaning
-              // it by overwriting the mapping.
-              const superseded = this.supersededBlobUrls.get(url);
-              if (superseded) {
-                superseded.push(previousBlobUrl);
-              } else {
-                this.supersededBlobUrls.set(url, [previousBlobUrl]);
+              if (current !== stream$) {
+                if ((this.refCounts.get(url) ?? 0) === 0) {
+                  this.evictedWhileInUse.delete(url);
+                  this.revokeBlobUrl(blobUrl);
+                  const snapshot = Array.from(observers);
+                  observers.clear();
+                  snapshot.forEach((o) => {
+                    o.next(blobUrl);
+                    o.complete();
+                  });
+                  return;
+                }
+                this.evictedWhileInUse.add(url);
               }
-            }
-            this.resolvedBlobUrls.set(url, blobUrl);
-            // FE-025: the entry can be evicted while the fetch is still in flight. If it
-            // was and nothing references it any more, revoke as soon as it materialises.
-            if (this.evictedWhileInUse.has(url) && (this.refCounts.get(url) ?? 0) === 0) {
-              this.evictedWhileInUse.delete(url);
-              this.revokeNow(url);
-            }
-          },
-          error: () => {
-            // N5: a failed fetch created no blob of its own — keep any previously
-            // resolved (and possibly still referenced) mapping so it is still revoked
-            // on release/invalidate instead of being orphaned here.
-            if (this.cache.get(url) === stream$) {
-              this.cache.delete(url);
-            }
-          },
-        }),
-        shareReplay(1),
-      );
+
+              const previousBlobUrl = this.resolvedBlobUrls.get(url);
+              if (previousBlobUrl && previousBlobUrl !== blobUrl) {
+                // N5: keep superseded blob until final release so on-screen <img> survives.
+                const superseded = this.supersededBlobUrls.get(url);
+                if (superseded) {
+                  superseded.push(previousBlobUrl);
+                } else {
+                  this.supersededBlobUrls.set(url, [previousBlobUrl]);
+                }
+              }
+              this.resolvedBlobUrls.set(url, blobUrl);
+              resolved = true;
+              resolvedUrl = blobUrl;
+
+              // FE-025: if evicted while in flight and unreferenced, revoke immediately.
+              if (this.evictedWhileInUse.has(url) && (this.refCounts.get(url) ?? 0) === 0) {
+                this.evictedWhileInUse.delete(url);
+                this.revokeNow(url);
+              }
+
+              const snapshot = Array.from(observers);
+              observers.clear();
+              snapshot.forEach((o) => {
+                o.next(blobUrl);
+                o.complete();
+              });
+            },
+            error: (err) => {
+              httpSub = null;
+              // N5: only drop this cache entry if it has not been replaced by a newer fetch.
+              if (this.cache.get(url) === stream$) {
+                this.cache.delete(url);
+              }
+              const snapshot = Array.from(observers);
+              observers.clear();
+              snapshot.forEach((o) => o.error(err));
+            },
+          });
+      }
+
+      return () => {
+        observers.delete(observer);
+        activeSubs--;
+        if (activeSubs === 0 && httpSub) {
+          httpSub.unsubscribe();
+          httpSub = null;
+          if (this.cache.get(url) === stream$) {
+            this.cache.delete(url);
+          }
+        }
+      };
+    });
 
     this.cache.set(url, stream$);
     return stream$;

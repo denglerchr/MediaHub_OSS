@@ -25,8 +25,8 @@ func TestGetDatabases_DeterministicAlphabeticalOrder(t *testing.T) {
 	var alphaDB repo.Database
 	for _, name := range inputNames {
 		created, err := r.CreateDatabase(ctx, repo.Database{
-			Name:        name,
-			ContentType: "image",
+			Name:   name,
+			Config: repo.DefaultDatabaseConfig(),
 		})
 		if err != nil {
 			t.Fatalf("failed to create database %q: %v", name, err)

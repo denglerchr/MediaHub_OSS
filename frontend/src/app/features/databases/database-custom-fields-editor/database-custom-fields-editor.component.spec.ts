@@ -1,7 +1,7 @@
 import { SimpleChange } from '@angular/core';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { of, throwError } from 'rxjs';
-import { ContentType, Database } from '../../../core/models';
+import { createDefaultDatabaseConfig, Database } from '../../../core/models';
 import { DatabaseService } from '../../../core/services/database.service';
 import { ModalService } from '../../../core/services/modal.service';
 import { NotificationService } from '../../../core/services/notification.service';
@@ -17,9 +17,8 @@ describe('DatabaseCustomFieldsEditorComponent', () => {
   const musicDb: Database = {
     id: 'db1',
     name: 'Music',
-    content_type: ContentType.Audio,
     n_max_queued: 0,
-    config: { create_preview: true, auto_conversion: '' },
+    config: createDefaultDatabaseConfig(),
     housekeeping: { interval: '0', disk_space: '0', max_age: '0' },
     custom_fields: [],
   };

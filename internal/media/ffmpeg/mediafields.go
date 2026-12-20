@@ -11,7 +11,7 @@ import (
 	"strconv"
 	"time"
 
-	"mediahub_oss/internal/media"
+	repo "mediahub_oss/internal/repository"
 )
 
 // ffprobeOutput maps the structure of the JSON returned by ffprobe.
@@ -29,31 +29,37 @@ type ffprobeOutput struct {
 }
 
 // ReadMediaFieldsFromFile extracts metadata by reading the file directly from the disk.
-func (c *FfmpegConverter) ReadMediaFieldsFromFile(ctx context.Context, filepath string, contentType string) (map[string]any, error) {
-	return c.runFFprobe(ctx, filepath, contentType)
+func (c *FfmpegConverter) ReadMediaFieldsFromFile(ctx context.Context, filepath string, mediaType repo.MediaType) (repo.MediaFields, error) {
+	if !mediaType.SupportsAutoProcessing() {
+		return repo.MediaFields{}, nil
+	}
+	return c.runFFprobe(ctx, filepath, mediaType)
 }
 
 // ReadMediaFieldsFromStream extracts metadata purely in-memory by exposing the stream
 // via the internal HTTP loopback server.
-func (c *FfmpegConverter) ReadMediaFieldsFromStream(ctx context.Context, inputData io.ReadSeeker, contentType string) (map[string]any, error) {
+func (c *FfmpegConverter) ReadMediaFieldsFromStream(ctx context.Context, inputData io.ReadSeeker, mediaType repo.MediaType) (repo.MediaFields, error) {
+	if !mediaType.SupportsAutoProcessing() {
+		return repo.MediaFields{}, nil
+	}
 	if path, ok := localFilePath(inputData); ok {
-		return c.runFFprobe(ctx, path, contentType)
+		return c.runFFprobe(ctx, path, mediaType)
 	}
 
 	id, fullURL, err := c.localServer.Register(ctx, inputData, 2*time.Minute)
 	if err != nil {
-		return map[string]any{}, fmt.Errorf("failed to register stream: %w", err)
+		return repo.MediaFields{}, fmt.Errorf("failed to register stream: %w", err)
 	}
 	defer c.localServer.Unregister(id)
 
-	return c.runFFprobe(ctx, fullURL, contentType)
+	return c.runFFprobe(ctx, fullURL, mediaType)
 }
 
 // runFFprobe contains the core execution logic shared by both file and stream inputs.
-func (c *FfmpegConverter) runFFprobe(ctx context.Context, inputSource string, contentType string) (map[string]any, error) {
+func (c *FfmpegConverter) runFFprobe(ctx context.Context, inputSource string, mediaType repo.MediaType) (repo.MediaFields, error) {
 	probePath, err := c.GetFFprobePath()
 	if err != nil {
-		return nil, fmt.Errorf("ffprobe is not available: %w", err)
+		return repo.MediaFields{}, fmt.Errorf("ffprobe is not available: %w", err)
 	}
 
 	args := []string{
@@ -74,22 +80,20 @@ func (c *FfmpegConverter) runFFprobe(ctx context.Context, inputSource string, co
 
 	if err := cmd.Run(); err != nil {
 		c.logger.Error("ffprobe extraction failed", "error", err, "stderr", stderr.String(), "source", inputSource)
-		return nil, fmt.Errorf("ffprobe error: %w", err)
+		return repo.MediaFields{}, fmt.Errorf("ffprobe error: %w", err)
 	}
 
 	// Parse the ffprobe JSON output
 	var probe ffprobeOutput
 	if err := json.Unmarshal(stdout.Bytes(), &probe); err != nil {
-		return nil, fmt.Errorf("failed to parse ffprobe json: %w", err)
+		return repo.MediaFields{}, fmt.Errorf("failed to parse ffprobe json: %w", err)
 	}
 
-	return extractFields(probe, contentType)
+	return extractFields(probe, mediaType)
 }
 
-// extractFields parses the JSON output and maps it to the expected interface based directly on the DB content type.
-func extractFields(probe ffprobeOutput, contentType string) (map[string]any, error) {
-
-	fields := make(map[string]any)
+// extractFields parses the JSON output and maps it to typed MediaFields based on mediaType.
+func extractFields(probe ffprobeOutput, mediaType repo.MediaType) (repo.MediaFields, error) {
 	var width, height uint64
 	var duration float64
 	var channels uint8
@@ -129,25 +133,16 @@ func extractFields(probe ffprobeOutput, contentType string) (map[string]any, err
 		}
 	}
 
-	// BYPASS MIME TYPE LOOKUP - USE CONTENT TYPE DIRECTLY
-	expectedFields, err := media.GetMetadataFields(contentType)
-	if err != nil {
-		return nil, fmt.Errorf("failed to retrieve expected metadata fields for %s: %w", contentType, err)
+	switch mediaType {
+	case repo.MediaTypeImage:
+		return repo.MediaFields{Width: width, Height: height}, nil
+	case repo.MediaTypeVideo:
+		return repo.MediaFields{Width: width, Height: height, Duration: duration}, nil
+	case repo.MediaTypeAudio:
+		return repo.MediaFields{Duration: duration, Channels: channels}, nil
+	case repo.MediaTypeGeneric:
+		return repo.MediaFields{}, nil
+	default:
+		return repo.MediaFields{}, fmt.Errorf("unsupported media type for metadata extraction: %s", mediaType)
 	}
-
-	// Populate the map only with the fields the database schema expects
-	for _, field := range expectedFields {
-		switch field.Name {
-		case "width":
-			fields[field.Name] = width
-		case "height":
-			fields[field.Name] = height
-		case "duration":
-			fields[field.Name] = duration
-		case "channels":
-			fields[field.Name] = channels
-		}
-	}
-
-	return fields, nil
 }

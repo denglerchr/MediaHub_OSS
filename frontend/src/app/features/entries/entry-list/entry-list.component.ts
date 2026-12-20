@@ -2,7 +2,7 @@ import { CommonModule } from '@angular/common';
 import { Component, OnInit, ChangeDetectorRef, DestroyRef, ViewChild, inject } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { ActivatedRoute, ParamMap } from '@angular/router';
-import { Observable, of, Subject, merge } from 'rxjs';
+import { of, Subject, merge } from 'rxjs';
 import {
   switchMap,
   finalize,
@@ -38,14 +38,23 @@ import { EntryGridComponent } from '../entry-grid/entry-grid.component';
 import { EntryListViewComponent } from '../entry-list-view/entry-list-view.component';
 import { FullscreenPlayerComponent } from '../fullscreen-player/fullscreen-player.component';
 import { FileDragDropDirective } from '../../../shared/directives/file-drag-drop.directive';
-import { isMimeTypeAllowed, getFileAcceptString } from '../../../shared/utils/mime-types';
+import {
+  getAllowedMediaTypes,
+  getFileAcceptStringForConfig,
+  isFileAllowedForConfig,
+} from '../../../shared/utils/mime-types';
 import { isReservedCustomFieldName } from '../../../shared/utils/validation';
 import { resolveDatabasePermissions } from '../../../shared/utils/permissions';
 import {
+  ALL_MEDIA_FIELDS,
+  MEDIA_FIELD_TYPES,
   canDeleteEntry,
   canEditEntry,
-  getMediaFieldsForContentType,
+  formatAllowedMediaTypes,
+  getVisibleMediaFields,
   isEntryProcessing,
+  isPlayableMediaType,
+  resolveEntryMediaType,
 } from '../../../shared/utils/entry-domain';
 import { downloadBlob } from '../../../shared/utils/download';
 import {
@@ -75,11 +84,12 @@ export class EntryListComponent implements OnInit {
   // button working either way (it is hidden together with the bar).
   @ViewChild(EntryFilterComponent) entryFilter?: EntryFilterComponent;
 
-  public currentUser$: Observable<User | null>;
   public entriesToShow: Entry[] = [];
   public currentUser: User | null = null;
+  public hasPlayableMediaTypes = false;
 
   public isLoading = true;
+  public activeFiltersCount = 0;
   // FE-012: distinguishes "the search failed" from "no results match the filters".
   public loadError = false;
   public isBulkProcessing = false;
@@ -128,17 +138,16 @@ export class EntryListComponent implements OnInit {
     private modalService: ModalService,
     private notificationService: NotificationService,
     private cdr: ChangeDetectorRef,
-  ) {
-    this.currentUser$ = this.authService.currentUser$;
-  }
+  ) {}
 
   ngOnInit(): void {
-    this.currentUser$.pipe(takeUntilDestroyed(this.destroyRef)).subscribe((user) => {
+    this.authService.currentUser$.pipe(takeUntilDestroyed(this.destroyRef)).subscribe((user) => {
       this.currentUser = user;
       this.updatePermissions();
       if (this.currentDb) {
         this.setupTableColumns(this.currentDb);
       }
+      this.cdr.markForCheck();
     });
 
     merge(
@@ -159,6 +168,8 @@ export class EntryListComponent implements OnInit {
             this.dbId = null;
             this.currentDb = null;
             this.fileAcceptString = null;
+            this.hasPlayableMediaTypes = false;
+            this.activeFiltersCount = 0;
             this.entriesToShow = [];
             this.tableColumns = [];
             this.availableFilters = [];
@@ -170,6 +181,11 @@ export class EntryListComponent implements OnInit {
           }
 
           this.dbId = id;
+          this.currentDb = null;
+          this.fileAcceptString = null;
+          this.hasPlayableMediaTypes = false;
+          this.tableColumns = [];
+          this.activeFiltersCount = 0;
           this.entriesToShow = [];
           this.currentPage = 1;
           this.imagesPerPage = 200;
@@ -178,6 +194,7 @@ export class EntryListComponent implements OnInit {
           this.currentFilterConditions = undefined;
           this.loadError = false;
           this.isLoading = true;
+          this.updatePermissions();
           this.cdr.markForCheck();
 
           return this.databaseService.selectDatabase(id).pipe(
@@ -191,13 +208,14 @@ export class EntryListComponent implements OnInit {
             tap((db) => {
               if (db) {
                 this.currentDb = db;
-                this.fileAcceptString = getFileAcceptString(db.content_type);
+                this.fileAcceptString = getFileAcceptStringForConfig(db.config);
                 this.updatePermissions();
                 this.setupTableColumns(db);
                 this.setupAvailableFilters(db);
               } else {
                 this.currentDb = null;
                 this.fileAcceptString = null;
+                this.hasPlayableMediaTypes = false;
                 this.loadError = true;
                 this.updatePermissions();
                 this.tableColumns = [];
@@ -246,6 +264,9 @@ export class EntryListComponent implements OnInit {
                       this.entriesToShow = [];
                       this.hasNextPage = false;
                       this.isLoading = false;
+                      if (this.currentDb) {
+                        this.setupTableColumns(this.currentDb);
+                      }
                       return of(null);
                     }),
                   );
@@ -259,6 +280,11 @@ export class EntryListComponent implements OnInit {
       .subscribe({
         next: (entries) => {
           if (!entries) return;
+          if (entries.length === 0 && this.currentPage > 1) {
+            this.currentPage--;
+            this.manualFetchTrigger$.next();
+            return;
+          }
           if (entries.length > this.imagesPerPage) {
             this.hasNextPage = true;
             this.entriesToShow = entries.slice(0, this.imagesPerPage);
@@ -266,17 +292,24 @@ export class EntryListComponent implements OnInit {
             this.hasNextPage = false;
             this.entriesToShow = entries;
           }
+          this.pruneSelection();
           this.loadError = false;
           this.isLoading = false;
+          if (this.currentDb) {
+            this.setupTableColumns(this.currentDb);
+          }
           this.cdr.markForCheck();
         },
-        error: (err) => {
+        error: () => {
           // FE-012: defence in depth — errors are contained in the inner streams above,
           // this only fires if something outside them fails.
           this.isLoading = false;
           this.loadError = true;
           this.entriesToShow = [];
           this.hasNextPage = false;
+          if (this.currentDb) {
+            this.setupTableColumns(this.currentDb);
+          }
           this.cdr.markForCheck();
         },
       });
@@ -305,6 +338,8 @@ export class EntryListComponent implements OnInit {
           } else {
             this.entriesToShow = updated;
           }
+          this.pruneSelection();
+          this.setupTableColumns(this.currentDb);
           this.cdr.markForCheck();
         }
       });
@@ -322,6 +357,8 @@ export class EntryListComponent implements OnInit {
         if (index !== -1) {
           this.entriesToShow[index] = { ...this.entriesToShow[index], ...updatedEntry };
           this.entriesToShow = [...this.entriesToShow];
+          this.pruneSelection();
+          this.setupTableColumns(this.currentDb);
           this.cdr.markForCheck();
         }
       });
@@ -381,15 +418,16 @@ export class EntryListComponent implements OnInit {
     const filters: AvailableFilter[] = [
       { name: 'timestamp', type: 'INTEGER' },
       { name: 'filesize', type: 'INTEGER' },
+      { name: 'media_type', type: 'MEDIA_TYPE' },
       { name: 'mime_type', type: 'TEXT' },
       { name: 'filename', type: 'TEXT' },
       { name: 'status', type: 'STATUS' },
     ];
 
-    for (const fieldName of getMediaFieldsForContentType(db.content_type)) {
+    for (const fieldName of ALL_MEDIA_FIELDS) {
       filters.push({
         name: fieldName,
-        type: fieldName === 'duration' ? 'REAL' : 'INTEGER',
+        type: MEDIA_FIELD_TYPES[fieldName],
       });
     }
 
@@ -431,6 +469,12 @@ export class EntryListComponent implements OnInit {
         for (let i = start; i <= end; i++) {
           newSelection.add(this.entriesToShow[i].id);
         }
+      } else if (newSelection.has(entryId)) {
+        newSelection.delete(entryId);
+        this.lastSelectedEntryId = null;
+      } else {
+        newSelection.add(entryId);
+        this.lastSelectedEntryId = entryId;
       }
     } else {
       if (newSelection.has(entryId)) {
@@ -450,11 +494,34 @@ export class EntryListComponent implements OnInit {
     this.lastSelectedEntryId = null;
   }
 
+  private pruneSelection(): void {
+    if (this.selectedEntryIds.size === 0 && this.lastSelectedEntryId === null) {
+      return;
+    }
+    const visibleIds = new Set(this.entriesToShow.map((e) => e.id));
+    let changed = false;
+    const nextSelection = new Set<number>();
+    for (const id of this.selectedEntryIds) {
+      if (visibleIds.has(id)) {
+        nextSelection.add(id);
+      } else {
+        changed = true;
+      }
+    }
+    if (changed) {
+      this.selectedEntryIds = nextSelection;
+    }
+    if (this.lastSelectedEntryId !== null && !visibleIds.has(this.lastSelectedEntryId)) {
+      this.lastSelectedEntryId = null;
+    }
+  }
+
   // --- BULK ACTIONS ---
 
   onBulkDownload(): void {
     if (!this.dbId || this.selectedEntryIds.size === 0) return; // UPDATED
     const dbId = this.dbId;
+    const dbName = this.currentDb?.name || 'database';
     this.isBulkProcessing = true;
     const ids = Array.from(this.selectedEntryIds);
     this.entryService
@@ -465,9 +532,11 @@ export class EntryListComponent implements OnInit {
       )
       .subscribe({
         next: (blob) => {
-          downloadBlob(blob, `${this.currentDb?.name || 'database'}_export.zip`);
+          downloadBlob(blob, `${dbName}_export.zip`);
           this.notificationService.showSuccess('Export downloaded successfully.');
-          this.clearSelection();
+          if (this.dbId === dbId) {
+            this.clearSelection();
+          }
         },
         error: () => {},
       });
@@ -501,7 +570,11 @@ export class EntryListComponent implements OnInit {
             finalize(() => (this.isBulkProcessing = false)),
           )
           .subscribe({
-            next: () => this.clearSelection(),
+            next: () => {
+              if (this.dbId === dbId) {
+                this.clearSelection();
+              }
+            },
             error: () => {},
           });
       });
@@ -514,10 +587,11 @@ export class EntryListComponent implements OnInit {
       'id',
       'timestamp',
       'filename',
+      'media_type',
       'mime_type',
       'filesize',
       'status',
-      ...getMediaFieldsForContentType(db.content_type),
+      ...getVisibleMediaFields(db.config, this.entriesToShow),
     ];
 
     // FE-049: a custom field colliding with a standard/media column would render the
@@ -530,6 +604,9 @@ export class EntryListComponent implements OnInit {
     const actionColumn = this.canEdit || this.canDelete ? ['actions'] : [];
 
     this.tableColumns = ['Preview', ...standardColumns, ...customColumns, ...actionColumn];
+    this.hasPlayableMediaTypes =
+      getAllowedMediaTypes(db.config).some(isPlayableMediaType) ||
+      this.entriesToShow.some((e) => isPlayableMediaType(resolveEntryMediaType(e)));
   }
 
   openUploadModal(fileInput?: HTMLInputElement): void {
@@ -646,10 +723,10 @@ export class EntryListComponent implements OnInit {
   private handleIncomingFiles(files: File[], source: 'selected' | 'dropped'): void {
     if (!this.currentDb) return;
 
-    const validFiles = files.filter((f) => isMimeTypeAllowed(this.currentDb!.content_type, f.type));
+    const validFiles = files.filter((f) => isFileAllowedForConfig(this.currentDb!.config, f));
     if (validFiles.length === 0) {
       this.notificationService.showError(
-        `No valid files ${source}. Allowed types: ${this.currentDb.content_type}`,
+        `No valid files ${source}. Allowed types: ${formatAllowedMediaTypes(this.currentDb.config)}`,
       );
       return;
     }

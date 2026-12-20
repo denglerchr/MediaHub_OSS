@@ -2,7 +2,7 @@ import { CommonModule } from '@angular/common';
 import { Component, DestroyRef, OnDestroy, OnInit, inject } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { FormBuilder, FormGroup, ReactiveFormsModule, Validators } from '@angular/forms';
-import { filter, finalize } from 'rxjs/operators';
+import { finalize } from 'rxjs/operators';
 import { Database, Entry } from '../../../core/models';
 import { EntryService } from '../../../core/services/entry.service';
 import { DatabaseService } from '../../../core/services/database.service';
@@ -30,6 +30,8 @@ export class EditEntryModalComponent implements OnInit, OnDestroy {
   public currentDatabase: Database | null = null;
   public currentEntry: Entry | null = null;
   private sessionGeneration = 0;
+  private isModalOpen = false;
+  private lastSchemaKey = '';
   private readonly destroyRef = inject(DestroyRef);
 
   constructor(
@@ -56,24 +58,44 @@ export class EditEntryModalComponent implements OnInit, OnDestroy {
           this.sessionGeneration++;
           if (event.action === 'open') {
             this.isLoading = false;
+            this.isModalOpen = true;
+            if (this.currentEntry && this.currentDatabase) {
+              this.patchForm(this.currentEntry);
+            }
+          } else {
+            this.isModalOpen = false;
           }
         }
       });
 
     this.databaseService.selectedDatabase$
-      .pipe(
-        takeUntilDestroyed(this.destroyRef),
-        filter((db): db is Database => !!db),
-      )
+      .pipe(takeUntilDestroyed(this.destroyRef))
       .subscribe((db) => {
+        if (!db) {
+          this.currentDatabase = null;
+          this.currentEntry = null;
+          this.lastSchemaKey = '';
+          return;
+        }
+
+        const prevDbId = this.currentDatabase?.id ?? null;
         if (
-          this.currentEntry &&
-          this.currentEntry.database_id &&
-          this.currentEntry.database_id !== db.id
+          prevDbId !== db.id ||
+          (this.currentEntry &&
+            this.currentEntry.database_id &&
+            this.currentEntry.database_id !== db.id)
         ) {
           this.currentEntry = null;
         }
+
+        const schemaKey = this.getSchemaKey(db);
+        if (prevDbId === db.id && this.isModalOpen && schemaKey === this.lastSchemaKey) {
+          this.currentDatabase = db;
+          return;
+        }
+
         this.currentDatabase = db;
+        this.lastSchemaKey = schemaKey;
         this.initializeForm(db);
 
         if (this.currentEntry) {
@@ -95,6 +117,10 @@ export class EditEntryModalComponent implements OnInit, OnDestroy {
         this.currentEntry = entry;
         this.patchForm(entry);
       });
+  }
+
+  private getSchemaKey(db: Database): string {
+    return `${db.id}|${JSON.stringify(db.custom_fields.map((f) => [f.id, f.name, f.type]))}`;
   }
 
   /**

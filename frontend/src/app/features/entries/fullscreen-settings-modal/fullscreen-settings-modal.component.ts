@@ -28,7 +28,7 @@ export class FullscreenSettingsModalComponent implements OnInit {
   ) {
     // Initialize the form with the default values you requested
     this.settingsForm = this.fb.group({
-      delaySeconds: [20, [Validators.required, Validators.min(1)]],
+      delaySeconds: [20, [Validators.required, Validators.min(1), Validators.max(86400)]],
       entryLimit: [
         50,
         [Validators.required, Validators.min(1), Validators.max(1000), Validators.pattern(/^\d+$/)],

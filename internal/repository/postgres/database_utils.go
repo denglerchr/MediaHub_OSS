@@ -1,63 +1,18 @@
 package postgres
 
 import (
-	"database/sql"
-	"errors"
 	"fmt"
 	repo "mediahub_oss/internal/repository"
 	"mediahub_oss/internal/shared/customerrors"
 	"regexp"
 	"strings"
-	"time"
 )
 
 var safeNameRegex = regexp.MustCompile("^[a-zA-Z_][a-zA-Z0-9_]*$")
 
-type scanner interface {
-	Scan(dest ...any) error
-}
-
-// scanDatabaseRow maps an SQL row from the databases table into repo.Database.
-func scanDatabaseRow(s scanner) (repo.Database, error) {
-	var db repo.Database
-	var intervalMs, maxAgeMs, HKLastRun int64
-
-	err := s.Scan(
-		&db.ID,
-		&db.Name,
-		&db.ContentType,
-		&intervalMs,
-		&db.Housekeeping.DiskSpace,
-		&maxAgeMs,
-		&db.Config.CreatePreview,
-		&db.Config.AutoConversion,
-		&db.NMaxQueued,
-		&HKLastRun,
-		&db.Stats.EntryCount,
-		&db.Stats.TotalDiskSpaceBytes,
-		&db.Stats.QueuedCount,
-	)
-
-	if err != nil {
-		if errors.Is(err, sql.ErrNoRows) {
-			return repo.Database{}, customerrors.ErrNotFound
-		}
-		return repo.Database{}, fmt.Errorf("failed to scan row: %w", err)
-	}
-
-	db.Housekeeping.Interval = time.Duration(intervalMs) * time.Millisecond
-	db.Housekeeping.MaxAge = time.Duration(maxAgeMs) * time.Millisecond
-	if HKLastRun > 0 {
-		db.Housekeeping.LastHkRun = time.UnixMilli(HKLastRun)
-	}
-
-	return db, nil
-}
-
-// BuildDynamicTableSchema generates PostgreSQL DDL for a dedicated media database entries table.
-// Optimization: Uses SMALLINT (2 bytes) for entry status instead of 4-byte INTEGER to optimize storage on millions of rows.
-// CHECK constraints are preferred over native PG ENUMs for transactional migration safety and driver compatibility.
-func (r *PostgresRepository) BuildDynamicTableSchema(dbID repo.ULID, contentType string, customFields []repo.CustomFieldDef) (string, error) {
+// BuildDynamicTableSchema generates PostgreSQL DDL for a unified multi-media entries table.
+// Columns are ordered by PostgreSQL tuple alignment (8B -> 4B -> 2B -> TEXT) to avoid alignment padding.
+func (r *PostgresRepository) BuildDynamicTableSchema(dbID repo.ULID, customFields []repo.CustomFieldDef) (string, error) {
 	if dbID.IsZero() {
 		return "", fmt.Errorf("%w: invalid database id", customerrors.ErrValidation)
 	}
@@ -72,7 +27,9 @@ func (r *PostgresRepository) BuildDynamicTableSchema(dbID repo.ULID, contentType
 	sb.WriteString("\tupdated_at BIGINT NOT NULL,\n")
 	sb.WriteString("\tfilesize BIGINT NOT NULL,\n")
 	sb.WriteString("\tpreview_filesize BIGINT NOT NULL,\n")
-	sb.WriteString("\tfilename TEXT NOT NULL DEFAULT '',\n")
+	sb.WriteString("\tduration DOUBLE PRECISION,\n")
+	sb.WriteString("\twidth INTEGER,\n")
+	sb.WriteString("\theight INTEGER,\n")
 
 	var statusStrs []string
 	for _, s := range r.AllowedStatuses {
@@ -80,18 +37,12 @@ func (r *PostgresRepository) BuildDynamicTableSchema(dbID repo.ULID, contentType
 	}
 	statusList := strings.Join(statusStrs, ", ")
 	// SMALLINT constraint: 2 bytes per row for status tracking (0: processing, 1: ready, 2: error, 3: deleting, 4: queued)
-	sb.WriteString(fmt.Sprintf("\n\tstatus SMALLINT NOT NULL DEFAULT %d CHECK(status IN (%s))", repo.EntryStatusReady, statusList))
+	sb.WriteString(fmt.Sprintf("\tstatus SMALLINT NOT NULL DEFAULT %d CHECK(status IN (%s)),\n", repo.EntryStatusReady, statusList))
 
-	fields, typeExists := r.MediaFields[contentType]
-	if !typeExists {
-		return "", fmt.Errorf("unsupported content type: %s", contentType)
-	}
-
-	for _, field := range fields {
-		sb.WriteString(fmt.Sprintf(",\n\t%s %s NOT NULL", field.Name, field.PostgresType))
-	}
-
-	sb.WriteString(",\n\tmime_type TEXT NOT NULL")
+	sb.WriteString(fmt.Sprintf("\tmedia_type SMALLINT NOT NULL CHECK(media_type IN (%d, %d, %d, %d)),\n", repo.MediaTypeImage, repo.MediaTypeAudio, repo.MediaTypeVideo, repo.MediaTypeGeneric))
+	sb.WriteString("\tchannels SMALLINT,\n")
+	sb.WriteString("\tfilename TEXT NOT NULL DEFAULT '',\n")
+	sb.WriteString("\tmime_type TEXT NOT NULL")
 
 	for _, cf := range customFields {
 		datatype := mapToPostgresType(cf.Type.String())
@@ -131,6 +82,7 @@ func BuildIndexesSQL(dbID repo.ULID, customFields []repo.CustomFieldDef) []strin
 	var sqls []string
 
 	sqls = append(sqls, fmt.Sprintf(`CREATE INDEX IF NOT EXISTS "idx_entries_%s_time" ON %s(timestamp);`, idStr, tableName))
+	sqls = append(sqls, fmt.Sprintf(`CREATE INDEX IF NOT EXISTS "idx_entries_%s_media_type_time" ON %s(media_type, timestamp);`, idStr, tableName))
 	sqls = append(sqls, fmt.Sprintf(`CREATE INDEX IF NOT EXISTS "idx_entries_%s_status" ON %s(status);`, idStr, tableName))
 	sqls = append(sqls, fmt.Sprintf(`CREATE INDEX IF NOT EXISTS "idx_entries_%s_created" ON %s(created_at);`, idStr, tableName))
 	sqls = append(sqls, fmt.Sprintf(`CREATE INDEX IF NOT EXISTS "idx_entries_%s_updated" ON %s(updated_at);`, idStr, tableName))

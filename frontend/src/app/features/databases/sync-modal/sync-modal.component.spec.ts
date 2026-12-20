@@ -1,6 +1,6 @@
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { Subject, of } from 'rxjs';
-import { ContentType, Database, DatabaseSync } from '../../../core/models';
+import { createDefaultDatabaseConfig, Database, DatabaseSync } from '../../../core/models';
 import { ModalEvent, ModalService } from '../../../core/services/modal.service';
 import { SyncService } from '../../../core/services/sync.service';
 import { SyncModalComponent } from './sync-modal.component';
@@ -15,9 +15,8 @@ describe('SyncModalComponent', () => {
   const db: Database = {
     id: '01HGFB9Z5W7ABCDEFGHJKMNPQR',
     name: 'EdgeCam',
-    content_type: ContentType.Image,
     n_max_queued: 0,
-    config: { create_preview: true, auto_conversion: '' },
+    config: createDefaultDatabaseConfig(),
     housekeeping: { interval: '0', disk_space: '0', max_age: '0' },
     custom_fields: [{ id: 1, name: 'anomaly', type: 'BOOLEAN' }],
   };

@@ -7,7 +7,6 @@ import (
 	"strings"
 	"time"
 
-	"mediahub_oss/internal/media"
 	"mediahub_oss/internal/repository"
 	"mediahub_oss/internal/repository/sqlutil"
 
@@ -21,13 +20,7 @@ type PostgresRepository struct {
 	DB              *sql.DB
 	Builder         squirrel.StatementBuilderType
 	AllowedStatuses []repository.EntryStatus
-	MediaFields     map[string][]MediaField
 	outboundDial    sqlutil.OutboundDialect
-}
-
-type MediaField struct {
-	Name         string
-	PostgresType string // "INTEGER", "BIGINT", "TEXT", "DOUBLE PRECISION" or similar
 }
 
 // NewRepository initializes and returns a pointer to a new PostgresRepository.
@@ -53,27 +46,10 @@ func NewRepository(source string, maxOpenConns, maxIdleConns int) (*PostgresRepo
 	// PostgreSQL uses $1, $2 for prepared statement placeholders
 	builder := squirrel.StatementBuilder.PlaceholderFormat(squirrel.Dollar)
 
-	// Extract media metadata fields for each content type
-	mediaFields := make(map[string][]MediaField)
-	for _, contentType := range media.GetContentTypes() {
-		fieldDefs, err := media.GetMetadataFields(contentType)
-		if err != nil {
-			db.Close()
-			return nil, fmt.Errorf("could not find media type %v: %w", contentType, err)
-		}
-		mediaFieldsOfContent := make([]MediaField, len(fieldDefs))
-		for i, v := range fieldDefs {
-			pgType := mapToPostgresType(v.Type)
-			mediaFieldsOfContent[i] = MediaField{v.Name, pgType}
-		}
-		mediaFields[contentType] = mediaFieldsOfContent
-	}
-
 	r := &PostgresRepository{
 		DB:              db,
 		Builder:         builder,
 		AllowedStatuses: repository.GetAllEntryStatuses(),
-		MediaFields:     mediaFields,
 	}
 	r.outboundDial = r.buildOutboundDialect()
 	return r, nil

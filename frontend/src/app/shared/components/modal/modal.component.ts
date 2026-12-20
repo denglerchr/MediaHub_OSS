@@ -2,6 +2,7 @@ import {
   Component,
   DestroyRef,
   Input,
+  NgZone,
   OnDestroy,
   OnInit,
   Renderer2,
@@ -46,6 +47,7 @@ export class ModalComponent implements OnInit, OnDestroy {
   private focusTimer?: ReturnType<typeof setTimeout>;
   private unlistenKeydown: (() => void) | null = null;
   private destroyRef = inject(DestroyRef);
+  private readonly ngZone = inject(NgZone);
 
   constructor(
     private modalService: ModalService,
@@ -77,7 +79,12 @@ export class ModalComponent implements OnInit, OnDestroy {
           if (this.focusTimer) {
             clearTimeout(this.focusTimer);
           }
-          this.focusTimer = setTimeout(() => this.modalContent?.nativeElement.focus());
+          this.ngZone.runOutsideAngular(() => {
+            this.focusTimer = setTimeout(() => {
+              this.focusTimer = undefined;
+              this.modalContent?.nativeElement.focus();
+            });
+          });
           return;
         } else if (event.action === 'close') {
           this.isOpen = false;
@@ -174,12 +181,14 @@ export class ModalComponent implements OnInit, OnDestroy {
     if (this.unlistenKeydown) {
       return;
     }
-    this.unlistenKeydown = this.renderer.listen('document', 'keydown', (event: KeyboardEvent) => {
-      if (event.key === 'Escape') {
-        this.onEscKeydown(event);
-      } else if (event.key === 'Tab') {
-        this.onTabKeydown(event);
-      }
+    this.ngZone.runOutsideAngular(() => {
+      this.unlistenKeydown = this.renderer.listen('document', 'keydown', (event: KeyboardEvent) => {
+        if (event.key === 'Escape') {
+          this.ngZone.run(() => this.onEscKeydown(event));
+        } else if (event.key === 'Tab') {
+          this.onTabKeydown(event);
+        }
+      });
     });
   }
 

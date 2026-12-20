@@ -210,11 +210,8 @@ func TestBuildSearchQuery_PostgresAndSQLiteDialects(t *testing.T) {
 		{ID: 3, Name: "title", Type: repo.CustomFieldTypeText},
 		{ID: 7, Name: "location", Type: repo.CustomFieldTypeCoordinate},
 	}
-	mediaAllowed := func(f string) bool { return f == "width" }
-
 	pgDialect := sqlutil.SearchDialect{
 		CustomFieldsPrefix: "cf_",
-		MediaFieldAllowed:  mediaAllowed,
 		CoordBoxExpr: func(cf repo.CustomFieldDef, box repo.BoundingBox) squirrel.Sqlizer {
 			if box.MinLng <= box.MaxLng {
 				return squirrel.Expr(
@@ -231,7 +228,6 @@ func TestBuildSearchQuery_PostgresAndSQLiteDialects(t *testing.T) {
 
 	sqliteDialect := sqlutil.SearchDialect{
 		CustomFieldsPrefix: "cf_",
-		MediaFieldAllowed:  mediaAllowed,
 		FormatOperator: func(op string) string {
 			u := strings.ToUpper(op)
 			if u == "ILIKE" {
@@ -300,11 +296,34 @@ func TestBuildSearchQuery_PostgresAndSQLiteDialects(t *testing.T) {
 		{"unknown field", dbID, repo.SearchRequest{Filter: &repo.FilterGroup{Conditions: []repo.Condition{{Field: "unknown_col", Operator: "=", Value: 1}}}}},
 		{"invalid operator", dbID, repo.SearchRequest{Filter: &repo.FilterGroup{Conditions: []repo.Condition{{Field: "title", Operator: "DROP", Value: 1}}}}},
 		{"sort by coordinate", dbID, repo.SearchRequest{Sort: &repo.SortCriteria{Field: "location", Direction: "asc"}}},
+		{"media_type > not allowed", dbID, repo.SearchRequest{Filter: &repo.FilterGroup{Conditions: []repo.Condition{{Field: "media_type", Operator: ">", Value: "img"}}}}},
+		{"media_type invalid value", dbID, repo.SearchRequest{Filter: &repo.FilterGroup{Conditions: []repo.Condition{{Field: "media_type", Operator: "=", Value: "bogus"}}}}},
 	}
 
 	for _, tc := range invalidReqs {
 		if _, _, err := sqlutil.BuildSearchQuery(squirrel.StatementBuilder, tc.dbID, tc.req, cfs, pgDialect); !errors.Is(err, customerrors.ErrValidation) {
 			t.Errorf("%s: expected ErrValidation, got %v", tc.name, err)
 		}
+	}
+
+	// Verify media_type alias normalization in SQL search queries
+	mtReq := repo.SearchRequest{
+		Filter: &repo.FilterGroup{
+			Operator: "and",
+			Conditions: []repo.Condition{
+				{Field: "media_type", Operator: "=", Value: "img"},
+				{Field: "media_type", Operator: "!=", Value: "file"},
+			},
+		},
+	}
+	mtQuery, mtArgs, err := sqlutil.BuildSearchQuery(squirrel.StatementBuilder.PlaceholderFormat(squirrel.Question), dbID, mtReq, cfs, sqliteDialect)
+	if err != nil {
+		t.Fatalf("BuildSearchQuery with media_type failed: %v", err)
+	}
+	if !strings.Contains(mtQuery, `"media_type" = ?`) || !strings.Contains(mtQuery, `"media_type" != ?`) {
+		t.Fatalf("unexpected media_type SQL: %s", mtQuery)
+	}
+	if len(mtArgs) != 2 || mtArgs[0] != uint8(repo.MediaTypeImage) || mtArgs[1] != uint8(repo.MediaTypeGeneric) {
+		t.Fatalf("unexpected media_type args: %#v", mtArgs)
 	}
 }

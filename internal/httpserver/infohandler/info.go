@@ -7,6 +7,7 @@ import (
 
 	"mediahub_oss/internal/httpserver/utils"
 	"mediahub_oss/internal/media"
+	repo "mediahub_oss/internal/repository"
 )
 
 func NewInfoHandler(
@@ -19,8 +20,8 @@ func NewInfoHandler(
 
 	convertTo := make(map[string][]string)
 	if mc != nil {
-		for _, contentType := range media.GetContentTypes() {
-			convertTo[contentType] = mc.GetOutputMimeTypes(contentType)
+		for _, mt := range []repo.MediaType{repo.MediaTypeImage, repo.MediaTypeAudio, repo.MediaTypeVideo} {
+			convertTo[mt.String()] = mc.GetOutputMimeTypes(mt)
 		}
 	}
 

@@ -48,7 +48,9 @@ func (h *DatabaseHandler) GetDatabase(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	h.Auditor.Log(ctx, "database.get", user.Username, id, map[string]any{"name": db.Name})
+	if h.Auditor != nil {
+		h.Auditor.Log(ctx, "database.get", user.Username, id, map[string]any{"name": db.Name})
+	}
 
 	dbResp := mapToDatabaseResponse(db)
 	utils.RespondWithJSON(w, http.StatusOK, dbResp)
@@ -117,7 +119,9 @@ func (h *DatabaseHandler) GetDatabases(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// Audit
-	h.Auditor.Log(ctx, "databases.get", user.Username, "repository", nil)
+	if h.Auditor != nil {
+		h.Auditor.Log(ctx, "databases.get", user.Username, "repository", nil)
+	}
 	utils.RespondWithJSON(w, http.StatusOK, resp)
 }
 
@@ -148,15 +152,11 @@ func (h *DatabaseHandler) CreateDatabase(w http.ResponseWriter, r *http.Request)
 		utils.RespondWithError(w, http.StatusBadRequest, "Missing required field: name")
 		return
 	}
-	if payload.ContentType == "" {
-		utils.RespondWithError(w, http.StatusBadRequest, "Missing required field: content_type")
-		return
-	}
 
 	user := utils.GetUserFromContext(ctx)
 
 	// Create the database
-	database, err := payload.toModel()
+	database, err := payload.toModel(h.MediaConverter)
 	if err != nil {
 		utils.RespondWithError(w, http.StatusBadRequest, err.Error())
 		return
@@ -176,10 +176,11 @@ func (h *DatabaseHandler) CreateDatabase(w http.ResponseWriter, r *http.Request)
 	}
 
 	// Audit Log
-	h.Auditor.Log(ctx, "database.create", user.Username, createdDB.ID.String(), map[string]any{
-		"name":         createdDB.Name,
-		"content_type": createdDB.ContentType,
-	})
+	if h.Auditor != nil {
+		h.Auditor.Log(ctx, "database.create", user.Username, createdDB.ID.String(), map[string]any{
+			"name": createdDB.Name,
+		})
+	}
 
 	resp := mapToDatabaseResponse(createdDB)
 	utils.RespondWithJSON(w, http.StatusCreated, resp)
@@ -232,7 +233,12 @@ func (h *DatabaseHandler) UpdateDatabase(w http.ResponseWriter, r *http.Request)
 		db.Name = updates.Name
 	}
 	db.NMaxQueued = updates.NMaxQueued
-	db.Config = updates.getConfig()
+	cfg, err := updates.getConfig(h.MediaConverter, db.Config)
+	if err != nil {
+		utils.RespondWithError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	db.Config = cfg
 	hk, err := updates.getHK(db.Housekeeping.LastHkRun)
 	if err != nil {
 		utils.RespondWithError(w, http.StatusBadRequest, err.Error())
@@ -247,13 +253,16 @@ func (h *DatabaseHandler) UpdateDatabase(w http.ResponseWriter, r *http.Request)
 		} else if errors.Is(err, customerrors.ErrInvalidName) || errors.Is(err, customerrors.ErrValidation) {
 			utils.RespondWithError(w, http.StatusBadRequest, err.Error())
 		} else {
-			utils.RespondWithError(w, http.StatusInternalServerError, fmt.Sprintf("Error updating database: %v", err))
+			h.Logger.Error("Failed to update database.", "database_id", dbID.String(), "error", err)
+			utils.RespondWithError(w, http.StatusInternalServerError, "Failed to update database.")
 		}
 		return
 	}
 
 	// Audit Log
-	h.Auditor.Log(ctx, "database.update", user.Username, updatedDB.ID.String(), nil)
+	if h.Auditor != nil {
+		h.Auditor.Log(ctx, "database.update", user.Username, updatedDB.ID.String(), nil)
+	}
 
 	resp := mapToDatabaseResponse(updatedDB)
 	utils.RespondWithJSON(w, http.StatusOK, resp)
@@ -297,7 +306,9 @@ func (h *DatabaseHandler) DeleteDatabase(w http.ResponseWriter, r *http.Request)
 	}
 
 	// Audit Log
-	h.Auditor.Log(ctx, "database.delete", user.Username, id, nil)
+	if h.Auditor != nil {
+		h.Auditor.Log(ctx, "database.delete", user.Username, id, nil)
+	}
 
 	h.Logger.Info("Database deleted successfully.", "database_id", id)
 	utils.RespondWithJSON(w, http.StatusOK, utils.MessageResponse{
@@ -354,11 +365,13 @@ func (h *DatabaseHandler) TriggerHousekeeping(w http.ResponseWriter, r *http.Req
 	}
 
 	// 5. Audit Log the manual trigger
-	h.Auditor.Log(ctx, "database.housekeeping", user.Username, id, map[string]any{
-		"name":            db.Name,
-		"entries_deleted": deletedCount,
-		"space_freed":     spaceFreed,
-	})
+	if h.Auditor != nil {
+		h.Auditor.Log(ctx, "database.housekeeping", user.Username, id, map[string]any{
+			"name":            db.Name,
+			"entries_deleted": deletedCount,
+			"space_freed":     spaceFreed,
+		})
+	}
 
 	// 6. Respond with the summary
 	resp := HousekeepingResponse{

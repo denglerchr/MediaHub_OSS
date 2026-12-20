@@ -29,8 +29,8 @@ func setupWebhookTestRepo(t *testing.T) (*sqlite.SQLiteRepository, repo.Database
 		t.Fatalf("MigrateUp failed: %v", err)
 	}
 	db, err := r.CreateDatabase(context.Background(), repo.Database{
-		Name:        "wh_test",
-		ContentType: "image",
+		Name:   "wh_test",
+		Config: repo.DefaultDatabaseConfig(),
 		CustomFields: []repo.CustomFieldDef{
 			{Name: "anomaly", Type: repo.CustomFieldTypeBoolean, IsIndexed: true},
 		},
@@ -129,12 +129,12 @@ func TestDispatcher_FilterRetriesHeadersAndRuntimeStatus(t *testing.T) {
 
 	// Non-matching entry should be skipped.
 	d.OnEntryReady(ctx, db, repo.Entry{
-		ID: 1, FileName: "ok.jpg", Status: repo.EntryStatusReady, MimeType: "image/jpeg",
+		ID: 1, FileName: "ok.jpg", Status: repo.EntryStatusReady, MediaType: repo.MediaTypeImage, MimeType: "image/jpeg",
 		CustomFields: map[string]any{"anomaly": false},
 	})
 	// Matching entry triggers delivery + retry.
 	d.OnEntryReady(ctx, db, repo.Entry{
-		ID: 2, FileName: "bad.jpg", Status: repo.EntryStatusReady, MimeType: "image/jpeg",
+		ID: 2, FileName: "bad.jpg", Status: repo.EntryStatusReady, MediaType: repo.MediaTypeImage, MimeType: "image/jpeg",
 		CustomFields: map[string]any{"anomaly": true},
 	})
 
@@ -162,7 +162,7 @@ func TestDispatcher_FilterRetriesHeadersAndRuntimeStatus(t *testing.T) {
 	if deliveries[0].id == "" || deliveries[0].id != deliveries[1].id {
 		t.Fatalf("expected constant webhook-id across retries, got %q vs %q", deliveries[0].id, deliveries[1].id)
 	}
-	if deliveries[1].header != "secret123" || deliveries[1].payload.Event != "entry.ready" || deliveries[1].payload.Entry.ID != 2 {
+	if deliveries[1].header != "secret123" || deliveries[1].payload.Event != "entry.ready" || deliveries[1].payload.Entry.ID != 2 || deliveries[1].payload.Entry.MediaType != "image" {
 		t.Fatalf("unexpected delivery payload/headers: %+v", deliveries[1])
 	}
 
@@ -182,7 +182,7 @@ func TestDispatcher_SendTest(t *testing.T) {
 		body, _ := io.ReadAll(req.Body)
 		var p Payload
 		_ = json.Unmarshal(body, &p)
-		if p.Event != "webhook.test" || p.Entry.FileName != "webhook_test_sample" {
+		if p.Event != "webhook.test" || p.Entry.FileName != "webhook_test_sample" || p.Entry.MediaType != "generic" {
 			w.WriteHeader(http.StatusBadRequest)
 			return
 		}

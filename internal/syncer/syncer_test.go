@@ -34,8 +34,8 @@ func setupSyncTestEnv(t *testing.T) (*sqlite.SQLiteRepository, *localstorage.Loc
 
 	store := &localstorage.LocalStorage{RootPath: t.TempDir()}
 	db, err := r.CreateDatabase(context.Background(), repo.Database{
-		Name:        "edge_db",
-		ContentType: "file",
+		Name:   "edge_db",
+		Config: repo.DefaultDatabaseConfig(),
 		CustomFields: []repo.CustomFieldDef{
 			{Name: "anomaly", Type: repo.CustomFieldTypeBoolean, IsIndexed: true},
 			{Name: "site", Type: repo.CustomFieldTypeText},
@@ -224,7 +224,12 @@ func TestWorker_TestConnectionChecksMeAndDatabase(t *testing.T) {
 			_, _ = w.Write([]byte(`{
 				"id": "` + remoteDBID.String() + `",
 				"name": "CentralFiles",
-				"content_type": "file",
+				"config": {
+					"image": {"allowed": true, "create_preview": true, "auto_conversion": ""},
+					"audio": {"allowed": true, "create_preview": true, "auto_conversion": ""},
+					"video": {"allowed": true, "create_preview": true, "auto_conversion": ""},
+					"generic": {"allowed": true}
+				},
 				"custom_fields": [{"name": "anomaly", "type": "BOOLEAN"}]
 			}`))
 		default:
@@ -252,7 +257,7 @@ func TestWorker_TestConnectionChecksMeAndDatabase(t *testing.T) {
 	if err != nil {
 		t.Fatalf("TestConnection returned unexpected error: %v", err)
 	}
-	if !res.Success || !res.CanCreate || !res.ContentTypeMatch || res.RemoteDatabaseName != "CentralFiles" || res.RemoteVersion != "3.1.0" {
+	if !res.Success || !res.CanCreate || res.RemoteDatabaseName != "CentralFiles" || res.RemoteVersion != "3.1.0" {
 		t.Fatalf("unexpected TestConnection result: %+v", res)
 	}
 	if len(res.Warnings) != 2 {
@@ -271,6 +276,62 @@ func TestWorker_TestConnectionChecksMeAndDatabase(t *testing.T) {
 	}
 	if len(resMismatch.Warnings) != 3 || !strings.Contains(resMismatch.Warnings[2], "major version (2.5.1) differs") {
 		t.Fatalf("expected 3 warnings including major version mismatch, got: %+v", resMismatch.Warnings)
+	}
+
+	// Per-media-type config warnings (disallowed remote type suppressed if excluded by filter; differing auto_conversion warned)
+	srvCfg := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		switch req.URL.Path {
+		case "/api/info":
+			_, _ = w.Write([]byte(`{"version":"4.0.0"}`))
+		case "/api/me":
+			_, _ = w.Write([]byte(`{"is_admin": false, "permissions": [{"database_id": "` + remoteDBID.String() + `", "can_create": true}]}`))
+		case "/api/database/" + remoteDBID.String():
+			_, _ = w.Write([]byte(`{
+				"id": "` + remoteDBID.String() + `",
+				"name": "CentralMedia",
+				"config": {
+					"image": {"allowed": true, "create_preview": true, "auto_conversion": "image/jpeg"},
+					"audio": {"allowed": false, "create_preview": false, "auto_conversion": ""},
+					"video": {"allowed": true, "create_preview": true, "auto_conversion": ""},
+					"generic": {"allowed": true}
+				},
+				"custom_fields": [{"name": "anomaly", "type": "BOOLEAN"}, {"name": "site", "type": "TEXT"}]
+			}`))
+		}
+	}))
+	defer srvCfg.Close()
+
+	workerV4 := NewWorker(r, store, slog.Default(), Config{
+		HostPolicy:   policy,
+		LocalVersion: "4.0.0",
+		Timeout:      2 * time.Second,
+	})
+	edgeDB := localDB
+	edgeDB.Config.Image.AutoConversion = "image/webp"
+	ruleCfg := repo.DatabaseSync{
+		RemoteURL:        srvCfg.URL,
+		RemoteDatabaseID: remoteDBID,
+		APIKey:           "srv_testkey1234",
+	}
+	resWarn, err := workerV4.TestConnection(context.Background(), edgeDB, ruleCfg)
+	if err != nil {
+		t.Fatalf("TestConnection v4 warnings failed: %v", err)
+	}
+	if !resWarn.Success || len(resWarn.Warnings) != 2 {
+		t.Fatalf("expected 2 warnings (image auto_conversion + audio disallowed), got: %+v", resWarn.Warnings)
+	}
+
+	// Filter excluding audio & image suppresses both audio-disallowed and image auto_conversion warnings
+	ruleCfg.Filter = &repo.FilterGroup{
+		Operator:   "and",
+		Conditions: []repo.Condition{{Field: "media_type", Operator: "=", Value: "video"}},
+	}
+	resFiltered, err := workerV4.TestConnection(context.Background(), edgeDB, ruleCfg)
+	if err != nil {
+		t.Fatalf("TestConnection filtered failed: %v", err)
+	}
+	if !resFiltered.Success || len(resFiltered.Warnings) != 0 {
+		t.Fatalf("expected excluded image/audio warnings suppressed by filter, got: %+v", resFiltered.Warnings)
 	}
 
 	// Missing /api/info (404) -> still succeeds with empty RemoteVersion and no error

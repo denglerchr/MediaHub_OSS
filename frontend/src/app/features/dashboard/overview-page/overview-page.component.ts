@@ -16,13 +16,43 @@ import { EntryService } from '../../../core/services/entry.service';
 import { AuthService } from '../../../core/services/auth.service';
 import { ModalService } from '../../../core/services/modal.service';
 import { CreateDatabaseModalComponent } from '../../databases/create-database-modal/create-database-modal.component';
-import { Database, User } from '../../../core/models';
+import { ALL_MEDIA_TYPES, Database, MediaType, User } from '../../../core/models';
 import { Router } from '@angular/router';
 import { SecureImageDirective } from '../../../shared/directives/secure-image.directive';
 import { FormatBytesPipe } from '../../../shared/pipes/format-bytes.pipe';
+import { getAllowedMediaTypes } from '../../../shared/utils/mime-types';
+import { formatMediaTypeLabel } from '../../../shared/utils/entry-domain';
 
-export type OverviewSortMode = 'name' | 'type' | 'latest';
+export type OverviewSortMode = 'name' | 'latest';
 export const OVERVIEW_SORT_STORAGE_KEY = 'mediahub_overview_sort';
+
+export interface DbCardMeta {
+  canAdmin: boolean;
+  icon: string;
+  badge: string;
+  placeholderClass: string;
+}
+
+const SINGLE_TYPE_CARD_STYLE: Readonly<
+  Record<MediaType, { icon: string; placeholderClass: string }>
+> = {
+  [MediaType.Image]: {
+    icon: 'assets/icons/image-icon.svg',
+    placeholderClass: 'image-placeholder',
+  },
+  [MediaType.Audio]: {
+    icon: 'assets/icons/audio-icon.svg',
+    placeholderClass: 'audio-placeholder',
+  },
+  [MediaType.Video]: {
+    icon: 'assets/icons/video-icon.svg',
+    placeholderClass: 'video-placeholder',
+  },
+  [MediaType.Generic]: {
+    icon: 'assets/icons/file-icon.svg',
+    placeholderClass: 'file-placeholder',
+  },
+};
 
 @Component({
   selector: 'app-overview-page',
@@ -33,20 +63,12 @@ export const OVERVIEW_SORT_STORAGE_KEY = 'mediahub_overview_sort';
   imports: [CommonModule, SecureImageDirective, FormatBytesPipe],
 })
 export class OverviewPageComponent implements OnInit, OnDestroy {
-  private static readonly CONTENT_TYPE_ORDER: Record<string, number> = {
-    image: 0,
-    video: 1,
-    audio: 2,
-    file: 3,
-  };
-
   public sortMode: OverviewSortMode = this.loadSortMode();
   public databases: Database[] = [];
   public currentUser: User | null = null;
   public dbPreviews: Record<string, string> = {};
   public failedPreviews = new Set<string>();
-  public adminAccessByDbId: Record<string, boolean> = {};
-  public dbIconsById: Record<string, string> = {};
+  public dbMetaById: Record<string, DbCardMeta> = {};
 
   private rawDatabases: Database[] = [];
   private latestCreatedAtByDbId: Record<string, number> = {};
@@ -108,7 +130,7 @@ export class OverviewPageComponent implements OnInit, OnDestroy {
 
   public onSortModeChange(event: Event): void {
     const value = (event.target as HTMLSelectElement).value;
-    if (value === 'name' || value === 'type' || value === 'latest') {
+    if (value === 'name' || value === 'latest') {
       this.setSortMode(value);
     }
   }
@@ -126,7 +148,7 @@ export class OverviewPageComponent implements OnInit, OnDestroy {
   private loadSortMode(): OverviewSortMode {
     try {
       const saved = localStorage.getItem(OVERVIEW_SORT_STORAGE_KEY);
-      if (saved === 'name' || saved === 'type' || saved === 'latest') {
+      if (saved === 'name' || saved === 'latest') {
         return saved;
       }
     } catch {
@@ -177,18 +199,6 @@ export class OverviewPageComponent implements OnInit, OnDestroy {
     return a.id.localeCompare(b.id);
   }
 
-  private compareByType(a: Database, b: Database): number {
-    const rankA = OverviewPageComponent.CONTENT_TYPE_ORDER[a.content_type] ?? 99;
-    const rankB = OverviewPageComponent.CONTENT_TYPE_ORDER[b.content_type] ?? 99;
-    if (rankA !== rankB) {
-      return rankA - rankB;
-    }
-    if (rankA === 99 && a.content_type !== b.content_type) {
-      return a.content_type.localeCompare(b.content_type);
-    }
-    return this.compareByName(a, b);
-  }
-
   private compareByLatest(a: Database, b: Database): number {
     const tsA = this.latestCreatedAtByDbId[a.id];
     const tsB = this.latestCreatedAtByDbId[b.id];
@@ -211,8 +221,6 @@ export class OverviewPageComponent implements OnInit, OnDestroy {
     const sorted = [...this.rawDatabases];
     sorted.sort((a, b) => {
       switch (this.sortMode) {
-        case 'type':
-          return this.compareByType(a, b);
         case 'latest':
           return this.compareByLatest(a, b);
         case 'name':
@@ -235,14 +243,25 @@ export class OverviewPageComponent implements OnInit, OnDestroy {
   }
 
   private updateDbMetadata(): void {
-    const adminAccess: Record<string, boolean> = {};
-    const icons: Record<string, string> = {};
+    const metaById: Record<string, DbCardMeta> = {};
     for (const db of this.databases) {
-      adminAccess[db.id] = this.hasAdminAccess(db.id);
-      icons[db.id] = this.getIconForDb(db);
+      const allowed = getAllowedMediaTypes(db.config);
+      const singleStyle = allowed.length === 1 ? SINGLE_TYPE_CARD_STYLE[allowed[0]] : null;
+      metaById[db.id] = {
+        canAdmin: this.authService.hasDatabasePermission(db.id, 'can_admin'),
+        icon: singleStyle?.icon ?? 'assets/icons/db-icon.svg',
+        placeholderClass:
+          singleStyle?.placeholderClass ??
+          (allowed.length === 0 ? 'readonly-placeholder' : 'unified-placeholder'),
+        badge:
+          allowed.length === 0
+            ? 'Read-only'
+            : allowed.length === ALL_MEDIA_TYPES.length
+              ? 'All Media'
+              : allowed.map(formatMediaTypeLabel).join(' · '),
+      };
     }
-    this.adminAccessByDbId = adminAccess;
-    this.dbIconsById = icons;
+    this.dbMetaById = metaById;
   }
 
   private pruneRemovedDatabases(): void {
@@ -404,21 +423,6 @@ export class OverviewPageComponent implements OnInit, OnDestroy {
     }
   }
 
-  public getIconForDb(db: Database): string {
-    switch (db.content_type) {
-      case 'image':
-        return 'assets/icons/image-icon.svg';
-      case 'audio':
-        return 'assets/icons/audio-icon.svg';
-      case 'video':
-        return 'assets/icons/video-icon.svg';
-      case 'file':
-        return 'assets/icons/file-icon.svg';
-      default:
-        return 'assets/icons/db-icon.svg';
-    }
-  }
-
   /** FE-028: stable trackBy key for the database cards. */
   public trackByDbId(index: number, db: Database): string {
     return db.id;
@@ -441,9 +445,5 @@ export class OverviewPageComponent implements OnInit, OnDestroy {
     event.preventDefault();
     event.stopPropagation();
     this.router.navigate(['/dashboard/settings', dbId]);
-  }
-
-  public hasAdminAccess(dbId: string): boolean {
-    return this.authService.hasDatabasePermission(dbId, 'can_admin');
   }
 }

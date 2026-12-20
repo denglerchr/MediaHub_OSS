@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"mediahub_oss/internal/media"
+	repo "mediahub_oss/internal/repository"
 )
 
 const maxPreviewHeight = 200
@@ -46,34 +47,34 @@ func (c *FfmpegConverter) generatePreview(ctx context.Context, inputSource strin
 		return fmt.Errorf("ffmpeg is not available: %w", err)
 	}
 
-	contentType := media.GetContentType(inputMimeType)
+	mt := media.ClassifyMimeType(inputMimeType)
 
 	var filterArgs []string
 
-	switch contentType {
-	case "image":
+	switch mt {
+	case repo.MediaTypeImage:
 		// Crop to aspect ratio [0.4, 2.5] then scale to fit 200x200
 		filterArgs = []string{
 			"-vframes", "1",
 			"-vf", fmt.Sprintf("crop=min(iw\\,2.5*ih):min(ih\\,2.5*iw),scale='%d:%d':force_original_aspect_ratio=decrease", maxPreviewWidth, maxPreviewHeight),
 		}
-	case "video":
+	case repo.MediaTypeVideo:
 		// Use thumbnail filter (n=30) to select the most representative frame, avoiding black start frames safely even for videos < 1s
 		filterArgs = []string{
 			"-vframes", "1",
 			"-vf", fmt.Sprintf("thumbnail=n=30,crop=min(iw\\,2.5*ih):min(ih\\,2.5*iw),scale='%d:%d':force_original_aspect_ratio=decrease", maxPreviewWidth, maxPreviewHeight),
 		}
-	case "audio":
+	case repo.MediaTypeAudio:
 		// Generate a 200x120 waveform image (using a pleasant blue color)
 		filterArgs = []string{
 			"-filter_complex", "showwavespic=s=200x120:colors=#1E90FF",
 			"-frames:v", "1",
 		}
-	case "file":
-		// Standard files do not support previews
+	case repo.MediaTypeGeneric:
+		// Generic files do not support automatic previews
 		return fmt.Errorf("preview generation is not supported for generic files")
 	default:
-		return fmt.Errorf("unknown content type for preview: %s", contentType)
+		return fmt.Errorf("unknown media type for preview: %s", mt)
 	}
 
 	// Assemble the final FFmpeg command arguments

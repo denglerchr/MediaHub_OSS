@@ -11,13 +11,10 @@
   flex-direction: column;
 }
 
-.header-section {
-  margin-bottom: 1.5rem;
-}
-
 .subtitle {
+  margin: 0;
   color: var(--text-muted);
-  margin-top: -0.5rem;
+  font-size: 0.875rem;
 }
 
 /* =========================================
