@@ -4,11 +4,8 @@ import (
 	"fmt"
 	repo "mediahub_oss/internal/repository"
 	"mediahub_oss/internal/shared/customerrors"
-	"regexp"
 	"strings"
 )
-
-var safeNameRegex = regexp.MustCompile("^[a-zA-Z_][a-zA-Z0-9_]*$")
 
 // BuildDynamicTableSchema generates PostgreSQL DDL for a unified multi-media entries table.
 // Columns are ordered by PostgreSQL tuple alignment (8B -> 4B -> 2B -> TEXT) to avoid alignment padding.

@@ -14,16 +14,18 @@
           />
 
           <div
-            *ngIf="createDbForm.get('name')?.invalid && createDbForm.get('name')?.touched"
+            *ngIf="
+              createDbForm.get('name')?.invalid &&
+              (createDbForm.get('name')?.touched || createDbForm.get('name')?.dirty)
+            "
             class="form-error"
           >
             <span *ngIf="createDbForm.get('name')?.hasError('required')">Name is required.</span>
             <span *ngIf="createDbForm.get('name')?.hasError('maxlength')"
               >Name cannot exceed 64 characters.</span
             >
-            <span *ngIf="createDbForm.get('name')?.hasError('pattern')"
-              >Name must start with a letter or underscore and contain only letters, digits, or
-              underscores.</span
+            <span *ngIf="createDbForm.get('name')?.hasError('controlChars')"
+              >Name cannot contain control characters.</span
             >
           </div>
         </div>

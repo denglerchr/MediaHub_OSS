@@ -282,13 +282,20 @@ describe('DatabaseSettingsComponent — FE-002 regression', () => {
     expect(hk.max_age).toBe('0');
   });
 
-  it('validates database name length and pattern and resets isLoading when selectDatabase errors', () => {
+  it('validates UTF-8 database name rules and resets isLoading when selectDatabase errors', () => {
     const nameCtrl = component.settingsForm.get('name');
-    nameCtrl?.setValue('Invalid Name');
+    nameCtrl?.setValue('Dengler Billerrumm');
+    fixture.detectChanges();
+    expect(nameCtrl?.valid).toBeTrue();
+
+    nameCtrl?.setValue('   ');
     nameCtrl?.markAsTouched();
     fixture.detectChanges();
+    expect(nameCtrl?.hasError('required')).toBeTrue();
 
-    expect(nameCtrl?.hasError('pattern')).toBeTrue();
+    nameCtrl?.setValue('bad\nname');
+    fixture.detectChanges();
+    expect(nameCtrl?.hasError('controlChars')).toBeTrue();
 
     nameCtrl?.setValue('a'.repeat(65));
     fixture.detectChanges();
@@ -298,6 +305,47 @@ describe('DatabaseSettingsComponent — FE-002 regression', () => {
     databaseSpy.selectDatabase.and.returnValue(throwError(() => new Error('load failed')));
     component.ngOnInit();
     expect(component.isLoading).toBeFalse();
+  });
+
+  it('enables Save Changes and shows Unsaved changes badge when toggling a media type on a DB name with spaces', () => {
+    const spacedDb: Database = {
+      ...musicDb,
+      name: 'Dengler Billerrumm',
+    };
+    dbSubject.next(spacedDb);
+    fixture.detectChanges();
+
+    const saveBtn = fixture.nativeElement.querySelector(
+      'form button[type="submit"]',
+    ) as HTMLButtonElement;
+    expect(saveBtn.disabled).toBeTrue();
+
+    const audioSlider = fixture.nativeElement.querySelector(
+      'section[data-media-type="audio"] .toggle-slider',
+    ) as HTMLElement;
+    audioSlider.click();
+    fixture.detectChanges();
+
+    expect(fixture.nativeElement.textContent).toContain('Unsaved changes');
+    expect(saveBtn.disabled).toBeFalse();
+  });
+
+  it('surfaces inline validation error immediately when loaded server name is invalid while keeping Save Changes disabled', () => {
+    const invalidDb: Database = {
+      ...musicDb,
+      name: 'bad\nname',
+    };
+    dbSubject.next(invalidDb);
+    fixture.detectChanges();
+
+    const saveBtn = fixture.nativeElement.querySelector(
+      'form button[type="submit"]',
+    ) as HTMLButtonElement;
+    expect(saveBtn.disabled).toBeTrue();
+
+    const errorEl = fixture.nativeElement.querySelector('.inline-error-msg') as HTMLElement | null;
+    expect(errorEl).not.toBeNull();
+    expect(errorEl?.textContent).toContain('control characters');
   });
 
   it('preserves dirty settingsForm edits when custom field CRUD re-emits selectedDatabase$', () => {

@@ -18,8 +18,9 @@ import {
   CUSTOM_FIELD_NAME_MAX_LENGTH,
   CUSTOM_FIELD_NAME_PATTERN,
   DATABASE_NAME_MAX_LENGTH,
-  DATABASE_NAME_PATTERN,
+  databaseNameValidator,
   reservedCustomFieldNameValidator,
+  trimmedRequiredValidator,
 } from '../../../shared/utils/validation';
 import {
   HOUSEKEEPING_INTEGER_PATTERN,
@@ -67,9 +68,9 @@ export class CreateDatabaseModalComponent implements OnInit, OnDestroy {
       name: [
         '',
         [
-          Validators.required,
+          trimmedRequiredValidator,
           Validators.maxLength(DATABASE_NAME_MAX_LENGTH),
-          Validators.pattern(DATABASE_NAME_PATTERN),
+          databaseNameValidator,
         ],
       ],
       n_max_queued: [0, NON_NEGATIVE_INT_VALIDATORS],

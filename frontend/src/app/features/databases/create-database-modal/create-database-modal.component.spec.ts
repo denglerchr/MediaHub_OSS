@@ -158,4 +158,23 @@ describe('CreateDatabaseModalComponent', () => {
     inputsAfter[0].dispatchEvent(new Event('input'));
     expect(component.customFields.at(0).get('name')!.value).toBe('renamed_second');
   });
+
+  it('allows UTF-8 display names with spaces and rejects whitespace-only or control characters', () => {
+    const nameCtrl = component.createDbForm.get('name')!;
+
+    nameCtrl.setValue('   ');
+    expect(nameCtrl.hasError('required')).toBeTrue();
+
+    nameCtrl.setValue('bad\nname');
+    expect(nameCtrl.hasError('controlChars')).toBeTrue();
+
+    nameCtrl.setValue('Dengler Billerrumm');
+    fixture.detectChanges();
+    expect(nameCtrl.valid).toBeTrue();
+    expect(component.createDbForm.valid).toBeTrue();
+
+    component.onSubmit();
+    expect(databaseSpy.createDatabase).toHaveBeenCalledTimes(1);
+    expect(databaseSpy.createDatabase.calls.mostRecent().args[0].name).toBe('Dengler Billerrumm');
+  });
 });

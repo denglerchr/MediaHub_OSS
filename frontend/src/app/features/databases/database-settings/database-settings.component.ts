@@ -36,7 +36,11 @@ import {
   parseHousekeepingString,
 } from '../../../shared/utils/housekeeping';
 import { resolveDatabasePermissions } from '../../../shared/utils/permissions';
-import { DATABASE_NAME_MAX_LENGTH, DATABASE_NAME_PATTERN } from '../../../shared/utils/validation';
+import {
+  DATABASE_NAME_MAX_LENGTH,
+  databaseNameValidator,
+  trimmedRequiredValidator,
+} from '../../../shared/utils/validation';
 import {
   CollapsibleBadgeVariant,
   CollapsibleSectionComponent,
@@ -115,9 +119,9 @@ export class DatabaseSettingsComponent implements OnInit {
     name: [
       '',
       [
-        Validators.required,
+        trimmedRequiredValidator,
         Validators.maxLength(DATABASE_NAME_MAX_LENGTH),
-        Validators.pattern(DATABASE_NAME_PATTERN),
+        databaseNameValidator,
       ],
     ],
     n_max_queued: [0, NON_NEGATIVE_INT_VALIDATORS],
@@ -193,6 +197,19 @@ export class DatabaseSettingsComponent implements OnInit {
   }
 
   private readonly _isFormDirty = signal(false);
+  private readonly _isFormInvalid = signal(false);
+
+  readonly isSaveDisabledSig = computed(
+    () =>
+      this._isFormInvalid() ||
+      !this._isFormDirty() ||
+      this._isSavingSettings() ||
+      this._hasUnparseableHousekeeping(),
+  );
+
+  get isSaveDisabled(): boolean {
+    return this.isSaveDisabledSig();
+  }
 
   public isGeneralExpanded = true;
   public isCustomFieldsExpanded = false;
@@ -320,7 +337,7 @@ export class DatabaseSettingsComponent implements OnInit {
 
   ngOnInit(): void {
     this.settingsForm.events.pipe(takeUntilDestroyed(this.destroyRef)).subscribe(() => {
-      this._isFormDirty.set(this.settingsForm.dirty);
+      this.syncFormState();
     });
 
     if (this.appInfoService) {
@@ -449,13 +466,33 @@ export class DatabaseSettingsComponent implements OnInit {
     });
   }
 
+  private markInvalidControlsTouched(): void {
+    const hk = this.settingsForm.controls.housekeeping;
+    for (const ctrl of [
+      this.settingsForm.controls.name,
+      this.settingsForm.controls.n_max_queued,
+      hk.controls.interval_value,
+      hk.controls.disk_space_value,
+      hk.controls.max_age_value,
+    ]) {
+      if (ctrl.invalid) {
+        ctrl.markAsTouched({ emitEvent: false });
+      }
+    }
+  }
+
+  private syncFormState(): void {
+    this._isFormDirty.set(this.settingsForm.dirty);
+    this._isFormInvalid.set(this.settingsForm.invalid);
+  }
+
   private clearLoadedDatabase(): void {
     this._currentDb.set(null);
     this.loadedFormDbId = null;
     this.housekeepingRaw = {};
     this.updateHousekeepingParseState();
     this.settingsForm.reset(undefined, { emitEvent: false });
-    this._isFormDirty.set(false);
+    this.syncFormState();
   }
 
   private applyDatabaseToForm(db: Database): void {
@@ -503,7 +540,8 @@ export class DatabaseSettingsComponent implements OnInit {
       }
       this.updateHousekeepingParseState();
       this.settingsForm.markAsPristine();
-      this._isFormDirty.set(false);
+      this.markInvalidControlsTouched();
+      this.syncFormState();
     } finally {
       this.isApplyingServerValue = false;
     }
@@ -588,9 +626,13 @@ export class DatabaseSettingsComponent implements OnInit {
       // child control and the edit-detection subscriptions would read that as user
       // edits, wiping the unparseable-value safety net right after loading.
       this.settingsForm.enable({ emitEvent: false });
+      if (this.loadedFormDbId !== null) {
+        this.markInvalidControlsTouched();
+      }
     } else {
       this.settingsForm.disable({ emitEvent: false });
     }
+    this.syncFormState();
   }
 
   onSaveSettings(): void {
@@ -666,7 +708,7 @@ export class DatabaseSettingsComponent implements OnInit {
             this.updatePermissions();
           } else {
             this.settingsForm.markAsPristine();
-            this._isFormDirty.set(false);
+            this.syncFormState();
           }
         },
         error: () => {},

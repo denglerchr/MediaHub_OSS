@@ -28,7 +28,10 @@
       </div>
       <small class="text-muted">Set to 0 to disable automated runs.</small>
       <div
-        *ngIf="formGroup.get('interval_value')?.invalid && formGroup.get('interval_value')?.touched"
+        *ngIf="
+          formGroup.get('interval_value')?.invalid &&
+          (formGroup.get('interval_value')?.touched || formGroup.get('interval_value')?.dirty)
+        "
         class="form-error"
       >
         <span *ngIf="formGroup.get('interval_value')?.hasError('required')"
@@ -77,7 +80,8 @@
       <small class="text-muted">Set to 0 to disable size limit.</small>
       <div
         *ngIf="
-          formGroup.get('disk_space_value')?.invalid && formGroup.get('disk_space_value')?.touched
+          formGroup.get('disk_space_value')?.invalid &&
+          (formGroup.get('disk_space_value')?.touched || formGroup.get('disk_space_value')?.dirty)
         "
         class="form-error"
       >
@@ -126,7 +130,10 @@
       </div>
       <small class="text-muted">Set to 0 to disable age limit.</small>
       <div
-        *ngIf="formGroup.get('max_age_value')?.invalid && formGroup.get('max_age_value')?.touched"
+        *ngIf="
+          formGroup.get('max_age_value')?.invalid &&
+          (formGroup.get('max_age_value')?.touched || formGroup.get('max_age_value')?.dirty)
+        "
         class="form-error"
       >
         <span *ngIf="formGroup.get('max_age_value')?.hasError('required')"

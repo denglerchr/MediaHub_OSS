@@ -1,13 +1,13 @@
 [server]
-host = "0.0.0.0"   # The host address to bind to
-port = 8080        # Default port (can be overridden by flag/env)
-basepath = "/"     # For the case of a reverse proxy
-max_sync_upload_size = "2MB" # Threshold for switching from RAM to Disk processing
-cors_allowed_origins = []
+host = "0.0.0.0"             # The host address to bind to
+port = 8080                  # Default port (can be overridden by flag/env)
+basepath = "/"               # For the case of a reverse proxy
+max_sync_upload_size = "4MB" # Threshold for switching from RAM to Disk processing
+cors_allowed_origins = []    # Allowed CORS origins
 
 [server.processing]
-n_ffmpeg_async = "auto"
-n_ffmpeg_total = "auto"
+n_ffmpeg_async = "auto" # Limit for asynchronous FFmpeg workers ("auto" = half CPU cores, min 1)
+n_ffmpeg_total = "auto" # Limit for all concurrent FFmpeg workers ("auto" = CPU cores)
 
 [database]
 # Driver: "sqlite" or "postgres"
@@ -38,12 +38,12 @@ secret_key = ""
 use_ssl = true
 
 [logging]
-level = "info" # Standard application logging level
+level = "info" # Standard application logging level (debug, info, warn, error)
 
 [logging.audit]
-type = "stdio" # Where to store audit logs: "stdio" or "database"
-enabled = false # Toggle audit logging on or off
-retention = "7d" # How long to keep audit logs (e.g., "7d" for 7 days)
+type = "stdio"    # Where to store audit logs: "stdio" or "database"
+enabled = false   # Toggle audit logging on or off
+retention = "31d" # How long to keep audit logs ("0" to retain indefinitely)
 
 [media]
 # Optional: Path to the FFmpeg executable.
@@ -58,4 +58,31 @@ ffprobe_path = ""
 # Token expiration settings
 access_duration = "5min"
 refresh_duration = "24h"
+# Signing secret (required for PostgreSQL; auto-generated and persisted on SQLite if empty)
+secret = ""
+
+[auth.oidc]
+enabled = false                    # Toggle OpenID Connect (OIDC / SSO) integration
+disable_login_page = false         # If true, hides local login form and redirects to OIDC (/login?local=1 bypasses)
+default_user_rights = "_oidc_user" # Default role assigned to auto-provisioned OIDC users
+issuer_url = ""                    # OIDC Issuer URL (e.g., "https://keycloak.example.com/realms/mediahub")
+client_id = ""                     # OIDC Client ID
+client_secret = ""                 # OIDC Client Secret
+redirect_url = ""                  # Optional; must end in /auth/callback (defaults to <origin>/auth/callback)
+
+[webhooks]
+# Allowed target hosts, wildcard/glob patterns (including "*"), IPs, or CIDRs (empty disables webhooks globally)
+allowed_hosts = []
+timeout = "10s"    # HTTP request timeout per delivery attempt
+max_concurrency = 2
+queue_size = 128
+
+[sync]
+# Allowed target hosts, wildcard/glob patterns (including "*"), IPs, or CIDRs (empty disables outbound sync globally)
+allowed_hosts = []
+# Edge identifier prefix for Idempotency-Key generation (defaults to hardware ID on SQLite; required on PostgreSQL if sync is enabled)
+instance_id = ""
+timeout = "10s"                # Dial, response-header, and streaming idle timeout per sync upload
+max_concurrency_per_target = 2
+poll_interval = "30s"          # Fallback poll interval for retries and pending rows
 

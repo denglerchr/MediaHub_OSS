@@ -20,8 +20,8 @@ import (
 // CreateDatabase inserts the database metadata and dynamically provisions its dedicated entry table.
 func (r *SQLiteRepository) CreateDatabase(ctx context.Context, db repo.Database) (repo.Database, error) {
 	// Validation and assigning default values
-	if !safeNameRegex.MatchString(db.Name) {
-		return repo.Database{}, fmt.Errorf("%w: database name contains invalid characters", customerrors.ErrInvalidName)
+	if err := repo.ValidateDatabaseName(db.Name); err != nil {
+		return repo.Database{}, err
 	}
 
 	// Generate ULID if not provided by the handler
@@ -234,8 +234,8 @@ func (r *SQLiteRepository) GetDatabases(ctx context.Context) ([]repo.Database, e
 
 // UpdateDatabase updates the mutable configuration fields of a database, including its name.
 func (r *SQLiteRepository) UpdateDatabase(ctx context.Context, db repo.Database) (repo.Database, error) {
-	if !safeNameRegex.MatchString(db.Name) {
-		return repo.Database{}, fmt.Errorf("%w: database name contains invalid characters", customerrors.ErrInvalidName)
+	if err := repo.ValidateDatabaseName(db.Name); err != nil {
+		return repo.Database{}, err
 	}
 
 	var hkLastRunMs int64 = 0

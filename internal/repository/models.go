@@ -1,9 +1,37 @@
 package repository
 
 import (
+	"fmt"
+	"mediahub_oss/internal/shared/customerrors"
 	"mediahub_oss/internal/shared/ulid"
+	"strings"
 	"time"
+	"unicode"
+	"unicode/utf8"
 )
+
+// MaxDatabaseNameLength is the maximum number of Unicode characters allowed in a database display name.
+const MaxDatabaseNameLength = 64
+
+// ValidateDatabaseName checks that a database display name is valid UTF-8, non-blank,
+// at most MaxDatabaseNameLength runes long, and free of control characters.
+func ValidateDatabaseName(name string) error {
+	if !utf8.ValidString(name) {
+		return fmt.Errorf("%w: database name must be valid UTF-8", customerrors.ErrInvalidName)
+	}
+	if strings.TrimSpace(name) == "" {
+		return fmt.Errorf("%w: database name cannot be empty", customerrors.ErrInvalidName)
+	}
+	if utf8.RuneCountInString(name) > MaxDatabaseNameLength {
+		return fmt.Errorf("%w: database name cannot exceed %d characters", customerrors.ErrInvalidName, MaxDatabaseNameLength)
+	}
+	for _, r := range name {
+		if unicode.IsControl(r) {
+			return fmt.Errorf("%w: database name must not contain control characters", customerrors.ErrInvalidName)
+		}
+	}
+	return nil
+}
 
 // ULID aliases the validated 16-byte ulid.ULID type so repository models and
 // storage providers share the exact same compile-time validated identifier type.

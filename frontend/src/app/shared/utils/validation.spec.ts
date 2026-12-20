@@ -3,9 +3,9 @@ import {
   CUSTOM_FIELD_NAME_MAX_LENGTH,
   CUSTOM_FIELD_NAME_PATTERN,
   DATABASE_NAME_MAX_LENGTH,
-  DATABASE_NAME_PATTERN,
   RESERVED_CUSTOM_FIELD_NAMES,
   atLeastOneTrueValidator,
+  databaseNameValidator,
   httpUrlValidator,
   isOutboundErrorActive,
   isReservedCustomFieldName,
@@ -25,7 +25,12 @@ describe('validation utilities', () => {
     expect(CUSTOM_FIELD_NAME_MAX_LENGTH).toBe(64);
     expect(DATABASE_NAME_MAX_LENGTH).toBe(64);
     expect(CUSTOM_FIELD_NAME_PATTERN.test('_field_1')).toBeTrue();
-    expect(DATABASE_NAME_PATTERN.test('my_db')).toBeTrue();
+    expect(databaseNameValidator(new FormControl('Dengler Billerrumm'))).toBeNull();
+    expect(databaseNameValidator(new FormControl('Fotos — 2026 (München)'))).toBeNull();
+    expect(databaseNameValidator(new FormControl('写真'))).toBeNull();
+    expect(databaseNameValidator(new FormControl('bad\nname'))).toEqual({ controlChars: true });
+    expect(databaseNameValidator(new FormControl('bad\tname'))).toEqual({ controlChars: true });
+    expect(databaseNameValidator(new FormControl('bad\0name'))).toEqual({ controlChars: true });
     expect(RESERVED_CUSTOM_FIELD_NAMES.has('timestamp')).toBeTrue();
     expect(RESERVED_CUSTOM_FIELD_NAMES.has('preview_filesize')).toBeTrue();
   });

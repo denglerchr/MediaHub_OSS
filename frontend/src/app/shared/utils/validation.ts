@@ -5,8 +5,27 @@ import { AbstractControl, ValidationErrors, ValidatorFn } from '@angular/forms';
 export const CUSTOM_FIELD_NAME_PATTERN = /^[a-zA-Z_][a-zA-Z0-9_]*$/;
 export const CUSTOM_FIELD_NAME_MAX_LENGTH = 64;
 
-export const DATABASE_NAME_PATTERN = /^[a-zA-Z_][a-zA-Z0-9_]*$/;
 export const DATABASE_NAME_MAX_LENGTH = 64;
+
+/**
+ * Validates that a database display name does not contain Unicode control characters
+ * (C0: 0x00–0x1F, DEL/C1: 0x7F–0x9F). Uses charCodeAt to avoid no-control-regex lint errors.
+ */
+export const databaseNameValidator: ValidatorFn = (
+  control: AbstractControl,
+): ValidationErrors | null => {
+  const value = control.value;
+  if (typeof value !== 'string') {
+    return null;
+  }
+  for (let i = 0; i < value.length; i++) {
+    const code = value.charCodeAt(i);
+    if (code <= 0x1f || (code >= 0x7f && code <= 0x9f)) {
+      return { controlChars: true };
+    }
+  }
+  return null;
+};
 
 /**
  * FE-049: custom-field names colliding with the standard entry/media fields break

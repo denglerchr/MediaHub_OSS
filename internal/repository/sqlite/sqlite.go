@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"mediahub_oss/internal/repository"
 	"mediahub_oss/internal/repository/sqlutil"
-	"regexp"
 	"strings"
 	"sync"
 	"time"
@@ -18,9 +17,6 @@ import (
 
 // to avoid name collisions of custom user fields
 const customFieldsPrefix = "cf_"
-
-// to validate the name of provided databases
-var safeNameRegex = regexp.MustCompile("^[a-zA-Z_][a-zA-Z0-9_]*$")
 
 type lockEntry struct {
 	ownerID   string

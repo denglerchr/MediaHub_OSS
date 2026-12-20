@@ -41,8 +41,8 @@ func isPQUndefinedTable(err error) bool {
 
 // CreateDatabase inserts the database metadata and dynamically provisions its dedicated entry table.
 func (r *PostgresRepository) CreateDatabase(ctx context.Context, db repo.Database) (repo.Database, error) {
-	if !safeNameRegex.MatchString(db.Name) {
-		return repo.Database{}, fmt.Errorf("%w: database name contains invalid characters", customerrors.ErrInvalidName)
+	if err := repo.ValidateDatabaseName(db.Name); err != nil {
+		return repo.Database{}, err
 	}
 
 	if db.ID.IsZero() {
@@ -244,8 +244,8 @@ func (r *PostgresRepository) GetDatabases(ctx context.Context) ([]repo.Database,
 
 // UpdateDatabase updates the mutable configuration fields of a database.
 func (r *PostgresRepository) UpdateDatabase(ctx context.Context, db repo.Database) (repo.Database, error) {
-	if !safeNameRegex.MatchString(db.Name) {
-		return repo.Database{}, fmt.Errorf("%w: database name contains invalid characters", customerrors.ErrInvalidName)
+	if err := repo.ValidateDatabaseName(db.Name); err != nil {
+		return repo.Database{}, err
 	}
 
 	var hkLastRunMs int64 = 0

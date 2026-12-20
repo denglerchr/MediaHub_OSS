@@ -564,7 +564,7 @@ func TestPostgresRepository_InvalidULIDValidation(t *testing.T) {
 		t.Errorf("expected ErrUnavailable from EnqueueEntry with maxQueued=0, got: %v", err)
 	}
 
-	if _, err := r.UpdateDatabase(ctx, repo.Database{ID: validID, Name: "invalid name!"}); !errors.Is(err, customerrors.ErrInvalidName) {
+	if _, err := r.UpdateDatabase(ctx, repo.Database{ID: validID, Name: "bad\nname"}); !errors.Is(err, customerrors.ErrInvalidName) {
 		t.Errorf("expected ErrInvalidName from UpdateDatabase with invalid name, got: %v", err)
 	}
 }

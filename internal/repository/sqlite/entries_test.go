@@ -1030,16 +1030,27 @@ func TestUpdateDatabase_ValidationAndDuplicateName(t *testing.T) {
 		t.Fatalf("failed to create db2: %v", err)
 	}
 
-	// 1. Invalid name rejected with ErrInvalidName
+	// 1. UTF-8 display name with spaces is allowed
+	db1Renamed := db1
+	db1Renamed.Name = "Dengler Billerrumm"
+	db1, err = r.UpdateDatabase(ctx, db1Renamed)
+	if err != nil {
+		t.Fatalf("expected UpdateDatabase to allow UTF-8 display name with spaces, got: %v", err)
+	}
+	if db1.Name != "Dengler Billerrumm" {
+		t.Fatalf("expected updated database name %q, got %q", "Dengler Billerrumm", db1.Name)
+	}
+
+	// 2. Control character in name rejected with ErrInvalidName
 	db1Invalid := db1
-	db1Invalid.Name = "invalid name!"
+	db1Invalid.Name = "bad\nname"
 	if _, err := r.UpdateDatabase(ctx, db1Invalid); !errors.Is(err, customerrors.ErrInvalidName) {
 		t.Fatalf("expected ErrInvalidName on UpdateDatabase with invalid name, got: %v", err)
 	}
 
-	// 2. Duplicate name rejected with ErrDatabaseExists
+	// 3. Duplicate name rejected with ErrDatabaseExists
 	db2Dup := db2
-	db2Dup.Name = "db_one"
+	db2Dup.Name = "Dengler Billerrumm"
 	if _, err := r.UpdateDatabase(ctx, db2Dup); !errors.Is(err, customerrors.ErrDatabaseExists) {
 		t.Fatalf("expected ErrDatabaseExists on UpdateDatabase with duplicate name, got: %v", err)
 	}

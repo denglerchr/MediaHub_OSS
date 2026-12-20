@@ -44,7 +44,7 @@
               The display name of your database. Changing this will not break any existing file
               links or uploads.
             </small>
-            @if (nameCtrl.invalid && nameCtrl.touched) {
+            @if (nameCtrl.invalid && (nameCtrl.touched || nameCtrl.dirty)) {
               <div class="form-error inline-error-msg">
                 @if (nameCtrl.hasError('required')) {
                   <span>Database name is required.</span>
@@ -52,11 +52,8 @@
                 @if (nameCtrl.hasError('maxlength')) {
                   <span>Database name cannot exceed {{ maxDbNameLength }} characters.</span>
                 }
-                @if (nameCtrl.hasError('pattern')) {
-                  <span>
-                    Database name must start with a letter or underscore and contain only letters,
-                    digits, or underscores.
-                  </span>
+                @if (nameCtrl.hasError('controlChars')) {
+                  <span>Database name cannot contain control characters.</span>
                 }
               </div>
             }
@@ -77,7 +74,7 @@
               Maximum number of entries that can be queued for processing at once. Set to 0 to
               disable queuing.
             </small>
-            @if (nMaxCtrl.invalid && nMaxCtrl.touched) {
+            @if (nMaxCtrl.invalid && (nMaxCtrl.touched || nMaxCtrl.dirty)) {
               <div class="form-error inline-error-msg">
                 @if (nMaxCtrl.hasError('required')) {
                   <span>Max queued conversions is required.</span>
@@ -106,16 +103,7 @@
 
           <div class="form-actions">
             @if (canAdmin) {
-              <button
-                type="submit"
-                class="btn btn-primary"
-                [disabled]="
-                  settingsForm.invalid ||
-                  settingsForm.pristine ||
-                  isSavingSettings ||
-                  hasUnparseableHousekeeping
-                "
-              >
+              <button type="submit" class="btn btn-primary" [disabled]="isSaveDisabled">
                 {{ isSavingSettings ? 'Saving...' : 'Save Changes' }}
               </button>
             }
