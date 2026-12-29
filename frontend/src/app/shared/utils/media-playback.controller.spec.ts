@@ -223,6 +223,25 @@ describe('MediaPlaybackController', () => {
     expect(onFatalError).toHaveBeenCalledTimes(1);
   });
 
+  it('commitMediaSwap captures old URL synchronously so a subsequent image load is never revoked', async () => {
+    let n = 0;
+    spyOn(URL, 'createObjectURL').and.callFake(() => `blob:swap-${++n}`);
+    const revokeSpy = spyOn(URL, 'revokeObjectURL');
+
+    controller.loadImageBlob('db1', 1).subscribe();
+    controller.commitMediaSwap(false, true);
+
+    // Load a new image BEFORE the microtask from commitMediaSwap runs.
+    let latestUrl = '';
+    controller.loadImageBlob('db1', 2).subscribe((u) => (latestUrl = u));
+    expect(latestUrl).toBe('blob:swap-2');
+
+    await Promise.resolve();
+    expect(revokeSpy).toHaveBeenCalledWith('blob:swap-1');
+    expect(revokeSpy).not.toHaveBeenCalledWith('blob:swap-2');
+    expect(controller.isCurrentObjectUrl('blob:swap-2')).toBeTrue();
+  });
+
   it('ignores refresh completion when isStillActive returns false or after destroy', () => {
     const refresh$ = new Subject<void>();
     forceAccessTokenRefreshSpy.and.returnValue(refresh$.asObservable());

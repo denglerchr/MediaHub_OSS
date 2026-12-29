@@ -1,7 +1,7 @@
 import { DestroyRef } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { Subject } from 'rxjs';
-import { takeUntil } from 'rxjs/operators';
+import { finalize, takeUntil } from 'rxjs/operators';
 import { Entry, EntryNavigationContext } from '../../core/models';
 import { isEntryProcessing, isEntryQueued } from './entry-domain';
 
@@ -131,7 +131,15 @@ export class EntryNavigationController {
     this.cancel$.next();
 
     requestPage(targetPage)
-      .pipe(takeUntil(this.cancel$), takeUntilDestroyed(destroyRef))
+      .pipe(
+        takeUntil(this.cancel$),
+        takeUntilDestroyed(destroyRef),
+        finalize(() => {
+          if (gen === this.generation) {
+            this.isFetchingPage = false;
+          }
+        }),
+      )
       .subscribe({
         next: (entries) => {
           if (gen !== this.generation) {
@@ -146,15 +154,15 @@ export class EntryNavigationController {
             return;
           }
 
-          this.entries = [...entries];
-          this.page = targetPage;
-          this.hasNextPage = this.context?.hasNextPage ?? false;
-
           const navigable = entries.filter((e) => !isEntryProcessing(e) && !isEntryQueued(e));
           if (navigable.length === 0) {
             hooks.onPageNoReadyEntries(targetPage);
             return;
           }
+
+          this.entries = [...entries];
+          this.page = targetPage;
+          this.hasNextPage = this.context?.hasNextPage ?? false;
 
           const target = dir === 1 ? navigable[0] : navigable[navigable.length - 1];
           hooks.onSelectEntry(target, this.page);

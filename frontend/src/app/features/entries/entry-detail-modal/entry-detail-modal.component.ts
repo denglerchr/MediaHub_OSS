@@ -412,10 +412,10 @@ export class EntryDetailModalComponent implements OnInit, OnDestroy {
     if (!this.canLaunchFullscreen || !this.entryForMetadata || !this.nav.context?.onLaunchFullscreen) {
       return;
     }
-    const entryId = this.entryForMetadata.id;
+    const entry = this.entryForMetadata;
     const callback = this.nav.context.onLaunchFullscreen;
     this.closeModal();
-    callback(entryId);
+    callback(entry);
   }
 
   @HostListener('document:keydown', ['$event'])

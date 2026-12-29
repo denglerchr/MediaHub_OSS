@@ -116,7 +116,7 @@
   </div>
 </div>
 
-<div class="toolbar-view-actions">
+<div class="toolbar-view-actions" *ngIf="canView">
   <button
     *ngIf="canView && hasPlayableMediaTypes"
     type="button"

@@ -834,7 +834,7 @@ describe('EntryDetailModalComponent — FE-012/FE-023/FE-024 regressions', () =>
     // 'f' hotkey launches quick fullscreen at current entry
     const fsEv = new KeyboardEvent('keydown', { key: 'f', cancelable: true });
     component.onKeydown(fsEv);
-    expect(onLaunchFullscreenSpy).toHaveBeenCalledWith(4);
+    expect(onLaunchFullscreenSpy).toHaveBeenCalledWith(e4);
   });
 
   it('v4.1: keeps previous entry visible during transition and clears stale media on load error', fakeAsync(() => {

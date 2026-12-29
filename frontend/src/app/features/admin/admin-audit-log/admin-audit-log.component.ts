@@ -50,7 +50,12 @@ export class AdminAuditLogComponent implements OnInit, OnDestroy {
   }
 
   private readonly destroyRef = inject(DestroyRef);
-  private loadTrigger$ = new Subject<{ mode: 'immediate' | 'debounced'; resetPage: boolean }>();
+  private loadTrigger$ = new Subject<{
+    mode: 'immediate' | 'debounced';
+    resetPage?: boolean;
+    targetPage?: number;
+    targetOffset?: number;
+  }>();
 
   constructor(
     private auditService: AuditService,
@@ -72,10 +77,8 @@ export class AdminAuditLogComponent implements OnInit, OnDestroy {
             return of(null);
           }
 
-          if (req.resetPage) {
-            this.offset = 0;
-            this.currentPage = 1;
-          }
+          const nextOffset = req.resetPage ? 0 : (req.targetOffset ?? this.offset);
+          const nextPage = req.resetPage ? 1 : (req.targetPage ?? this.currentPage);
 
           this.isLoading = true;
           this.cdr.markForCheck();
@@ -84,8 +87,9 @@ export class AdminAuditLogComponent implements OnInit, OnDestroy {
           // (Fetching exactly `limit` made a total that is a multiple of the page size
           // show an empty trailing page.)
           return this.auditService
-            .getAuditLogs(this.limit + 1, this.offset, 'desc', parsed.tstart, parsed.tend)
+            .getAuditLogs(this.limit + 1, nextOffset, 'desc', parsed.tstart, parsed.tend)
             .pipe(
+              map((logs) => ({ logs, nextOffset, nextPage })),
               catchError((err) => {
                 console.error('Failed to load audit logs', err);
                 this.logRows = [];
@@ -100,11 +104,13 @@ export class AdminAuditLogComponent implements OnInit, OnDestroy {
         }),
         takeUntilDestroyed(this.destroyRef),
       )
-      .subscribe((logs) => {
-        if (logs === null) {
+      .subscribe((result) => {
+        if (result === null) {
           return;
         }
-        const fetched = logs || [];
+        this.offset = result.nextOffset;
+        this.currentPage = result.nextPage;
+        const fetched = result.logs || [];
         this.hasNextPage = fetched.length > this.limit;
         // FE-027: precompute the details column once per fetch.
         this.logRows = fetched.slice(0, this.limit).map((log) => ({
@@ -154,14 +160,7 @@ export class AdminAuditLogComponent implements OnInit, OnDestroy {
    */
   public refresh(): void {
     this.recomputeActiveFilters();
-    if (!this.parseAndValidateDateRange()) {
-      this.isLoading = false;
-      this.cdr.markForCheck();
-      return;
-    }
-    this.offset = 0;
-    this.currentPage = 1;
-    this.loadTrigger$.next({ mode: 'immediate', resetPage: false });
+    this.loadTrigger$.next({ mode: 'immediate', resetPage: true });
   }
 
   /**
@@ -171,36 +170,28 @@ export class AdminAuditLogComponent implements OnInit, OnDestroy {
     this.startDate = '';
     this.endDate = '';
     this.recomputeActiveFilters();
-    this.offset = 0;
-    this.currentPage = 1;
-    this.loadTrigger$.next({ mode: 'immediate', resetPage: false });
+    this.loadTrigger$.next({ mode: 'immediate', resetPage: true });
   }
 
   // --- Pagination Methods ---
 
   public previousPage(): void {
     if (this.offset >= this.limit) {
-      if (!this.parseAndValidateDateRange()) {
-        this.isLoading = false;
-        this.cdr.markForCheck();
-        return;
-      }
-      this.offset -= this.limit;
-      this.currentPage--;
-      this.loadTrigger$.next({ mode: 'immediate', resetPage: false });
+      this.loadTrigger$.next({
+        mode: 'immediate',
+        targetOffset: this.offset - this.limit,
+        targetPage: this.currentPage - 1,
+      });
     }
   }
 
   public nextPage(): void {
     if (this.hasNextPage) {
-      if (!this.parseAndValidateDateRange()) {
-        this.isLoading = false;
-        this.cdr.markForCheck();
-        return;
-      }
-      this.offset += this.limit;
-      this.currentPage++;
-      this.loadTrigger$.next({ mode: 'immediate', resetPage: false });
+      this.loadTrigger$.next({
+        mode: 'immediate',
+        targetOffset: this.offset + this.limit,
+        targetPage: this.currentPage + 1,
+      });
     }
   }
 

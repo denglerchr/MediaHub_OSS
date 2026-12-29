@@ -565,4 +565,42 @@ describe('FullscreenPlayerComponent — FE-011/N-D1 media URL regeneration', () 
     expect(component.overlayVisibility).toBe('always');
     discardPeriodicTasks();
   }));
+
+  it('reveals hidden HUD on background tap and ignores stepPrev at index 0 when repeat is false', () => {
+    const entry = {
+      id: 401,
+      filename: 'first.jpg',
+      media_type: 'image',
+      mime_type: 'image/jpeg',
+      status: 'ready',
+      timestamp: 1700000000000,
+      created_at: 1700000000000,
+      updated_at: 1700000000000,
+    } as Entry;
+    component.settings = {
+      mode: 'manual',
+      source: 'filtered',
+      delaySeconds: 10,
+      entryLimit: 5,
+      shuffle: false,
+      repeat: false,
+      overlayVisibility: 'always',
+      overlayFields: [],
+      initialEntries: [entry],
+    };
+    component.ngOnInit();
+
+    const showSpy = spyOn(
+      component as unknown as { showCurrentIndex: () => void },
+      'showCurrentIndex',
+    );
+    component.stepPrev();
+    expect(showSpy).not.toHaveBeenCalled();
+
+    // Tap background when HUD is hidden -> reveals HUD cleanly.
+    (component as unknown as { hud: { isVisible: boolean } }).hud.isVisible = false;
+    component.onBackgroundPointerDown({ clientX: 100, clientY: 100 } as PointerEvent);
+    component.onBackgroundTap({ clientX: 100, clientY: 100, target: document.createElement('div') } as unknown as MouseEvent);
+    expect(component.isHudVisible).toBeTrue();
+  });
 });

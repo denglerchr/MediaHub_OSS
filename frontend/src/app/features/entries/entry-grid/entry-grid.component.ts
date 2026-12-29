@@ -202,6 +202,7 @@ export class EntryGridComponent implements OnInit, OnChanges, AfterViewInit, OnD
       isLarge: false,
     }));
     this.entryGroupMap.clear();
+    this.pendingGroups.clear();
     for (const group of this.dateGroups) {
       for (const entry of group.entries) {
         this.entryGroupMap.set(entry.id, { group, entry });

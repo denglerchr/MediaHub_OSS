@@ -224,13 +224,32 @@ export class FullscreenPlayerComponent implements OnInit, OnDestroy {
     this.hud.onHudMouseLeave();
   }
 
+  private pointerDownPos: { x: number; y: number } | null = null;
+
+  public onBackgroundPointerDown(event: PointerEvent): void {
+    this.pointerDownPos = { x: event.clientX, y: event.clientY };
+  }
+
   public onBackgroundTap(event: MouseEvent): void {
-    if (
-      event.target === this.mediaContainer?.nativeElement ||
-      event.target === this.playerContainer?.nativeElement
-    ) {
-      this.hud.toggle();
+    if (this.pointerDownPos) {
+      const moved = Math.hypot(
+        event.clientX - this.pointerDownPos.x,
+        event.clientY - this.pointerDownPos.y,
+      );
+      this.pointerDownPos = null;
+      if (moved > 6) {
+        return;
+      }
     }
+    if (
+      event.target instanceof Element &&
+      event.target.closest(
+        '.hud-top-right, .hud-bottom-bar, .hud-nav-btn, .metadata-overlay, button, video, audio, input, select, a',
+      )
+    ) {
+      return;
+    }
+    this.hud.toggle();
   }
 
   public togglePause(): void {
@@ -266,6 +285,7 @@ export class FullscreenPlayerComponent implements OnInit, OnDestroy {
 
   public stepPrev(): void {
     if (this.isClosing || this.playlist.length === 0) return;
+    if (this.currentIndex <= 0 && !this.settings.repeat) return;
     this.clearDelayTimer();
     this.currentIndex--;
     if (this.currentIndex < 0) {

@@ -66,6 +66,7 @@ export class AdminUserListComponent implements OnInit, OnDestroy {
   private loadKeysTrigger$ = new Subject<string>();
   private loadDataTrigger$ = new Subject<void>();
   private databasesLoaded = false;
+  private selectionSeq = 0;
 
   constructor(
     private authService: AuthService,
@@ -175,7 +176,9 @@ export class AdminUserListComponent implements OnInit, OnDestroy {
         }
         this.selectedUser = fullUser;
         this.updateIsSelectedCurrentUser();
-        this.buildForm(fullUser);
+        if (this.detailForm.pristine && !this.isSaving) {
+          this.buildForm(fullUser);
+        }
         this.cdr.markForCheck();
       });
 
@@ -232,6 +235,7 @@ export class AdminUserListComponent implements OnInit, OnDestroy {
    * Sets the active sidebar user list tab and reloads.
    */
   setListTab(tab: 'standard' | 'service' | 'oidc'): void {
+    this.selectionSeq++;
     this.activeListTab = tab;
     this.clearSelection();
     this.loadData();
@@ -271,6 +275,7 @@ export class AdminUserListComponent implements OnInit, OnDestroy {
   }
 
   selectUser(user: User): void {
+    this.selectionSeq++;
     this.isNewUser = false;
     this.submitted = false;
     this.selectedUser = user;
@@ -294,6 +299,7 @@ export class AdminUserListComponent implements OnInit, OnDestroy {
     if (this.isNewUser) {
       return;
     }
+    this.selectionSeq++;
     this.isNewUser = true;
     this.submitted = false;
     this.selectedUser = null;
@@ -326,6 +332,7 @@ export class AdminUserListComponent implements OnInit, OnDestroy {
   }
 
   clearSelection(): void {
+    this.selectionSeq++;
     this.selectedUser = null;
     this.updateIsSelectedCurrentUser();
     this.isNewUser = false;
@@ -487,6 +494,7 @@ export class AdminUserListComponent implements OnInit, OnDestroy {
     const wasNew = this.isNewUser;
     const targetUserId = this.selectedUser?.id;
     const passwordUpdated = !wasNew && !!formData.password;
+    const saveSelectionSeq = this.selectionSeq;
 
     if (wasNew) {
       delete formData.id;
@@ -504,8 +512,10 @@ export class AdminUserListComponent implements OnInit, OnDestroy {
       .subscribe({
         next: (savedUser) => {
           if (wasNew) {
-            this.isNewUser = false;
-            this.selectUser(savedUser);
+            if (this.isNewUser && saveSelectionSeq === this.selectionSeq) {
+              this.isNewUser = false;
+              this.selectUser(savedUser);
+            }
             this.notificationService.showSuccess(
               `User ${savedUser.username} created successfully!`,
             );

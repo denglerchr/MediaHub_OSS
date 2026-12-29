@@ -648,4 +648,35 @@ describe('EntryListComponent — FE-012/FE-015/FE-021 regressions', () => {
     expect(component.hasCoordinateFields).toBeFalse();
     expect(component.effectiveViewMode).toBe('grid');
   }));
+
+  it('clears isQuickSearchPending after debounce even when returning to previous query, and bounds empty-page fallback', fakeAsync(() => {
+    component.ngOnInit();
+    searchSpy.calls.reset();
+
+    // First search emits "cat"
+    component.onQuickSearchInput('cat');
+    tick(1000);
+    expect(searchSpy).toHaveBeenCalledTimes(1);
+    expect(component.isQuickSearchPending).toBeFalse();
+
+    // Edit to "cats" and back to "cat" within 1s -> distinctUntilChanged suppresses search,
+    // but pending indicator must still clear.
+    searchSpy.calls.reset();
+    component.onQuickSearchInput('cats');
+    tick(300);
+    component.onQuickSearchInput('cat');
+    tick(1000);
+    expect(searchSpy).not.toHaveBeenCalled();
+    expect(component.isQuickSearchPending).toBeFalse();
+
+    // Empty-page fallback steps back once, then jumps straight to page 1.
+    searchSpy.calls.reset();
+    searchSpy.and.callFake((_dbId: string, req: { pagination: { offset: number } }) =>
+      req.pagination.offset > 0 ? of([] as Entry[]) : of([makeEntry(1)]),
+    );
+    component.currentPage = 10;
+    refreshRequiredSubject.next();
+    expect(component.currentPage).toBe(1);
+    expect(searchSpy.calls.count()).toBe(3); // page 10 -> page 9 -> page 1
+  }));
 });

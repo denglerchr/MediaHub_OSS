@@ -248,6 +248,7 @@ export class ImportPageComponent implements OnInit, OnDestroy {
     this.isParsingZip = false;
     this.customCsvHeaders = [];
     this.currentStep = 1;
+    this.buildMappingForm();
     if (!this.isDestroyed) {
       this.cdr.detectChanges();
     }
@@ -339,19 +340,23 @@ export class ImportPageComponent implements OnInit, OnDestroy {
       this.mappingStepForm.removeControl(key);
     });
 
+    const dbFieldNames = new Set(this.currentDatabase?.custom_fields.map((cf) => cf.name) ?? []);
     this.customCsvHeaders.forEach((csvHeader) => {
-      this.mappingStepForm.addControl(csvHeader, new FormControl(''));
+      // Pre-select exact matches so the UI reflects the backend's 1:1 default mapping.
+      const defaultTarget = dbFieldNames.has(csvHeader) ? csvHeader : '';
+      this.mappingStepForm.addControl(csvHeader, new FormControl(defaultTarget));
     });
   }
 
   // --- Upload Logic ---
 
   public startImport(): void {
-    if (!this.currentDatabase || !this.selectedFile) return;
+    if (!this.currentDatabase || !this.selectedFile || this.isUploading) return;
 
     const custom_field_mapping: Record<string, string> = {};
     const mappingValues = this.mappingStepForm.value as Record<string, string>;
     const mappedTargets = new Set<string>();
+    const dbFieldNames = new Set(this.currentDatabase.custom_fields.map((cf) => cf.name));
 
     for (const csvHeader of Object.keys(mappingValues)) {
       const target = mappingValues[csvHeader];
@@ -364,6 +369,9 @@ export class ImportPageComponent implements OnInit, OnDestroy {
         }
         mappedTargets.add(target);
         custom_field_mapping[csvHeader] = target;
+      } else if (dbFieldNames.has(csvHeader)) {
+        // Explicitly send "" so the backend skips this matching column instead of auto-importing it.
+        custom_field_mapping[csvHeader] = '';
       }
     }
 

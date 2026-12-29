@@ -1249,7 +1249,7 @@
         },
         "description": "This is a server for a image, audio and file storage with integrated web-ui.",
         "title": "SWCD MediaHub-API",
-        "version": "4.0.0"
+        "version": "4.1.0"
     },
     "externalDocs": {
         "description": "",

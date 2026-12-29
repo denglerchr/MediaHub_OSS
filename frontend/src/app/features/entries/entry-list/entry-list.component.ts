@@ -68,6 +68,7 @@ import {
   canEditEntry,
   formatAllowedMediaTypes,
   isEntryProcessing,
+  isEntryQueued,
   isPlayableMediaType,
   resolveEntryMediaType,
 } from '../../../shared/utils/entry-domain';
@@ -207,6 +208,7 @@ export class EntryListComponent implements OnInit {
   private pendingDeepLinkEntryId: number | null = null;
   private deepLinkHandledForDb: string | null = null;
   private detailModalOpenedFromList = false;
+  private emptyPageFallbackAttempted = false;
 
   constructor(
     private route: ActivatedRoute,
@@ -284,13 +286,16 @@ export class EntryListComponent implements OnInit {
         switchMap(() =>
           this.quickSearchInput$.pipe(
             debounceTime(EntryListComponent.QUICK_SEARCH_DEBOUNCE_MS),
+            tap(() => {
+              this.isQuickSearchPending = false;
+              this.cdr.markForCheck();
+            }),
             distinctUntilChanged(),
           ),
         ),
         takeUntilDestroyed(this.destroyRef),
       )
       .subscribe((query) => {
-        this.isQuickSearchPending = false;
         this.applyQuickSearch(query, true);
       });
     this.quickSearchReset$.next();
@@ -399,11 +404,18 @@ export class EntryListComponent implements OnInit {
         next: (entries) => {
           if (!entries) return;
           if (entries.length === 0 && this.currentPage > 1) {
-            this.currentPage--;
+            if (!this.emptyPageFallbackAttempted) {
+              this.emptyPageFallbackAttempted = true;
+              this.currentPage--;
+            } else {
+              this.emptyPageFallbackAttempted = false;
+              this.currentPage = 1;
+            }
             this.syncStateToUrl();
             this.manualFetchTrigger$.next();
             return;
           }
+          this.emptyPageFallbackAttempted = false;
           this.applyPagedEntries(entries);
           this.selection.prune(this.entriesToShow);
           this.loadError = false;
@@ -509,6 +521,7 @@ export class EntryListComponent implements OnInit {
     this.clearSelection();
     this.deepLinkHandledForDb = null;
     this.pendingDeepLinkEntryId = null;
+    this.emptyPageFallbackAttempted = false;
     this.advancedConditions = [];
     this.advancedFilterChips = [];
     this.quickSearchChips = [];
@@ -588,6 +601,7 @@ export class EntryListComponent implements OnInit {
     triggerFetch: boolean;
     limitMessage: string;
     nextQuickQuery?: string;
+    nextSort?: { field: TimestampSortField; direction: 'asc' | 'desc' };
     nextAdvanced?: {
       conditions: SearchCondition[];
       chips: FilterChipDescriptor[];
@@ -606,6 +620,10 @@ export class EntryListComponent implements OnInit {
     if (options.nextQuickQuery !== undefined) {
       this.quickSearchText = options.nextQuickQuery;
     }
+    if (options.nextSort) {
+      this.sortField = options.nextSort.field;
+      this.sortDirection = options.nextSort.direction;
+    }
     if (options.nextAdvanced) {
       this.advancedConditions = options.nextAdvanced.conditions;
       this.advancedFilterChips = options.nextAdvanced.chips;
@@ -618,6 +636,7 @@ export class EntryListComponent implements OnInit {
     this.recomputeHasActiveAreaFilter();
     this.rebuildActiveChips();
     if (options.triggerFetch) {
+      this.emptyPageFallbackAttempted = false;
       this.currentPage = 1;
       this.syncStateToUrl();
       this.manualFetchTrigger$.next();
@@ -866,10 +885,9 @@ export class EntryListComponent implements OnInit {
   onFilterApplied(event: FilterChangedEvent): void {
     this.quickSearchReset$.next();
     this.isQuickSearchPending = false;
-    this.sortField = event.sortField;
-    this.sortDirection = event.sortDirection;
     this.applyComposedFilters({
       triggerFetch: true,
+      nextSort: { field: event.sortField, direction: event.sortDirection },
       nextAdvanced: {
         conditions: event.conditions,
         chips: event.chips,
@@ -1054,21 +1072,23 @@ export class EntryListComponent implements OnInit {
       });
   }
 
-  private launchQuickFullscreen(entryId: number): void {
+  private launchQuickFullscreen(entry: Entry): void {
     if (!this.dbId || !this.currentDb) return;
+    const isOnCurrentPage = this.entriesToShow.some((e) => e.id === entry.id);
+    const initialEntries = isOnCurrentPage ? [...this.entriesToShow] : [entry];
     this.fullscreenSettings = {
       mode: 'manual',
       source: 'filtered',
       delaySeconds: 20,
-      entryLimit: Math.max(this.entriesToShow.length, 1),
+      entryLimit: Math.max(initialEntries.length, 1),
       shuffle: false,
       repeat: false,
       overlayVisibility: 'always',
       overlayFields: getAllOverlayFieldKeys(this.currentDb.custom_fields),
-      startEntryId: entryId,
+      startEntryId: entry.id,
       activeFilter: this.currentFilterConditions,
       activeSort: this.currentSort,
-      initialEntries: [...this.entriesToShow],
+      initialEntries,
     };
     this.showFullscreenPlayer = true;
     this.cdr.detectChanges();
@@ -1080,7 +1100,7 @@ export class EntryListComponent implements OnInit {
     this.cdr.markForCheck();
   }
 
-  openDetailModal(entry: Entry, pushUrlHistory = true): void {
+  openDetailModal(entry: Entry, _pushUrlHistory = false): void {
     if (!this.dbId) return;
     if (isEntryProcessing(entry)) {
       this.notificationService.showInfo('Entry processing...');
@@ -1094,26 +1114,38 @@ export class EntryListComponent implements OnInit {
       hasNextPage: this.hasNextPage,
       requestPage: (targetPage: number): Observable<Entry[]> =>
         this.entryService.searchEntries(dbId, this.buildSearchPayload(targetPage)).pipe(
-          tap((fetched) => {
-            if (this.dbId !== dbId) return;
-            this.currentPage = targetPage;
-            this.applyPagedEntries(fetched);
-            navContext.hasNextPage = this.hasNextPage;
-            navContext.currentPage = this.currentPage;
-            navContext.entries = [...this.entriesToShow];
-            this.rebuildMapMarkers();
-            this.syncStateToUrl(true);
-            this.cdr.markForCheck();
+          map((fetched) => {
+            if (this.dbId !== dbId || fetched.length === 0) {
+              return [] as Entry[];
+            }
+            const pageSlice =
+              fetched.length > this.imagesPerPage ? fetched.slice(0, this.imagesPerPage) : fetched;
+            const hasReady = pageSlice.some((e) => !isEntryProcessing(e) && !isEntryQueued(e));
+            if (hasReady) {
+              this.emptyPageFallbackAttempted = false;
+              this.currentPage = targetPage;
+              this.applyPagedEntries(fetched);
+              this.clearSelection();
+              if (this.currentDb) {
+                this.setupTableColumns(this.currentDb);
+              }
+              navContext.hasNextPage = this.hasNextPage;
+              navContext.currentPage = this.currentPage;
+              navContext.entries = [...this.entriesToShow];
+              this.rebuildMapMarkers();
+              this.syncStateToUrl(true);
+              this.cdr.markForCheck();
+            }
+            return pageSlice;
           }),
-          map(() => (this.dbId === dbId ? [...this.entriesToShow] : [])),
         ),
       onEntryChanged: (nextEntry: Entry) => this.syncEntryParamToUrl(nextEntry.id, false),
-      onLaunchFullscreen: (entryId: number) => this.launchQuickFullscreen(entryId),
+      onLaunchFullscreen: (targetEntry: Entry) => this.launchQuickFullscreen(targetEntry),
     };
 
     this.detailModalOpenedFromList = true;
     this.entryService.selectEntry(entry);
-    this.syncEntryParamToUrl(entry.id, pushUrlHistory);
+    this.syncEntryParamToUrl(entry.id, false);
     this.modalService.open(EntryDetailModalComponent.MODAL_ID, { navigation: navContext });
   }
 

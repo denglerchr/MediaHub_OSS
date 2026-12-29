@@ -73,16 +73,31 @@ export function summarizeFilter(
   filter: SearchFilter | null | undefined,
   emptyLabel = 'All entries',
 ): string {
-  if (!filter || !filter.conditions || filter.conditions.length === 0) {
+  const condCount = filter?.conditions?.length ?? 0;
+  const groupCount = filter?.groups?.length ?? 0;
+  if (!filter || (condCount === 0 && groupCount === 0)) {
     return emptyLabel;
   }
   const joiner = (filter.operator || 'and').toUpperCase();
-  const parts = filter.conditions.slice(0, 3).map((cond: SearchCondition) => {
+  const groupSummary =
+    groupCount === 1 ? '1 nested group' : `${groupCount} nested groups`;
+
+  if (condCount === 0) {
+    return groupSummary;
+  }
+  const parts = filter.conditions!.slice(0, 3).map((cond: SearchCondition) => {
     if (cond.operator.toLowerCase() === 'in_box') {
       return `${cond.field} in box`;
     }
     return `${cond.field} ${cond.operator} ${String(cond.value)}`;
   });
-  const suffix = filter.conditions.length > 3 ? ` (+${filter.conditions.length - 3} more)` : '';
+  const extras: string[] = [];
+  if (condCount > 3) {
+    extras.push(`+${condCount - 3} more`);
+  }
+  if (groupCount > 0) {
+    extras.push(`+${groupSummary}`);
+  }
+  const suffix = extras.length > 0 ? ` (${extras.join(', ')})` : '';
   return `${parts.join(` ${joiner} `)}${suffix}`;
 }

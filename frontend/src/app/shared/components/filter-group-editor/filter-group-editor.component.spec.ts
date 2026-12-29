@@ -159,4 +159,28 @@ describe('FilterGroupEditorComponent & utils', () => {
     expect(component.conditions.at(4).controls.value.hasError('required')).toBeTrue();
     expect(component.isValid()).toBeFalse();
   });
+
+  it('preserves nested filter.groups unchanged until explicitly replaced and summarizes them', () => {
+    const nested = {
+      operator: 'and',
+      conditions: [],
+      groups: [
+        {
+          operator: 'or',
+          conditions: [{ field: 'filename', operator: 'ILIKE', value: '%cat%' }],
+        },
+      ],
+    };
+    component.reset(nested);
+    fixture.detectChanges();
+
+    expect(component.hasUnsupportedNestedGroups).toBeTrue();
+    expect(component.isValid()).toBeTrue();
+    expect(component.getFilter()).toEqual(nested);
+    expect(summarizeFilter(nested, 'All')).toBe('1 nested group');
+
+    component.replaceNestedFilter();
+    expect(component.hasUnsupportedNestedGroups).toBeFalse();
+    expect(component.getFilter()).toBeNull();
+  });
 });

@@ -49,7 +49,7 @@ export interface EntryNavigationContext {
   hasNextPage: boolean;
   requestPage?: (page: number) => Observable<Entry[]>;
   onEntryChanged?: (entry: Entry, page: number) => void;
-  onLaunchFullscreen?: (entryId: number) => void;
+  onLaunchFullscreen?: (entry: Entry) => void;
 }
 
 export interface EntryDetailModalData {

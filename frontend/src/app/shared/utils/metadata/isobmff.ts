@@ -556,9 +556,9 @@ function parseIinf(
   return { exifItemId, xmpItemId };
 }
 
-function readUIntN(view: DataView, offset: number, byteSize: number): number | null {
+function readUIntN(view: DataView, offset: number, byteSize: number, limit: number): number | null {
   if (byteSize === 0) return 0;
-  if (offset + byteSize > view.byteLength) return null;
+  if (offset + byteSize > limit || offset + byteSize > view.byteLength) return null;
   if (byteSize === 4) return view.getUint32(offset);
   if (byteSize === 8) {
     const big = view.getBigUint64(offset);
@@ -585,8 +585,10 @@ function parseIloc(
   const indexSize = version === 1 || version === 2 ? sizes1 & 0x0f : 0;
 
   let offset = start + 6;
+  const countSize = version < 2 ? 2 : 4;
+  if (offset + countSize > end) return result;
   const itemCount = version < 2 ? view.getUint16(offset) : view.getUint32(offset);
-  offset += version < 2 ? 2 : 4;
+  offset += countSize;
 
   for (let i = 0; i < itemCount && offset < end; i++) {
     const itemIdSize = version < 2 ? 2 : 4;
@@ -605,7 +607,7 @@ function parseIloc(
     if (offset + 2 > end) break;
     offset += 2;
 
-    const baseOffset = readUIntN(view, offset, baseOffsetSize);
+    const baseOffset = readUIntN(view, offset, baseOffsetSize, end);
     if (baseOffset === null) break;
     offset += baseOffsetSize;
 
@@ -617,8 +619,8 @@ function parseIloc(
     if (offset + extentCount * extentSize > end) break;
 
     if (targetIds.has(itemId) && extentCount >= 1 && (constructionMethod === 0 || constructionMethod === 1)) {
-      const extOffset = readUIntN(view, offset + indexSize, offsetSize);
-      const extLength = readUIntN(view, offset + indexSize + offsetSize, lengthSize);
+      const extOffset = readUIntN(view, offset + indexSize, offsetSize, end);
+      const extLength = readUIntN(view, offset + indexSize + offsetSize, lengthSize, end);
       if (extOffset !== null && extLength !== null && extLength > 0 && extLength <= MAX_ITEM_BYTES) {
         result.set(itemId, {
           constructionMethod,

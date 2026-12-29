@@ -74,6 +74,34 @@ describe('entry-query.utils', () => {
     expect(coerced.sortDirection).toBe('asc');
   });
 
+  it('uses normalized customIndex for chip removal and drops unknown fields or missing operators', () => {
+    const compiled = compileFilterState(
+      {
+        mediaTypeFilter: '',
+        tstart: '',
+        tend: '',
+        customFilters: [
+          { field: 'removed_field', operator: '=', value: 'x' },
+          { field: 'filename', operator: '=', value: '   ' },
+          { field: 'rating', operator: '>=', value: '5' },
+        ],
+      },
+      availableFilters,
+    );
+
+    expect(compiled.conditions).toEqual([{ field: 'rating', operator: '>=', value: 5 }]);
+    expect(compiled.chips.length).toBe(1);
+    expect(compiled.chips[0].customIndex).toBe(0);
+
+    const afterRemove = removeFilterChipFromState(compiled.state, compiled.chips[0]);
+    expect(afterRemove.customFilters.length).toBe(0);
+
+    const parsed = parseEntryListQueryParams(
+      convertToParamMap({ filters: JSON.stringify([{ field: 'rating', value: 3 }, { field: 'rating', operator: '=', value: 4 }]) }),
+    );
+    expect(parsed.filterState.customFilters).toEqual([{ field: 'rating', operator: '=', value: 4 }]);
+  });
+
   it('updates coordinate box and removes chips immutably', () => {
     const box = { min_lat: 1, max_lat: 2, min_lng: 3, max_lng: 4 };
     const withBox = setCoordinateBoxInState(

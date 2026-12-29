@@ -145,6 +145,24 @@ export function buildTableColumns(
   return ['Preview', ...standardColumns, ...customColumns, ...actionColumn];
 }
 
+function getAllowedOperatorsForType(type: AvailableFilter['type']): readonly string[] {
+  switch (type) {
+    case 'INTEGER':
+    case 'REAL':
+      return ['=', '!=', '>', '>=', '<', '<='];
+    case 'BOOLEAN':
+    case 'STATUS':
+    case 'MEDIA_TYPE':
+      return ['=', '!='];
+    case 'TEXT':
+      return ['=', '!=', 'ILIKE'];
+    case 'COORDINATE':
+      return ['in_box'];
+    default:
+      return ['=', '!='];
+  }
+}
+
 /**
  * Compiles a raw SerializedFilterState into backend SearchConditions, a flat
  * SearchFilter, chip descriptors, and a normalized unescaped SerializedFilterState
@@ -189,64 +207,69 @@ export function compileFilterState(
     }
   }
 
-  state.customFilters.forEach((row, idx) => {
-    if (!row?.field || row.value === null || row.value === undefined) {
+  state.customFilters.forEach((row) => {
+    if (!row?.field || typeof row.operator !== 'string' || row.value === null || row.value === undefined) {
       return;
     }
     const fieldDef = availableFilters.find((f) => f.name === row.field);
+    if (!fieldDef) {
+      return;
+    }
     const op = row.operator === 'LIKE' ? 'ILIKE' : row.operator;
+    if (!getAllowedOperatorsForType(fieldDef.type).includes(op)) {
+      return;
+    }
     let queryValue: unknown = row.value;
     let rawValueForState: unknown = row.value;
     let displayVal = '';
 
-    if (fieldDef) {
-      if (fieldDef.type === 'COORDINATE' && op === 'in_box') {
-        const box = sanitizeCoordinateBox(row.value);
-        queryValue = box;
-        rawValueForState = box;
-        if (box) {
-          displayVal = 'in box';
-        }
-      } else {
-        const trimmed = String(row.value).trim();
-        if (trimmed === '') {
-          queryValue = null;
-        } else if (fieldDef.type === 'INTEGER' || fieldDef.type === 'REAL') {
-          const num = Number(trimmed);
-          queryValue = isNaN(num) ? trimmed : num;
-          rawValueForState = queryValue;
-          displayVal = `${op} ${queryValue}`;
-        } else if (fieldDef.type === 'BOOLEAN') {
-          const lowerVal = trimmed.toLowerCase();
-          if (lowerVal === 'true' || lowerVal === '1') {
-            queryValue = true;
-          } else if (lowerVal === 'false' || lowerVal === '0') {
-            queryValue = false;
-          } else {
-            queryValue = trimmed;
-          }
-          rawValueForState = queryValue;
-          displayVal = `${op} ${queryValue}`;
-        } else if (fieldDef.type === 'TEXT' && op === 'ILIKE') {
-          rawValueForState = trimmed;
-          displayVal = `contains "${trimmed}"`;
-          queryValue = `%${escapeLikePattern(trimmed)}%`;
+    if (fieldDef.type === 'COORDINATE' && op === 'in_box') {
+      const box = sanitizeCoordinateBox(row.value);
+      queryValue = box;
+      rawValueForState = box;
+      if (box) {
+        displayVal = 'in box';
+      }
+    } else {
+      const trimmed = String(row.value).trim();
+      if (trimmed === '') {
+        queryValue = null;
+      } else if (fieldDef.type === 'INTEGER' || fieldDef.type === 'REAL') {
+        const num = Number(trimmed);
+        queryValue = isNaN(num) ? trimmed : num;
+        rawValueForState = queryValue;
+        displayVal = `${op} ${queryValue}`;
+      } else if (fieldDef.type === 'BOOLEAN') {
+        const lowerVal = trimmed.toLowerCase();
+        if (lowerVal === 'true' || lowerVal === '1') {
+          queryValue = true;
+        } else if (lowerVal === 'false' || lowerVal === '0') {
+          queryValue = false;
         } else {
-          rawValueForState = trimmed;
           queryValue = trimmed;
-          displayVal = `${op} ${trimmed}`;
         }
+        rawValueForState = queryValue;
+        displayVal = `${op} ${queryValue}`;
+      } else if (fieldDef.type === 'TEXT' && op === 'ILIKE') {
+        rawValueForState = trimmed;
+        displayVal = `contains "${trimmed}"`;
+        queryValue = `%${escapeLikePattern(trimmed)}%`;
+      } else {
+        rawValueForState = trimmed;
+        queryValue = trimmed;
+        displayVal = `${op} ${trimmed}`;
       }
     }
 
     if (queryValue !== null) {
+      const normalizedIdx = normalizedCustom.length;
       conditions.push({ field: row.field, operator: op, value: queryValue });
       normalizedCustom.push({ field: row.field, operator: op, value: rawValueForState });
       chips.push({
-        id: `adv-cf-${idx}-${row.field}`,
+        id: `adv-cf-${normalizedIdx}-${row.field}`,
         label: `${row.field} ${displayVal || `${op} ${rawValueForState}`}`,
         kind: 'custom',
-        customIndex: idx,
+        customIndex: normalizedIdx,
       });
     }
   });
@@ -339,7 +362,10 @@ export function parseEntryListQueryParams(qpm: ParamMap): ParsedEntryListUrlStat
       if (Array.isArray(parsed)) {
         customFilters = parsed.filter(
           (row): row is SerializedCustomFilterRow =>
-            !!row && typeof row === 'object' && typeof row.field === 'string',
+            !!row &&
+            typeof row === 'object' &&
+            typeof row.field === 'string' &&
+            typeof row.operator === 'string',
         );
       }
     } catch {

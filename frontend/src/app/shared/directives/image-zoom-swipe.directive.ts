@@ -1,4 +1,17 @@
-import { Directive, ElementRef, EventEmitter, HostBinding, HostListener, Input, Output, inject } from '@angular/core';
+import {
+  Directive,
+  ElementRef,
+  EventEmitter,
+  HostBinding,
+  HostListener,
+  Input,
+  NgZone,
+  OnDestroy,
+  OnInit,
+  Output,
+  Renderer2,
+  inject,
+} from '@angular/core';
 import { ImageZoomController } from '../utils/image-zoom.controller';
 import { detectHorizontalSwipe } from '../utils/entry-viewer.utils';
 
@@ -10,7 +23,7 @@ import { detectHorizontalSwipe } from '../utils/entry-viewer.utils';
   selector: '[appImageZoomSwipe]',
   standalone: true,
 })
-export class ImageZoomSwipeDirective {
+export class ImageZoomSwipeDirective implements OnInit, OnDestroy {
   @Input({ required: true }) zoomController!: ImageZoomController;
   @Input() zoomEnabled = false;
 
@@ -19,8 +32,11 @@ export class ImageZoomSwipeDirective {
   @Output() swipeNext = new EventEmitter<void>();
 
   private readonly elRef = inject<ElementRef<HTMLElement>>(ElementRef);
+  private readonly ngZone = inject(NgZone);
+  private readonly renderer = inject(Renderer2);
   private swipeStartX: number | null = null;
   private swipeStartY: number | null = null;
+  private unlisteners: Array<() => void> = [];
 
   @HostBinding('class.zoomable')
   get isZoomableClass(): boolean {
@@ -37,14 +53,44 @@ export class ImageZoomSwipeDirective {
     return this.zoomController?.isPanning ?? false;
   }
 
-  @HostListener('wheel', ['$event'])
-  onWheel(event: WheelEvent): void {
-    if (!this.zoomEnabled) {
-      return;
+  ngOnInit(): void {
+    const el = this.elRef.nativeElement;
+    // Register high-frequency gesture listeners outside NgZone to avoid 60-120 Hz CD cycles.
+    this.ngZone.runOutsideAngular(() => {
+      this.unlisteners.push(
+        this.renderer.listen(el, 'wheel', (event: WheelEvent) => {
+          if (!this.zoomEnabled) {
+            return;
+          }
+          if (this.zoomController.onWheel(event, el)) {
+            this.ngZone.run(() => this.zoomChange.emit());
+          }
+        }),
+        this.renderer.listen(el, 'pointermove', (event: PointerEvent) => {
+          if (!this.zoomEnabled) {
+            return;
+          }
+          if (this.zoomController.onPointerMove(event, el)) {
+            this.ngZone.run(() => this.zoomChange.emit());
+          }
+        }),
+        this.renderer.listen(el, 'touchmove', (event: TouchEvent) => {
+          if (!this.zoomEnabled) {
+            return;
+          }
+          if (this.zoomController.onTouchMove(event, el)) {
+            this.ngZone.run(() => this.zoomChange.emit());
+          }
+        }),
+      );
+    });
+  }
+
+  ngOnDestroy(): void {
+    for (const unlisten of this.unlisteners) {
+      unlisten();
     }
-    if (this.zoomController.onWheel(event, this.elRef.nativeElement)) {
-      this.zoomChange.emit();
-    }
+    this.unlisteners = [];
   }
 
   private isInteractiveTarget(target: EventTarget | null): boolean {
@@ -78,16 +124,6 @@ export class ImageZoomSwipeDirective {
     }
   }
 
-  @HostListener('pointermove', ['$event'])
-  onPointerMove(event: PointerEvent): void {
-    if (!this.zoomEnabled) {
-      return;
-    }
-    if (this.zoomController.onPointerMove(event, this.elRef.nativeElement)) {
-      this.zoomChange.emit();
-    }
-  }
-
   @HostListener('pointerup', ['$event'])
   @HostListener('pointercancel', ['$event'])
   onPointerUp(event: PointerEvent): void {
@@ -103,9 +139,16 @@ export class ImageZoomSwipeDirective {
 
   @HostListener('touchstart', ['$event'])
   onTouchStart(event: TouchEvent): void {
-    if (this.isInteractiveTarget(event.target)) {
+    if (this.isInteractiveTarget(event.target) || event.touches.length !== 1) {
       this.swipeStartX = null;
       this.swipeStartY = null;
+      if (this.zoomEnabled && event.touches.length >= 2) {
+        const wasPanning = this.zoomController.isPanning;
+        this.zoomController.onTouchStart(event);
+        if (wasPanning && !this.zoomController.isPanning) {
+          this.zoomChange.emit();
+        }
+      }
       return;
     }
     if (this.zoomEnabled && this.zoomController.onTouchStart(event)) {
@@ -113,16 +156,9 @@ export class ImageZoomSwipeDirective {
       this.swipeStartY = null;
       return;
     }
-    if (event.touches.length === 1 && !this.zoomController.isZoomed) {
+    if (!this.zoomController.isZoomed) {
       this.swipeStartX = event.touches[0].clientX;
       this.swipeStartY = event.touches[0].clientY;
-    }
-  }
-
-  @HostListener('touchmove', ['$event'])
-  onTouchMove(event: TouchEvent): void {
-    if (this.zoomEnabled && this.zoomController.onTouchMove(event, this.elRef.nativeElement)) {
-      this.zoomChange.emit();
     }
   }
 

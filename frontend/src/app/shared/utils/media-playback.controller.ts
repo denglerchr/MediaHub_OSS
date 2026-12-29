@@ -135,10 +135,27 @@ export class MediaPlaybackController {
     if (shouldDetach) {
       this.detachMediaElements(elements);
     }
+    // Capture and clear URLs synchronously so a rapid subsequent load cannot be revoked.
+    const urlsToRevoke: string[] = [];
     if (hasIncomingNonBlob) {
-      queueMicrotask(() => this.retireImageObjectUrls());
-    } else {
-      queueMicrotask(() => this.commitObjectUrl());
+      if (this.previousObjectUrl) {
+        urlsToRevoke.push(this.previousObjectUrl);
+      }
+      if (this.currentObjectUrl && this.currentObjectUrl !== this.previousObjectUrl) {
+        urlsToRevoke.push(this.currentObjectUrl);
+      }
+      this.previousObjectUrl = null;
+      this.currentObjectUrl = null;
+    } else if (this.previousObjectUrl) {
+      urlsToRevoke.push(this.previousObjectUrl);
+      this.previousObjectUrl = null;
+    }
+    if (urlsToRevoke.length > 0) {
+      queueMicrotask(() => {
+        for (const url of urlsToRevoke) {
+          URL.revokeObjectURL(url);
+        }
+      });
     }
   }
 

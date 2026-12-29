@@ -80,6 +80,7 @@ export class EntryMapComponent implements AfterViewInit, OnChanges, OnDestroy {
   private popupImageSub?: Subscription;
   private retainedPopupUrl: string | null = null;
   private hasFittedOnce = false;
+  private isFittingView = false;
 
   private readonly destroyRef = inject(DestroyRef);
   private readonly cdr = inject(ChangeDetectorRef);
@@ -94,10 +95,7 @@ export class EntryMapComponent implements AfterViewInit, OnChanges, OnDestroy {
 
   ngOnChanges(changes: SimpleChanges): void {
     if (changes['markers'] || changes['focusEntryId']) {
-      this.renderMarkers(
-        this.fitOnMarkersChange &&
-          (!!changes['markers'] || !!changes['focusEntryId'] || !this.hasFittedOnce),
-      );
+      this.renderMarkers(this.fitOnMarkersChange || !this.hasFittedOnce);
     }
   }
 
@@ -126,14 +124,20 @@ export class EntryMapComponent implements AfterViewInit, OnChanges, OnDestroy {
       this.map = map;
 
       this.markerLayer = L.layerGroup().addTo(map);
-      map.on('zoomend', () => this.renderMarkers(false));
+      map.on('zoomend', () => {
+        if (!this.isFittingView) {
+          this.renderMarkers(false);
+        }
+      });
       map.on('popupclose', () => this.clearPopupImageSub());
 
       if (typeof ResizeObserver !== 'undefined') {
-        this.resizeObserver = new ResizeObserver(() => {
-          this.map?.invalidateSize({ animate: false });
+        this.ngZone.runOutsideAngular(() => {
+          this.resizeObserver = new ResizeObserver(() => {
+            this.map?.invalidateSize({ animate: false });
+          });
+          this.resizeObserver.observe(this.mapContainer.nativeElement);
         });
-        this.resizeObserver.observe(this.mapContainer.nativeElement);
       }
 
       if (typeof navigator !== 'undefined' && navigator.onLine === false) {
@@ -315,68 +319,78 @@ export class EntryMapComponent implements AfterViewInit, OnChanges, OnDestroy {
     }
     const L = this.L;
     const map = this.map;
-    this.markerLayer.clearLayers();
-    this.clearPopupImageSub();
+    const markerLayer = this.markerLayer;
 
-    if (this.markers.length === 0) {
-      return;
-    }
+    this.ngZone.runOutsideAngular(() => {
+      markerLayer.clearLayers();
+      this.clearPopupImageSub();
 
-    const zoom = map.getZoom();
-    const points: MapPoint<EntryMapMarkerItem>[] = this.markers.map((m) => ({
-      id: m.entry.id,
-      lat: m.lat,
-      lng: m.lng,
-      data: m,
-    }));
-
-    const clusters = clusterMapPoints(points, zoom);
-
-    for (const cluster of clusters) {
-      if (cluster.isCluster) {
-        const icon = L.divIcon({
-          className: 'mh-map-cluster-icon',
-          html: `<div class="mh-cluster-badge">${cluster.count}</div>`,
-          iconSize: [34, 34],
-          iconAnchor: [17, 17],
-        });
-        const marker = L.marker([cluster.lat, cluster.lng], { icon });
-        marker.on('click', () => {
-          const b = L.latLngBounds(
-            [cluster.bounds.min_lat, cluster.bounds.min_lng],
-            [cluster.bounds.max_lat, cluster.bounds.max_lng],
-          );
-          map.fitBounds(b.pad(0.2), { maxZoom: Math.min(18, map.getZoom() + 3) });
-        });
-        marker.addTo(this.markerLayer);
-      } else {
-        const item = cluster.points[0].data;
-        const isPrimary = !!item.primary || (this.focusEntryId !== null && item.entry.id === this.focusEntryId);
-        const pinClass = isPrimary ? 'mh-pin mh-pin-primary' : 'mh-pin mh-pin-secondary';
-        const icon = L.divIcon({
-          className: 'mh-map-pin-icon',
-          html: `<div class="${pinClass}"></div>`,
-          iconSize: isPrimary ? [20, 20] : [14, 14],
-          iconAnchor: isPrimary ? [10, 10] : [7, 7],
-        });
-        const marker = L.marker([item.lat, item.lng], {
-          icon,
-          zIndexOffset: isPrimary ? 500 : 0,
-        });
-        marker.on('click', () => {
-          this.ngZone.run(() => this.entrySelected.emit(item.entry));
-        });
-        if (this.enablePopups) {
-          marker.bindPopup(() => this.buildSafePopupElement(item), { maxWidth: 240 });
-        }
-        marker.addTo(this.markerLayer);
+      if (this.markers.length === 0) {
+        return;
       }
-    }
 
-    if (shouldFit) {
-      this.fitViewToMarkers();
-      this.hasFittedOnce = true;
-    }
+      if (shouldFit) {
+        this.isFittingView = true;
+        try {
+          this.fitViewToMarkers();
+          this.hasFittedOnce = true;
+        } finally {
+          this.isFittingView = false;
+        }
+      }
+
+      const zoom = map.getZoom();
+      const points: MapPoint<EntryMapMarkerItem>[] = this.markers.map((m) => ({
+        id: m.entry.id,
+        lat: m.lat,
+        lng: m.lng,
+        data: m,
+      }));
+
+      const clusters = clusterMapPoints(points, zoom);
+
+      for (const cluster of clusters) {
+        if (cluster.isCluster) {
+          const icon = L.divIcon({
+            className: 'mh-map-cluster-icon',
+            html: `<div class="mh-cluster-badge">${cluster.count}</div>`,
+            iconSize: [34, 34],
+            iconAnchor: [17, 17],
+          });
+          const marker = L.marker([cluster.lat, cluster.lng], { icon });
+          marker.on('click', () => {
+            const b = L.latLngBounds(
+              [cluster.bounds.min_lat, cluster.bounds.min_lng],
+              [cluster.bounds.max_lat, cluster.bounds.max_lng],
+            );
+            map.fitBounds(b.pad(0.2), { maxZoom: Math.min(18, map.getZoom() + 3) });
+          });
+          marker.addTo(markerLayer);
+        } else {
+          const item = cluster.points[0].data;
+          const isPrimary =
+            !!item.primary || (this.focusEntryId !== null && item.entry.id === this.focusEntryId);
+          const pinClass = isPrimary ? 'mh-pin mh-pin-primary' : 'mh-pin mh-pin-secondary';
+          const icon = L.divIcon({
+            className: 'mh-map-pin-icon',
+            html: `<div class="${pinClass}"></div>`,
+            iconSize: isPrimary ? [20, 20] : [14, 14],
+            iconAnchor: isPrimary ? [10, 10] : [7, 7],
+          });
+          const marker = L.marker([item.lat, item.lng], {
+            icon,
+            zIndexOffset: isPrimary ? 500 : 0,
+          });
+          marker.on('click', () => {
+            this.ngZone.run(() => this.entrySelected.emit(item.entry));
+          });
+          if (this.enablePopups) {
+            marker.bindPopup(() => this.buildSafePopupElement(item), { maxWidth: 240 });
+          }
+          marker.addTo(markerLayer);
+        }
+      }
+    });
   }
 
   private fitViewToMarkers(): void {

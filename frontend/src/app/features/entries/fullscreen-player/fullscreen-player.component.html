@@ -3,8 +3,7 @@
   class="fullscreen-player-wrapper"
   [class.hud-hidden]="!isHudVisible"
   (mousemove)="onPointerActivity()"
-  (mousedown)="onPointerActivity()"
-  (touchstart)="onPointerActivity()"
+  (pointerdown)="onBackgroundPointerDown($event)"
   (click)="onBackgroundTap($event)"
 >
   <div *ngIf="isLoading" class="loading-overlay">
