@@ -1,9 +1,26 @@
-# v4.0 (next breaking release)
+# v4.1 (upcoming)
+
+Improvements:
+
+- frontend entry detail navigation with arrow keys and left/right buttons
+- improved full screen mode, with options for overlay of properties
+- smart search function
+- map view of queries entries
+
+# v4.0
 
 Breaking changes:
 
 - databases are not differentiated by content type anymore, only by configuration (custom fields, transcoding settings). Affected endpoints:
-    * TBD
+    * `POST /api/database`, `PUT /api/database/{database_id}`, `GET /api/database/{database_id}`, `GET /api/databases`: removed `content_type`; replaced flat `config` with nested per-media-type configuration (`image`, `audio`, `video`, `generic`).
+    * `POST /api/database/{database_id}/field`, `PATCH /api/database/{database_id}/field/{field_id}`: `media_type` is now a reserved custom field name.
+    * `POST /api/database/{database_id}/entry`, `GET /api/database/{database_id}/entry/{id}`, `PATCH /api/database/{database_id}/entry/{id}`: responses now include `media_type` (`image`, `audio`, `video`, `generic`); ingestion enforces `config.<media_type>.allowed` (`415` when disallowed).
+    * `GET /api/database/{database_id}/entry/{id}/file`: on-the-fly transformation rules now evaluate against the entry's `media_type`.
+    * `GET /api/database/{database_id}/entries`: responses include `media_type`; added optional `media_type` query filter.
+    * `POST /api/database/{database_id}/entries/search`: responses include `media_type`; filters/sorting now support `media_type` and all media fields (`width`, `height`, `duration`, `channels`) on every database.
+    * `POST /api/database/{database_id}/entries/export`, `POST /api/database/{database_id}/entries/import`: `entries.csv` now uses a unified header including `media_type` and all media columns (legacy v3.4 archives without `media_type` remain importable).
+    * `POST /api/database/{database_id}/webhook`, `PATCH /api/database/{database_id}/webhook/{webhookID}`, `POST /api/database/{database_id}/sync`, `PATCH /api/database/{database_id}/sync/{syncID}`: filter groups now support `media_type` and all media fields; outbound webhook payloads include `media_type`.
+    * `POST /api/database/{database_id}/sync/{syncID}/test`: removed `content_type_match` from the response; replaced with per-media-type config compatibility warnings.
 
 # v3.4
 
