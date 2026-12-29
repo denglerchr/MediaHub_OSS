@@ -1,18 +1,20 @@
-import { ChangeDetectionStrategy, Component, Input, OnChanges, SimpleChanges } from '@angular/core';
-import { CommonModule } from '@angular/common';
 import {
-  MAX_LAT,
-  MAX_LNG,
-  MIN_LAT,
-  MIN_LNG,
-  formatCoordinate,
-  getOpenStreetMapUrl,
-  isCoordinate,
-} from '../../utils/coordinates';
+  ChangeDetectionStrategy,
+  Component,
+  Input,
+  OnChanges,
+  SimpleChanges,
+  inject,
+} from '@angular/core';
+import { CommonModule } from '@angular/common';
+import { Entry } from '../../../core/models';
+import { ModalService } from '../../../core/services/modal.service';
+import { formatCoordinate, getOpenStreetMapUrl, sanitizeCoordinate } from '../../utils/coordinates';
 
 /**
- * Renders a validated geographic coordinate as an external OpenStreetMap link,
- * or a configurable fallback text when the value is not a valid coordinate.
+ * Renders a validated geographic coordinate. When map context inputs (`dbId`, `entry`,
+ * `fieldName`) are supplied, clicking opens the in-app EntryMapModal; otherwise falls
+ * back to an external OpenStreetMap link.
  */
 @Component({
   selector: 'app-coordinate-link',
@@ -27,8 +29,15 @@ import {
       [class.coordinate-detail-link]="variant === 'detail'"
       [class.coordinate-table-link]="variant === 'table'"
       (click)="onLinkClick($event)"
-      [title]="variant === 'detail' ? 'Open location in OpenStreetMap' : 'View in OpenStreetMap'"
-      >📍 {{ formatted }}<span *ngIf="variant === 'detail'" class="external-icon"> ↗</span></a
+      [title]="
+        hasMapContext
+          ? 'Open location in map'
+          : variant === 'detail'
+            ? 'Open location in OpenStreetMap'
+            : 'View in OpenStreetMap'
+      "
+      >📍 {{ formatted
+      }}<span *ngIf="variant === 'detail' && !hasMapContext" class="external-icon"> ↗</span></a
     >
     <ng-template #invalidTpl>
       <ng-container *ngIf="fallback">{{ fallback }}</ng-container>
@@ -79,10 +88,21 @@ export class CoordinateLinkComponent implements OnChanges {
   @Input() variant: 'detail' | 'table' = 'detail';
   @Input() stopPropagation = false;
   @Input() fallback = 'N/A';
+  @Input() dbId: string | null = null;
+  @Input() entry: Entry | null = null;
+  @Input() fieldName: string | null = null;
+  @Input() siblingEntries: Entry[] = [];
+  @Input() onSelectEntry?: (entry: Entry) => void;
 
   valid = false;
   formatted = '';
   osmUrl = '#';
+
+  private readonly modalService = inject(ModalService, { optional: true });
+
+  public get hasMapContext(): boolean {
+    return !!this.modalService && !!this.dbId && !!this.entry && !!this.fieldName;
+  }
 
   ngOnChanges(changes: SimpleChanges): void {
     if (changes['value']) {
@@ -94,19 +114,26 @@ export class CoordinateLinkComponent implements OnChanges {
     if (this.stopPropagation) {
       event.stopPropagation();
     }
+    const sanitized = sanitizeCoordinate(this.value);
+    if (this.hasMapContext && sanitized) {
+      event.preventDefault();
+      this.modalService!.open('entryMapModal', {
+        dbId: this.dbId!,
+        entry: this.entry!,
+        fieldName: this.fieldName!,
+        coordinate: sanitized,
+        siblingEntries: this.siblingEntries,
+        onSelectEntry: this.onSelectEntry,
+      });
+    }
   }
 
   private updateCoordinateState(): void {
-    if (
-      isCoordinate(this.value) &&
-      this.value.latitude >= MIN_LAT &&
-      this.value.latitude <= MAX_LAT &&
-      this.value.longitude >= MIN_LNG &&
-      this.value.longitude <= MAX_LNG
-    ) {
+    const sanitized = sanitizeCoordinate(this.value);
+    if (sanitized) {
       this.valid = true;
-      this.formatted = formatCoordinate(this.value);
-      this.osmUrl = getOpenStreetMapUrl(this.value);
+      this.formatted = formatCoordinate(sanitized);
+      this.osmUrl = getOpenStreetMapUrl(sanitized);
     } else {
       this.valid = false;
       this.formatted = '';

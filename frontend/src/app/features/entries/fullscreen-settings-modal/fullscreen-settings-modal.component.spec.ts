@@ -3,8 +3,10 @@
 // the modal service contract coherent (`open<FullscreenSettings>` → `FullscreenSettings | null`).
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { NO_ERRORS_SCHEMA } from '@angular/core';
+import { of } from 'rxjs';
 import { FullscreenSettingsModalComponent } from './fullscreen-settings-modal.component';
 import { ModalComponent } from '../../../shared/components/modal/modal.component';
+import { DatabaseService } from '../../../core/services/database.service';
 import { ModalService } from '../../../core/services/modal.service';
 
 describe('FullscreenSettingsModalComponent — N7 T | null result contract', () => {
@@ -15,7 +17,10 @@ describe('FullscreenSettingsModalComponent — N7 T | null result contract', () 
   beforeEach(async () => {
     await TestBed.configureTestingModule({
       imports: [FullscreenSettingsModalComponent],
-      providers: [ModalService],
+      providers: [
+        ModalService,
+        { provide: DatabaseService, useValue: { selectedDatabase$: of(null) } },
+      ],
     })
       .overrideComponent(FullscreenSettingsModalComponent, {
         remove: { imports: [ModalComponent] },
@@ -41,18 +46,25 @@ describe('FullscreenSettingsModalComponent — N7 T | null result contract', () 
     const closeSpy = spyOn(modalService, 'close').and.callThrough();
 
     component.settingsForm.setValue({
+      mode: 'slideshow',
+      source: 'live',
       delaySeconds: 15,
       entryLimit: 25,
       shuffle: true,
       repeat: false,
+      overlayVisibility: 'always',
     });
     component.onSubmit();
 
     expect(closeSpy).toHaveBeenCalledWith(FullscreenSettingsModalComponent.MODAL_ID, {
+      mode: 'slideshow',
+      source: 'live',
       delaySeconds: 15,
       entryLimit: 25,
       shuffle: true,
       repeat: false,
+      overlayVisibility: 'always',
+      overlayFields: [],
     });
   });
 

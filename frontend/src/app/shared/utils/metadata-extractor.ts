@@ -1,20 +1,48 @@
-// frontend/src/app/utils/metadata-extractor.ts
+import {
+  ExtractedMetadata,
+  extractTimestampFromFilename,
+  mergeMetadata,
+  parseFlexibleDate,
+  parseXmpMetadata,
+} from './metadata/date-parsing';
+import { extractIsobmffImageMetadata, extractMp4MetadataFromFile } from './metadata/isobmff';
+import { parseTiffExif } from './metadata/tiff-exif';
 
-import { Coordinate } from '../../core/models';
+export type { ExtractedMetadata };
+export { extractTimestampFromFilename };
 
-export interface ExtractedMetadata {
-  timestamp?: Date;
-  coordinates?: Coordinate;
-}
+const INITIAL_IMAGE_SLICE_BYTES = 512 * 1024;
+const MAX_JPEG_SLICE_BYTES = 4 * 1024 * 1024;
+const MAX_METADATA_CHUNK_BYTES = 1024 * 1024;
+const MIN_CONTAINER_BYTES = 16;
 
-const MP4_SLICE_BYTES = 2 * 1024 * 1024;
+const EXIF_HEADER = [0x45, 0x78, 0x69, 0x66, 0x00, 0x00] as const; // "Exif\0\0"
+const XMP_HEADER = 'http://ns.adobe.com/xap/1.0/\0';
+const ISOBMFF_IMAGE_BRANDS = new Set([
+  'avif',
+  'avis',
+  'heic',
+  'heix',
+  'hevc',
+  'hevx',
+  'mif1',
+  'msf1',
+]);
+
+const utf8Decoder = new TextDecoder('utf-8', { fatal: false });
+const latin1Decoder = new TextDecoder('latin1');
 
 /**
- * Extracts metadata (e.g., creation/capture timestamps and GPS coordinates) from files.
- * Supports JPEGs (EXIF) and MP4s (Movie Header Box).
- * Easily extendable to parse other formats or extract GPS coordinates, etc.
+ * Extracts capture timestamps and GPS coordinates from uploaded media files using
+ * container magic-byte detection, with a filename-pattern timestamp fallback.
+ *
+ * Supported containers: JPEG (EXIF + XMP, adaptive header reading up to 4 MiB),
+ * WebP (EXIF + XMP), PNG (eXIf + iTXt/tEXt), AVIF/HEIF (iinf/iloc Exif + XMP),
+ * and MP4/MOV/M4V/M4A (mvhd, udta ©xyz/©day, QuickTime meta keys/ilst).
  */
 export async function extractMetadata(file: File): Promise<ExtractedMetadata | null> {
+  let extracted: ExtractedMetadata | null = null;
+
   try {
     const filenameLower = file.name.toLowerCase();
     const isMp4OrQuickTime =
@@ -27,422 +55,319 @@ export async function extractMetadata(file: File): Promise<ExtractedMetadata | n
       filenameLower.endsWith('.m4v') ||
       filenameLower.endsWith('.m4a');
 
-    if (
-      file.type.startsWith('image/jpeg') ||
+    const isImageCandidate =
+      file.type.startsWith('image/') ||
       filenameLower.endsWith('.jpg') ||
-      filenameLower.endsWith('.jpeg')
-    ) {
-      // Read the first 128 KB of the image where the EXIF APP1 segment resides.
-      const slice = file.slice(0, 128 * 1024);
-      const buffer = await slice.arrayBuffer();
-      return parseExif(buffer);
-    } else if (isMp4OrQuickTime) {
-      // Read the first 2 MiB of the video. If 'moov' is not at the start, check the trailing 2 MiB slice.
-      const headSlice = file.slice(0, MP4_SLICE_BYTES);
-      const headBuffer = await headSlice.arrayBuffer();
-      let date = extractMp4Metadata(headBuffer);
-      if (!date && file.size > MP4_SLICE_BYTES) {
-        const tailSlice = file.slice(Math.max(0, file.size - MP4_SLICE_BYTES));
-        const tailBuffer = await tailSlice.arrayBuffer();
-        date = extractMp4Metadata(tailBuffer, true);
+      filenameLower.endsWith('.jpeg') ||
+      filenameLower.endsWith('.png') ||
+      filenameLower.endsWith('.webp') ||
+      filenameLower.endsWith('.avif') ||
+      filenameLower.endsWith('.heic') ||
+      filenameLower.endsWith('.heif');
+
+    if (file.size >= MIN_CONTAINER_BYTES) {
+      if (isImageCandidate) {
+        const initialSlice = file.slice(0, Math.min(file.size, INITIAL_IMAGE_SLICE_BYTES));
+        const initialBuffer = await initialSlice.arrayBuffer();
+        extracted = await extractImageMetadata(file, initialBuffer);
+      } else if (isMp4OrQuickTime) {
+        extracted = await extractMp4MetadataFromFile(file);
       }
-      if (date) return { timestamp: date };
     }
   } catch (err) {
     console.error('[MetadataExtractor] Failed to extract metadata:', err);
   }
+
+  if (!extracted?.timestamp) {
+    const filenameDate = extractTimestampFromFilename(file.name);
+    if (filenameDate) {
+      extracted = mergeMetadata(extracted, { timestamp: filenameDate });
+    }
+  }
+
+  return extracted;
+}
+
+async function extractImageMetadata(
+  file: File,
+  initialBuffer: ArrayBuffer,
+): Promise<ExtractedMetadata | null> {
+  if (initialBuffer.byteLength < 12) return null;
+  const view = new DataView(initialBuffer);
+
+  // JPEG: 0xFF 0xD8
+  if (view.getUint16(0) === 0xffd8) {
+    return extractJpegMetadata(file, initialBuffer);
+  }
+
+  // PNG: 89 50 4E 47 0D 0A 1A 0A
+  if (
+    view.getUint32(0) === 0x89504e47 &&
+    view.getUint32(4) === 0x0d0a1a0a
+  ) {
+    return extractPngMetadata(file, initialBuffer);
+  }
+
+  // WebP: RIFF....WEBP
+  if (readAscii(view, 0, 4) === 'RIFF' && readAscii(view, 8, 4) === 'WEBP') {
+    return extractWebpMetadata(file, initialBuffer);
+  }
+
+  // AVIF / HEIF: ....ftyp<brand>
+  if (readAscii(view, 4, 4) === 'ftyp') {
+    const brand = readAscii(view, 8, 4).toLowerCase();
+    if (ISOBMFF_IMAGE_BRANDS.has(brand)) {
+      return extractIsobmffImageMetadata(file, initialBuffer);
+    }
+  }
+
   return null;
 }
 
-function parseExif(buffer: ArrayBuffer): ExtractedMetadata | null {
+async function extractJpegMetadata(
+  file: File,
+  initialBuffer: ArrayBuffer,
+): Promise<ExtractedMetadata | null> {
+  let buffer = initialBuffer;
+  let sliceSize = initialBuffer.byteLength;
+
+  while (true) {
+    const { metadata, truncated } = scanJpegSegments(buffer);
+    if (metadata?.timestamp && metadata.coordinates) {
+      return metadata;
+    }
+    if (!truncated || sliceSize >= file.size || sliceSize >= MAX_JPEG_SLICE_BYTES) {
+      return metadata;
+    }
+    sliceSize = Math.min(file.size, MAX_JPEG_SLICE_BYTES, sliceSize * 2);
+    buffer = await file.slice(0, sliceSize).arrayBuffer();
+  }
+}
+
+function scanJpegSegments(buffer: ArrayBuffer): {
+  metadata: ExtractedMetadata | null;
+  truncated: boolean;
+} {
   const view = new DataView(buffer);
-  if (view.byteLength < 8) return null;
-
-  // Check JPEG SOI marker (0xFFD8)
-  if (view.getUint16(0) !== 0xffd8) return null;
-
+  let exifMeta: ExtractedMetadata | null = null;
+  let xmpMeta: ExtractedMetadata | null = null;
   let offset = 2;
+
   while (offset < view.byteLength) {
-    if (view.getUint8(offset) !== 0xff) break;
-    // Skip consecutive 0xFF fill bytes before the marker byte
+    if (view.getUint8(offset) !== 0xff) {
+      return { metadata: mergeMetadata(exifMeta, xmpMeta), truncated: false };
+    }
     while (offset < view.byteLength && view.getUint8(offset) === 0xff) {
       offset++;
     }
-    if (offset >= view.byteLength) break;
+    if (offset >= view.byteLength) {
+      return { metadata: mergeMetadata(exifMeta, xmpMeta), truncated: true };
+    }
 
     const marker = view.getUint8(offset);
-    if (marker === 0xd9) break; // End of Image (EOI)
-    if (offset + 3 > view.byteLength) break;
+    offset++;
 
-    const length = view.getUint16(offset + 1);
-    if (length < 2 || offset + 1 + length > view.byteLength) break;
+    // End of Image (EOI) or Start of Scan (SOS) marks end of metadata headers
+    if (marker === 0xd9 || marker === 0xda) {
+      return { metadata: mergeMetadata(exifMeta, xmpMeta), truncated: false };
+    }
+    // Standalone markers without a length field
+    if (marker === 0x01 || marker === 0xd8 || (marker >= 0xd0 && marker <= 0xd7)) {
+      continue;
+    }
+
+    if (offset + 2 > view.byteLength) {
+      return { metadata: mergeMetadata(exifMeta, xmpMeta), truncated: true };
+    }
+
+    const length = view.getUint16(offset);
+    if (length < 2) {
+      return { metadata: mergeMetadata(exifMeta, xmpMeta), truncated: false };
+    }
+    const segmentEnd = offset + length;
+    if (segmentEnd > view.byteLength) {
+      return { metadata: mergeMetadata(exifMeta, xmpMeta), truncated: true };
+    }
 
     if (marker === 0xe1) {
-      // APP1 EXIF segment
-      if (offset + 3 + 6 <= view.byteLength) {
-        // Check EXIF header signature: "Exif\0\0"
-        const isExif =
-          view.getUint8(offset + 3) === 0x45 && // 'E'
-          view.getUint8(offset + 4) === 0x78 && // 'x'
-          view.getUint8(offset + 5) === 0x69 && // 'i'
-          view.getUint8(offset + 6) === 0x66 && // 'f'
-          view.getUint8(offset + 7) === 0x00 &&
-          view.getUint8(offset + 8) === 0x00;
+      const payloadStart = offset + 2;
+      const payloadLength = length - 2;
 
-        if (isExif) {
-          return parseTiff(view, offset + 9);
-        }
+      if (!exifMeta && startsWithBytes(view, payloadStart, payloadLength, EXIF_HEADER)) {
+        exifMeta = parseTiffExif(view, payloadStart + EXIF_HEADER.length);
+      } else if (
+        !xmpMeta &&
+        payloadLength > XMP_HEADER.length &&
+        readAscii(view, payloadStart, XMP_HEADER.length) === XMP_HEADER
+      ) {
+        const xmpBytes = new Uint8Array(
+          buffer,
+          payloadStart + XMP_HEADER.length,
+          payloadLength - XMP_HEADER.length,
+        );
+        xmpMeta = parseXmpMetadata(utf8Decoder.decode(xmpBytes));
       }
     }
-    offset += 1 + length;
+
+    offset = segmentEnd;
   }
-  return null;
+
+  return { metadata: mergeMetadata(exifMeta, xmpMeta), truncated: true };
 }
 
-function parseTiff(view: DataView, tiffOffset: number): ExtractedMetadata | null {
-  if (tiffOffset + 8 > view.byteLength) return null;
-
-  const byteOrder = view.getUint16(tiffOffset);
-  const littleEndian = byteOrder === 0x4949; // "II" (Intel Little Endian) vs "MM" (Motorola Big Endian)
-
-  if (view.getUint16(tiffOffset + 2, littleEndian) !== 0x002a) return null; // Signature (42)
-
-  const firstIfdOffset = view.getUint32(tiffOffset + 4, littleEndian);
-  const ifdOffset = tiffOffset + firstIfdOffset;
-
-  let exifSubIfdOffset = 0;
-  let gpsSubIfdOffset = 0;
-  let dateTimeStr = '';
-
-  // Read IFD0 entries
-  if (ifdOffset + 2 <= view.byteLength) {
-    const numEntries = view.getUint16(ifdOffset, littleEndian);
-    let entryOffset = ifdOffset + 2;
-    for (let i = 0; i < numEntries; i++) {
-      if (entryOffset + 12 > view.byteLength) break;
-      const tag = view.getUint16(entryOffset, littleEndian);
-
-      if (tag === 0x8769) {
-        // Exif SubIFD Offset tag
-        exifSubIfdOffset = view.getUint32(entryOffset + 8, littleEndian);
-      } else if (tag === 0x8825) {
-        // GPS Info IFD Offset tag
-        gpsSubIfdOffset = view.getUint32(entryOffset + 8, littleEndian);
-      } else if (tag === 0x0132) {
-        // Modification Date/Time tag
-        dateTimeStr = readTiffString(view, entryOffset, tiffOffset, littleEndian);
-      }
-      entryOffset += 12;
-    }
+async function readRange(
+  file: File,
+  initialBuffer: ArrayBuffer,
+  offset: number,
+  length: number,
+): Promise<ArrayBuffer | null> {
+  const end = offset + length;
+  if (offset < 0 || length < 0 || end > file.size) return null;
+  if (end <= initialBuffer.byteLength) {
+    return initialBuffer.slice(offset, end);
   }
+  return file.slice(offset, end).arrayBuffer();
+}
 
-  let date: Date | null = null;
+async function extractPngMetadata(
+  file: File,
+  initialBuffer: ArrayBuffer,
+): Promise<ExtractedMetadata | null> {
+  let exifMeta: ExtractedMetadata | null = null;
+  let xmpMeta: ExtractedMetadata | null = null;
+  let creationTimeDate: Date | null = null;
 
-  // Read Exif SubIFD entries
-  if (exifSubIfdOffset > 0) {
-    const subIfdOffset = tiffOffset + exifSubIfdOffset;
-    if (subIfdOffset + 2 <= view.byteLength) {
-      const numEntries = view.getUint16(subIfdOffset, littleEndian);
-      let entryOffset = subIfdOffset + 2;
-      for (let i = 0; i < numEntries; i++) {
-        if (entryOffset + 12 > view.byteLength) break;
-        const tag = view.getUint16(entryOffset, littleEndian);
+  let offset = 8; // Skip 8-byte PNG signature
+  while (offset + 8 <= file.size) {
+    const hdrBuf = await readRange(file, initialBuffer, offset, 8);
+    if (!hdrBuf || hdrBuf.byteLength < 8) break;
+    const hdrView = new DataView(hdrBuf);
+    const length = hdrView.getUint32(0);
+    const type = readAscii(hdrView, 4, 4);
+    const dataStart = offset + 8;
 
-        if (tag === 0x9003) {
-          // DateTimeOriginal (Capture time)
-          const val = readTiffString(view, entryOffset, tiffOffset, littleEndian);
-          if (val) {
-            const parsed = parseExifDate(val);
-            if (parsed) {
-              date = parsed;
-              break;
+    if (type === 'IEND') break;
+
+    if (length <= MAX_METADATA_CHUNK_BYTES && (type === 'eXIf' || type === 'iTXt' || type === 'tEXt')) {
+      const payload = await readRange(file, initialBuffer, dataStart, length);
+      if (payload) {
+        if (type === 'eXIf' && !exifMeta) {
+          exifMeta = parseMaybePrefixedExif(payload);
+        } else if (type === 'iTXt') {
+          const parsed = parsePngITXt(new Uint8Array(payload));
+          if (parsed) {
+            if (parsed.keyword === 'XML:com.adobe.xmp' && !xmpMeta) {
+              xmpMeta = parseXmpMetadata(parsed.text);
+            } else if (parsed.keyword === 'Creation Time' && !creationTimeDate) {
+              creationTimeDate = parseFlexibleDate(parsed.text);
             }
           }
-        } else if (tag === 0x9004 && !date) {
-          // DateTimeDigitized
-          const val = readTiffString(view, entryOffset, tiffOffset, littleEndian);
-          if (val) {
-            date = parseExifDate(val);
+        } else if (type === 'tEXt' && !creationTimeDate) {
+          const parsed = parsePngTEXt(new Uint8Array(payload));
+          if (parsed && parsed.keyword === 'Creation Time') {
+            creationTimeDate = parseFlexibleDate(parsed.text);
           }
         }
-        entryOffset += 12;
       }
     }
+
+    offset = dataStart + length + 4; // +4 for CRC
   }
 
-  // Fallback to IFD0 modified date if DateTimeOriginal was not found
-  if (!date && dateTimeStr) {
-    date = parseExifDate(dateTimeStr);
-  }
-
-  let coordinates: Coordinate | null = null;
-  if (gpsSubIfdOffset > 0) {
-    coordinates = parseGps(view, gpsSubIfdOffset, tiffOffset, littleEndian);
-  }
-
-  if (date || coordinates) {
-    const result: ExtractedMetadata = {};
-    if (date) result.timestamp = date;
-    if (coordinates) result.coordinates = coordinates;
-    return result;
-  }
-
-  return null;
+  const secondary = mergeMetadata(
+    xmpMeta,
+    creationTimeDate ? { timestamp: creationTimeDate } : null,
+  );
+  return mergeMetadata(exifMeta, secondary);
 }
 
-function parseGps(
-  view: DataView,
-  gpsIfdOffset: number,
-  tiffOffset: number,
-  littleEndian: boolean,
-): Coordinate | null {
-  const gpsOffset = tiffOffset + gpsIfdOffset;
-  if (gpsOffset + 2 > view.byteLength) return null;
+function parsePngITXt(bytes: Uint8Array): { keyword: string; text: string } | null {
+  const kwEnd = bytes.indexOf(0);
+  if (kwEnd < 0 || kwEnd + 3 > bytes.length) return null;
 
-  const numEntries = view.getUint16(gpsOffset, littleEndian);
-  let latRef = '';
-  let lngRef = '';
-  let latDegrees: number[] | null = null;
-  let lngDegrees: number[] | null = null;
+  const keyword = latin1Decoder.decode(bytes.subarray(0, kwEnd));
+  const compressionFlag = bytes[kwEnd + 1];
+  if (compressionFlag !== 0) return null; // Only uncompressed iTXt is handled without zlib
 
-  let entryOffset = gpsOffset + 2;
-  for (let i = 0; i < numEntries; i++) {
-    if (entryOffset + 12 > view.byteLength) break;
-    const tag = view.getUint16(entryOffset, littleEndian);
+  const langStart = kwEnd + 3;
+  const langEnd = bytes.indexOf(0, langStart);
+  if (langEnd < 0) return null;
 
-    if (tag === 0x0001) {
-      // GPSLatitudeRef
-      latRef = readTiffString(view, entryOffset, tiffOffset, littleEndian).trim().toUpperCase();
-    } else if (tag === 0x0002) {
-      // GPSLatitude
-      latDegrees = readRationals(view, entryOffset, tiffOffset, littleEndian, 3);
-    } else if (tag === 0x0003) {
-      // GPSLongitudeRef
-      lngRef = readTiffString(view, entryOffset, tiffOffset, littleEndian).trim().toUpperCase();
-    } else if (tag === 0x0004) {
-      // GPSLongitude
-      lngDegrees = readRationals(view, entryOffset, tiffOffset, littleEndian, 3);
-    }
-    entryOffset += 12;
-  }
+  const translatedEnd = bytes.indexOf(0, langEnd + 1);
+  if (translatedEnd < 0) return null;
 
-  if (!latDegrees || !lngDegrees) return null;
+  const text = utf8Decoder.decode(bytes.subarray(translatedEnd + 1));
+  return { keyword, text };
+}
 
-  let lat = latDegrees[0] + latDegrees[1] / 60 + latDegrees[2] / 3600;
-  let lng = lngDegrees[0] + lngDegrees[1] / 60 + lngDegrees[2] / 3600;
-
-  if (latRef === 'S') lat = -lat;
-  if (lngRef === 'W') lng = -lng;
-
-  if (isNaN(lat) || isNaN(lng) || lat < -90 || lat > 90 || lng < -180 || lng > 180) {
-    return null;
-  }
-
+function parsePngTEXt(bytes: Uint8Array): { keyword: string; text: string } | null {
+  const kwEnd = bytes.indexOf(0);
+  if (kwEnd < 0) return null;
   return {
-    latitude: Number(lat.toFixed(6)),
-    longitude: Number(lng.toFixed(6)),
+    keyword: latin1Decoder.decode(bytes.subarray(0, kwEnd)),
+    text: latin1Decoder.decode(bytes.subarray(kwEnd + 1)),
   };
 }
 
-function readRationals(
-  view: DataView,
-  entryOffset: number,
-  tiffOffset: number,
-  littleEndian: boolean,
-  expectedCount: number,
-): number[] | null {
-  const count = view.getUint32(entryOffset + 4, littleEndian);
-  if (count < expectedCount) return null;
+async function extractWebpMetadata(
+  file: File,
+  initialBuffer: ArrayBuffer,
+): Promise<ExtractedMetadata | null> {
+  let exifMeta: ExtractedMetadata | null = null;
+  let xmpMeta: ExtractedMetadata | null = null;
 
-  const valueOffset = view.getUint32(entryOffset + 8, littleEndian);
-  const actualOffset = tiffOffset + valueOffset;
+  let offset = 12; // Skip "RIFF" + size + "WEBP"
+  while (offset + 8 <= file.size) {
+    const hdrBuf = await readRange(file, initialBuffer, offset, 8);
+    if (!hdrBuf || hdrBuf.byteLength < 8) break;
+    const hdrView = new DataView(hdrBuf);
+    const type = readAscii(hdrView, 0, 4);
+    const chunkSize = hdrView.getUint32(4, true); // RIFF uses little-endian sizes
+    const dataStart = offset + 8;
 
-  if (actualOffset + expectedCount * 8 > view.byteLength) return null;
+    if (chunkSize <= MAX_METADATA_CHUNK_BYTES && (type === 'EXIF' || type === 'XMP ')) {
+      const payload = await readRange(file, initialBuffer, dataStart, chunkSize);
+      if (payload) {
+        if (type === 'EXIF' && !exifMeta) {
+          exifMeta = parseMaybePrefixedExif(payload);
+        } else if (type === 'XMP ' && !xmpMeta) {
+          xmpMeta = parseXmpMetadata(utf8Decoder.decode(new Uint8Array(payload)));
+        }
+      }
+    }
 
-  const values: number[] = [];
-  for (let i = 0; i < expectedCount; i++) {
-    const num = view.getUint32(actualOffset + i * 8, littleEndian);
-    const den = view.getUint32(actualOffset + i * 8 + 4, littleEndian);
-    if (den === 0) return null;
-    values.push(num / den);
+    offset = dataStart + chunkSize + (chunkSize & 1); // RIFF chunks are even-byte padded
   }
-  return values;
+
+  return mergeMetadata(exifMeta, xmpMeta);
 }
 
-function readTiffString(
-  view: DataView,
-  entryOffset: number,
-  tiffOffset: number,
-  littleEndian: boolean,
-): string {
-  const count = view.getUint32(entryOffset + 4, littleEndian);
-  const valueOffset = view.getUint32(entryOffset + 8, littleEndian);
-  const actualOffset = count <= 4 ? entryOffset + 8 : tiffOffset + valueOffset;
-
-  if (actualOffset + count > view.byteLength) return '';
-
-  let str = '';
-  for (let i = 0; i < count; i++) {
-    const charCode = view.getUint8(actualOffset + i);
-    if (charCode === 0) break; // Null terminator
-    str += String.fromCharCode(charCode);
-  }
-  return str;
+function parseMaybePrefixedExif(buffer: ArrayBuffer): ExtractedMetadata | null {
+  const view = new DataView(buffer);
+  const startOffset = startsWithBytes(view, 0, view.byteLength, EXIF_HEADER)
+    ? EXIF_HEADER.length
+    : 0;
+  return parseTiffExif(view, startOffset);
 }
 
-function parseExifDate(dateStr: string): Date | null {
-  // Format: "YYYY:MM:DD HH:MM:SS"
-  const match = dateStr.trim().match(/^(\d{4}):(\d{2}):(\d{2})\s+(\d{2}):(\d{2}):(\d{2})$/);
-  if (!match) return null;
-
-  const year = parseInt(match[1], 10);
-  const month = parseInt(match[2], 10);
-  const day = parseInt(match[3], 10);
-  const hour = parseInt(match[4], 10);
-  const min = parseInt(match[5], 10);
-  const sec = parseInt(match[6], 10);
-
-  if (
-    year < 1900 ||
-    month < 1 ||
-    month > 12 ||
-    day < 1 ||
-    day > 31 ||
-    hour < 0 ||
-    hour > 23 ||
-    min < 0 ||
-    min > 59 ||
-    sec < 0 ||
-    sec > 59
-  ) {
-    return null;
-  }
-
-  const date = new Date(year, month - 1, day, hour, min, sec);
-  if (
-    isNaN(date.getTime()) ||
-    date.getFullYear() !== year ||
-    date.getMonth() !== month - 1 ||
-    date.getDate() !== day
-  ) {
-    return null;
-  }
-
-  return date;
-}
-
-function readBoxHeader(
+function startsWithBytes(
   view: DataView,
   offset: number,
-  limit: number = view.byteLength,
-): { type: string; headerSize: number; boxSize: number } | null {
-  if (offset + 8 > limit) return null;
-
-  const size = view.getUint32(offset);
-  const type = String.fromCharCode(
-    view.getUint8(offset + 4),
-    view.getUint8(offset + 5),
-    view.getUint8(offset + 6),
-    view.getUint8(offset + 7),
-  );
-  const headerSize = size === 1 ? 16 : 8;
-
-  let boxSize: number;
-  if (size === 1) {
-    if (offset + 16 > limit) return null;
-    boxSize = Number(view.getBigUint64(offset + 8));
-  } else if (size === 0) {
-    boxSize = limit - offset;
-  } else {
-    boxSize = size;
+  length: number,
+  expected: readonly number[],
+): boolean {
+  if (length < expected.length || offset + expected.length > view.byteLength) return false;
+  for (let i = 0; i < expected.length; i++) {
+    if (view.getUint8(offset + i) !== expected[i]) return false;
   }
-
-  if (boxSize < headerSize) return null;
-  return { type, headerSize, boxSize };
+  return true;
 }
 
-function extractMp4Metadata(buffer: ArrayBuffer, scanUnaligned = false): Date | null {
-  const view = new DataView(buffer);
-  let offset = 0;
-
-  while (offset + 8 <= view.byteLength) {
-    const header = readBoxHeader(view, offset);
-    if (!header) break;
-
-    if (header.type === 'moov') {
-      return parseMoov(
-        view,
-        offset + header.headerSize,
-        Math.min(offset + header.boxSize, view.byteLength),
-      );
-    }
-
-    offset += header.boxSize;
+function readAscii(view: DataView, offset: number, length: number): string {
+  if (offset + length > view.byteLength) return '';
+  let str = '';
+  for (let i = 0; i < length; i++) {
+    str += String.fromCharCode(view.getUint8(offset + i));
   }
-
-  // Trailing slices of non-faststart files often start mid-mdat rather than on a box boundary.
-  if (scanUnaligned) {
-    for (let i = 4; i <= view.byteLength - 4; i++) {
-      if (
-        view.getUint8(i) === 0x6d && // 'm'
-        view.getUint8(i + 1) === 0x6f && // 'o'
-        view.getUint8(i + 2) === 0x6f && // 'o'
-        view.getUint8(i + 3) === 0x76 // 'v'
-      ) {
-        const boxStart = i - 4;
-        const header = readBoxHeader(view, boxStart);
-        if (header && header.type === 'moov') {
-          const date = parseMoov(
-            view,
-            boxStart + header.headerSize,
-            Math.min(boxStart + header.boxSize, view.byteLength),
-          );
-          if (date) return date;
-        }
-      }
-    }
-  }
-
-  return null;
-}
-
-function parseMoov(view: DataView, start: number, end: number): Date | null {
-  const limit = Math.min(end, view.byteLength);
-  let offset = start;
-  while (offset + 8 <= limit) {
-    const header = readBoxHeader(view, offset, limit);
-    if (!header) break;
-
-    if (header.type === 'mvhd') {
-      // Movie Header Box
-      if (offset + header.headerSize + 16 <= limit) {
-        const version = view.getUint8(offset + header.headerSize);
-        if (version !== 0 && version !== 1) {
-          offset += header.boxSize;
-          continue;
-        }
-        let creationTimeSec = 0;
-
-        if (version === 1) {
-          creationTimeSec = Number(view.getBigUint64(offset + header.headerSize + 4));
-        } else {
-          creationTimeSec = view.getUint32(offset + header.headerSize + 4);
-        }
-
-        // Seconds from Jan 1, 1904 to Jan 1, 1970
-        const secondsFrom1904To1970 = 2082844800;
-        if (creationTimeSec >= secondsFrom1904To1970) {
-          const unixTimestampMs = (creationTimeSec - secondsFrom1904To1970) * 1000;
-          const date = new Date(unixTimestampMs);
-
-          if (Number.isFinite(date.getTime()) && date.getUTCFullYear() <= 2100) {
-            return date;
-          }
-        }
-      }
-    }
-
-    offset += header.boxSize;
-  }
-  return null;
+  return str;
 }

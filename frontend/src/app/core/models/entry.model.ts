@@ -62,7 +62,8 @@ export interface SearchCondition {
 
 export interface SearchFilter {
   operator: string;
-  conditions: SearchCondition[];
+  conditions?: SearchCondition[];
+  groups?: SearchFilter[];
 }
 
 export interface SearchSort {

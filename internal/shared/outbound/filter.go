@@ -3,7 +3,6 @@ package outbound
 import (
 	"cmp"
 	"encoding/json"
-	"fmt"
 	"math"
 	"strconv"
 	"strings"
@@ -13,94 +12,21 @@ import (
 	"mediahub_oss/internal/repository/sqlutil"
 )
 
-// ValidateFilterGroup validates a FilterGroup against a database's unified schema
-// and defined custom fields, reusing the exact field/operator rules of /entries/search.
+// ValidateFilterGroup validates a FilterGroup (including nested sub-groups) against
+// a database's unified schema and defined custom fields, reusing /entries/search rules.
 func ValidateFilterGroup(filter *repo.FilterGroup, customFields []repo.CustomFieldDef) error {
-	if filter == nil {
-		return nil
-	}
-	op := strings.ToLower(strings.TrimSpace(filter.Operator))
-	if op != "" && op != "and" && op != "or" {
-		return fmt.Errorf("invalid filter operator %q (must be 'and' or 'or')", filter.Operator)
-	}
-	if len(filter.Conditions) == 0 {
-		return fmt.Errorf("filter must contain at least one condition")
-	}
-
-	for i, cond := range filter.Conditions {
-		if err := validateCondition(cond, customFields); err != nil {
-			return fmt.Errorf("condition[%d]: %w", i, err)
-		}
-	}
-	return nil
+	return sqlutil.ValidateFilterGroup(filter, customFields)
 }
 
 func findCustomField(customFields []repo.CustomFieldDef, name string) (repo.CustomFieldDef, bool) {
-	for _, cf := range customFields {
-		if cf.Name == name {
-			return cf, true
-		}
-	}
-	return repo.CustomFieldDef{}, false
+	return sqlutil.FindCustomField(customFields, name)
 }
 
-func validateCondition(cond repo.Condition, customFields []repo.CustomFieldDef) error {
-	matchedCF, hasCF := findCustomField(customFields, cond.Field)
-
-	condOpLower := strings.ToLower(strings.TrimSpace(cond.Operator))
-	if hasCF && matchedCF.Type.IsCoordinate() {
-		if condOpLower != "in_box" {
-			return fmt.Errorf("operator %q is not supported on coordinate field %q; only 'in_box' is allowed", cond.Operator, cond.Field)
-		}
-		if _, err := repo.ParseBoundingBox(cond.Value); err != nil {
-			return err
-		}
-		return nil
-	}
-
-	if condOpLower == "in_box" {
-		return fmt.Errorf("'in_box' operator is only supported on coordinate fields")
-	}
-
-	if _, err := sqlutil.ValidateAndFormatSearchField(cond.Field, customFields, ""); err != nil {
-		return err
-	}
-
-	sqlOp := strings.ToUpper(strings.TrimSpace(cond.Operator))
-	if !sqlutil.IsValidSearchOperator(sqlOp) {
-		return fmt.Errorf("invalid operator %q", cond.Operator)
-	}
-	if cond.Field == "status" {
-		if sqlOp != "=" && sqlOp != "!=" {
-			return fmt.Errorf("operator %q is not supported on status field; only '=' and '!=' are allowed", cond.Operator)
-		}
-		if _, err := repo.ParseEntryStatusValue(cond.Value); err != nil {
-			return err
-		}
-	}
-	if cond.Field == "media_type" {
-		if sqlOp != "=" && sqlOp != "!=" {
-			return fmt.Errorf("operator %q is not supported on media_type field; only '=' and '!=' are allowed", cond.Operator)
-		}
-		if _, err := repo.ParseMediaTypeValue(cond.Value); err != nil {
-			return err
-		}
-	}
-
-	if sqlOp == "LIKE" || sqlOp == "ILIKE" {
-		if _, ok := cond.Value.(string); !ok {
-			return fmt.Errorf("operator %s requires a non-nil string pattern", sqlOp)
-		}
-	}
-
-	return nil
-}
-
-// MatchEntry evaluates a FilterGroup in memory against an Entry.
+// MatchEntry evaluates a FilterGroup (including nested sub-groups) in memory against an Entry.
 // A nil or empty filter always evaluates to true. If a referenced field has been
 // deleted or is unset, that condition evaluates to false.
 func MatchEntry(filter *repo.FilterGroup, entry repo.Entry, customFields []repo.CustomFieldDef) bool {
-	if filter == nil || len(filter.Conditions) == 0 {
+	if filter == nil || (len(filter.Conditions) == 0 && len(filter.Groups) == 0) {
 		return true
 	}
 
@@ -114,11 +40,20 @@ func MatchEntry(filter *repo.FilterGroup, entry repo.Entry, customFields []repo.
 			return false
 		}
 	}
+	for i := range filter.Groups {
+		matched := MatchEntry(&filter.Groups[i], entry, customFields)
+		if isOr && matched {
+			return true
+		}
+		if !isOr && !matched {
+			return false
+		}
+	}
 	return !isOr
 }
 
 func matchCondition(cond repo.Condition, entry repo.Entry, customFields []repo.CustomFieldDef) bool {
-	matchedCF, _ := findCustomField(customFields, cond.Field)
+	matchedCF, hasCF := findCustomField(customFields, cond.Field)
 
 	val, exists := resolveEntryFieldValue(cond.Field, entry)
 	if !exists || val == nil {
@@ -127,7 +62,7 @@ func matchCondition(cond repo.Condition, entry repo.Entry, customFields []repo.C
 
 	op := strings.ToUpper(strings.TrimSpace(cond.Operator))
 	if op == "IN_BOX" {
-		if matchedCF.Type != repo.CustomFieldTypeUnknown && !matchedCF.Type.IsCoordinate() {
+		if !hasCF || !matchedCF.Type.IsCoordinate() {
 			return false
 		}
 		box, err := repo.ParseBoundingBox(cond.Value)

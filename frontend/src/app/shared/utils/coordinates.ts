@@ -1,5 +1,35 @@
 import { AbstractControl, ValidationErrors, ValidatorFn } from '@angular/forms';
-import { Coordinate, CoordinateBoundingBox } from '../../core/models/entry.model';
+import { Coordinate, CoordinateBoundingBox, Entry } from '../../core/models/entry.model';
+
+export interface EntryMapMarkerItem {
+  entry: Entry;
+  lat: number;
+  lng: number;
+  primary?: boolean;
+}
+
+export function buildCoordinateMarkers(
+  entries: readonly Entry[],
+  fieldName: string,
+  primaryEntryId?: number,
+): EntryMapMarkerItem[] {
+  if (!fieldName) {
+    return [];
+  }
+  const markers: EntryMapMarkerItem[] = [];
+  for (const entry of entries) {
+    const val = entry.custom_fields?.[fieldName];
+    if (isCoordinate(val)) {
+      markers.push({
+        entry,
+        lat: val.latitude,
+        lng: val.longitude,
+        primary: primaryEntryId !== undefined ? entry.id === primaryEntryId : false,
+      });
+    }
+  }
+  return markers;
+}
 
 export const MIN_LAT = -90;
 export const MAX_LAT = 90;

@@ -1,0 +1,218 @@
+<div class="search-column" *ngIf="canView">
+  <div class="search-box">
+    <svg
+      class="search-leading-icon"
+      xmlns="http://www.w3.org/2000/svg"
+      width="15"
+      height="15"
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      stroke-width="2"
+      stroke-linecap="round"
+      stroke-linejoin="round"
+      aria-hidden="true"
+    >
+      <circle cx="11" cy="11" r="8"></circle>
+      <line x1="21" y1="21" x2="16.65" y2="16.65"></line>
+    </svg>
+    <input
+      #quickSearchInput
+      type="text"
+      class="quick-search-input"
+      [ngModel]="quickSearchText"
+      (ngModelChange)="quickSearchChange.emit($event)"
+      (keydown.enter)="quickSearchEnter.emit()"
+      (keydown.escape)="quickSearchEscape.emit()"
+      placeholder="Search..."
+      title='Search entries ("exact phrase", field:value)  [/]'
+      aria-label="Quick search entries"
+    />
+    <div class="search-actions">
+      <span
+        *ngIf="isQuickSearchPending"
+        class="search-pending-dot"
+        title="Waiting to search..."
+      ></span>
+      <button
+        type="button"
+        class="search-action-btn filter-dropdown-btn"
+        [class.active]="!isFilterDrawerCollapsed || activeFiltersCount > 0"
+        [class.open]="!isFilterDrawerCollapsed"
+        [attr.aria-expanded]="!isFilterDrawerCollapsed"
+        aria-label="Toggle Advanced Filters"
+        title="Advanced Filters &amp; Sort"
+        (click)="toggleFilters.emit()"
+      >
+        <svg
+          xmlns="http://www.w3.org/2000/svg"
+          width="14"
+          height="14"
+          viewBox="0 0 24 24"
+          fill="none"
+          stroke="currentColor"
+          stroke-width="2"
+          stroke-linecap="round"
+          stroke-linejoin="round"
+          aria-hidden="true"
+        >
+          <line x1="4" y1="6" x2="20" y2="6"></line>
+          <line x1="7" y1="12" x2="17" y2="12"></line>
+          <line x1="10" y1="18" x2="14" y2="18"></line>
+        </svg>
+        <span class="filter-count-badge" *ngIf="activeFiltersCount > 0">{{
+          activeFiltersCount
+        }}</span>
+        <svg
+          class="filter-chevron"
+          xmlns="http://www.w3.org/2000/svg"
+          width="12"
+          height="12"
+          viewBox="0 0 24 24"
+          fill="none"
+          stroke="currentColor"
+          stroke-width="2.5"
+          stroke-linecap="round"
+          stroke-linejoin="round"
+          aria-hidden="true"
+        >
+          <polyline points="6 9 12 15 18 9"></polyline>
+        </svg>
+      </button>
+      <button
+        *ngIf="quickSearchText"
+        type="button"
+        class="search-action-btn quick-search-clear"
+        (click)="quickSearchClear.emit()"
+        title="Clear search"
+        aria-label="Clear search"
+      >
+        &times;
+      </button>
+    </div>
+  </div>
+
+  <!-- Active Filter Chips anchored directly beneath the search bar -->
+  <div *ngIf="activeChips.length > 0" class="active-chips-bar">
+    <button
+      *ngFor="let chip of activeChips; trackBy: trackByChip"
+      type="button"
+      class="filter-chip"
+      [class.filter-chip-quick]="chip.source === 'quick'"
+      (click)="removeChip.emit(chip)"
+      title="Click to remove filter"
+    >
+      <span>{{ chip.label }}</span>
+      <span class="chip-close">&times;</span>
+    </button>
+    <button
+      *ngIf="activeChips.length >= 2"
+      type="button"
+      class="btn-link clear-all-chips-btn"
+      (click)="clearAllFilters.emit()"
+    >
+      Clear all
+    </button>
+  </div>
+</div>
+
+<div class="toolbar-view-actions">
+  <button
+    *ngIf="canView && hasPlayableMediaTypes"
+    type="button"
+    class="fullscreen-btn"
+    (click)="openFullscreen.emit()"
+    title="Fullscreen Presentation"
+    aria-label="Fullscreen Presentation"
+  >
+    <svg
+      xmlns="http://www.w3.org/2000/svg"
+      width="1.2em"
+      height="1.2em"
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      stroke-width="2"
+      stroke-linecap="round"
+      stroke-linejoin="round"
+      aria-hidden="true"
+    >
+      <polygon points="5 3 19 12 5 21 5 3"></polygon>
+    </svg>
+  </button>
+
+  <div class="view-mode-toggle">
+    <button
+      type="button"
+      class="toggle-btn"
+      [class.active]="effectiveViewMode === 'grid'"
+      (click)="viewModeChange.emit('grid')"
+      title="Grid View"
+      aria-label="Grid View"
+    >
+      <svg
+        xmlns="http://www.w3.org/2000/svg"
+        width="1.2em"
+        height="1.2em"
+        viewBox="0 0 20 20"
+        fill="currentColor"
+        aria-hidden="true"
+      >
+        <path
+          d="M5 3a2 2 0 00-2 2v2a2 2 0 002 2h2a2 2 0 002-2V5a2 2 0 00-2-2H5zM5 11a2 2 0 00-2 2v2a2 2 0 002 2h2a2 2 0 002-2v-2a2 2 0 00-2-2H5zM11 5a2 2 0 012-2h2a2 2 0 012 2v2a2 2 0 01-2 2h-2a2 2 0 01-2-2V5zM11 11a2 2 0 012-2h2a2 2 0 012 2v2a2 2 0 01-2 2h-2a2 2 0 01-2-2v-2z"
+        />
+      </svg>
+    </button>
+
+    <button
+      type="button"
+      class="toggle-btn"
+      [class.active]="effectiveViewMode === 'list'"
+      (click)="viewModeChange.emit('list')"
+      title="List View"
+      aria-label="List View"
+    >
+      <svg
+        xmlns="http://www.w3.org/2000/svg"
+        width="1.2em"
+        height="1.2em"
+        viewBox="0 0 20 20"
+        fill="currentColor"
+        aria-hidden="true"
+      >
+        <path
+          fill-rule="evenodd"
+          d="M3 5a1 1 0 011-1h12a1 1 0 110 2H4a1 1 0 01-1-1zM3 10a1 1 0 011-1h12a1 1 0 110 2H4a1 1 0 01-1-1zM3 15a1 1 0 011-1h12a1 1 0 110 2H4a1 1 0 01-1-1z"
+          clip-rule="evenodd"
+        />
+      </svg>
+    </button>
+
+    <button
+      *ngIf="hasCoordinateFields"
+      type="button"
+      class="toggle-btn"
+      [class.active]="effectiveViewMode === 'map'"
+      (click)="viewModeChange.emit('map')"
+      title="Map View"
+      aria-label="Map View"
+    >
+      <svg
+        xmlns="http://www.w3.org/2000/svg"
+        width="1.2em"
+        height="1.2em"
+        viewBox="0 0 24 24"
+        fill="none"
+        stroke="currentColor"
+        stroke-width="2"
+        stroke-linecap="round"
+        stroke-linejoin="round"
+        aria-hidden="true"
+      >
+        <polygon points="1 6 1 22 8 18 16 22 23 18 23 2 16 6 8 2 1 6"></polygon>
+        <line x1="8" y1="2" x2="8" y2="18"></line>
+        <line x1="16" y1="6" x2="16" y2="22"></line>
+      </svg>
+    </button>
+  </div>
+</div>

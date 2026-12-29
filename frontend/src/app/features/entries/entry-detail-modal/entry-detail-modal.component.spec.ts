@@ -81,6 +81,7 @@ describe('EntryDetailModalComponent — FE-012/FE-023/FE-024 regressions', () =>
 
     const entryServiceMock = {
       selectedEntry$,
+      entryUpdated$: new Subject<Entry>(),
       getEntryMeta: getEntryMetaSpy,
       getEntryFileBlob: getEntryFileBlobSpy,
       getEntryFileUrl: getEntryFileUrlSpy,
@@ -784,4 +785,81 @@ describe('EntryDetailModalComponent — FE-012/FE-023/FE-024 regressions', () =>
     expect(component.isLoadingFile).toBeFalse();
     expect(component.entryForMetadata?.status).toBe('queued');
   });
+
+  it('v4.1: steps prev/next skipping busy entries, auto-fetches next page, and launches fullscreen', () => {
+    const e1: Entry = { ...makeEntry('image/jpeg'), id: 1, media_type: 'image', status: 'ready' };
+    const e2Busy: Entry = { ...makeEntry('image/jpeg'), id: 2, media_type: 'image', status: 'processing' };
+    const e3: Entry = { ...makeEntry('image/jpeg'), id: 3, media_type: 'image', status: 'ready' };
+    const e4: Entry = { ...makeEntry('image/jpeg'), id: 4, media_type: 'image', status: 'ready' };
+
+    getEntryMetaSpy.and.callFake((_db: string, id: number) =>
+      of([e1, e2Busy, e3, e4].find((x) => x.id === id) ?? e1),
+    );
+    const requestPageSpy = jasmine.createSpy('requestPage').and.returnValue(of([e4]));
+    const onLaunchFullscreenSpy = jasmine.createSpy('onLaunchFullscreen');
+    const onEntryChangedSpy = jasmine.createSpy('onEntryChanged');
+
+    selectedEntry$.next(e1);
+    modalService.open(EntryDetailModalComponent.MODAL_ID, {
+      navigation: {
+        dbId: 'db1',
+        entries: [e1, e2Busy, e3],
+        currentPage: 1,
+        hasNextPage: true,
+        requestPage: requestPageSpy,
+        onEntryChanged: onEntryChangedSpy,
+        onLaunchFullscreen: onLaunchFullscreenSpy,
+      },
+    });
+    fixture.detectChanges();
+
+    // Skips busy e2 -> lands on e3
+    component.stepNext();
+    expect(component.entryForMetadata?.id).toBe(3);
+    expect(onEntryChangedSpy).toHaveBeenCalledWith(e3, 1);
+
+    // Past end of page 1 -> auto-fetches page 2 -> lands on e4
+    component.stepNext();
+    expect(requestPageSpy).toHaveBeenCalledWith(2);
+    expect(component.entryForMetadata?.id).toBe(4);
+    expect(component.navPage).toBe(2);
+
+    // Hotkey guard: suppressed while another modal is topmost
+    modalService.open('confirmationModal', { message: 'hi' });
+    const blockedEv = new KeyboardEvent('keydown', { key: 'ArrowLeft', cancelable: true });
+    component.onKeydown(blockedEv);
+    expect(component.entryForMetadata?.id).toBe(4);
+    modalService.close('confirmationModal', false);
+
+    // 'f' hotkey launches quick fullscreen at current entry
+    const fsEv = new KeyboardEvent('keydown', { key: 'f', cancelable: true });
+    component.onKeydown(fsEv);
+    expect(onLaunchFullscreenSpy).toHaveBeenCalledWith(4);
+  });
+
+  it('v4.1: keeps previous entry visible during transition and clears stale media on load error', fakeAsync(() => {
+    const e1: Entry = { ...makeEntry('image/jpeg'), id: 1, media_type: 'image', status: 'ready' };
+    const e2: Entry = { ...makeEntry('image/jpeg'), id: 2, media_type: 'image', status: 'ready' };
+    const pendingMeta$ = new Subject<Entry>();
+
+    getEntryMetaSpy.and.returnValue(of(e1));
+    modalService.open(EntryDetailModalComponent.MODAL_ID);
+    selectedEntry$.next(e1);
+    fixture.detectChanges();
+    expect(component.displayedEntry?.id).toBe(1);
+
+    // Start transition to e2 (still loading)
+    getEntryMetaSpy.and.returnValue(pendingMeta$.asObservable());
+    selectedEntry$.next(e2);
+    expect(component.entryForMetadata?.id).toBe(2);
+    expect(component.displayedEntry?.id).toBe(1); // previous stays visible!
+    expect(component.isLoadingFile).toBeTrue();
+
+    // Load fails -> stale frame must be cleared
+    pendingMeta$.error(new Error('network error'));
+    tick();
+    expect(component.displayedEntry).toBeNull();
+    expect(component.fileUrl).toBeNull();
+    expect(component.loadError).toBeTrue();
+  }));
 });

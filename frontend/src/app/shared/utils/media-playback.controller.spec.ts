@@ -44,7 +44,7 @@ describe('MediaPlaybackController', () => {
     expect(url).toBe('/api/database/db1/entry/7/file?token=t1');
   });
 
-  it('loads image blobs, creates and tracks object URLs, and revokes previous URLs', () => {
+  it('loads image blobs, swaps object URLs atomically, and revokes the superseded URL on commit', () => {
     let n = 0;
     const createSpy = spyOn(URL, 'createObjectURL').and.callFake(() => `blob:obj-${++n}`);
     const revokeSpy = spyOn(URL, 'revokeObjectURL');
@@ -59,6 +59,9 @@ describe('MediaPlaybackController', () => {
     let secondUrl = '';
     controller.loadImageBlob('db1', 2).subscribe((u) => (secondUrl = u));
     expect(createSpy).toHaveBeenCalledTimes(2);
+    // Superseded URL stays alive until committed so the outgoing frame never flashes blank.
+    expect(revokeSpy).not.toHaveBeenCalledWith('blob:obj-1');
+    controller.commitObjectUrl();
     expect(revokeSpy).toHaveBeenCalledWith('blob:obj-1');
     expect(secondUrl).toBe('blob:obj-2');
     expect(controller.isCurrentObjectUrl('blob:obj-2')).toBeTrue();

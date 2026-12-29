@@ -45,6 +45,24 @@
   max-width: 100px;
 }
 
+.sort-group {
+  min-width: 155px;
+  max-width: 210px;
+}
+
+.sort-inline {
+  display: flex;
+  align-items: center;
+  gap: 0.35rem;
+}
+
+.sort-dir-btn {
+  padding: 0.55rem 0.65rem;
+  font-size: 0.9rem;
+  line-height: 1;
+  flex-shrink: 0;
+}
+
 .custom-filters-array {
   display: contents; /* Treat children as if they were direct children of flex container */
 }

@@ -1,56 +1,159 @@
-/* frontend/src/app/components/fullscreen-player/fullscreen-player.component.css */
-
 .fullscreen-player-wrapper {
   position: fixed;
   top: 0;
   left: 0;
   width: 100vw;
   height: 100vh;
-  background-color: #000000; /* Pure black for the best presentation experience */
-  z-index: 9999; /* Ensure it floats above the rest of the app */
+  background-color: #000000;
+  z-index: 9999;
   display: flex;
   justify-content: center;
   align-items: center;
   overflow: hidden;
 }
 
-/* --- Exit Button --- */
-.exit-btn {
+.fullscreen-player-wrapper.hud-hidden {
+  cursor: none;
+}
+
+/* --- Top-left metadata overlay --- */
+.metadata-overlay {
   position: absolute;
-  top: 1.5rem;
-  right: 1.5rem;
-  background-color: rgba(0, 0, 0, 0.5);
+  top: 1.25rem;
+  left: 1.25rem;
+  max-width: min(42vw, 460px);
+  max-height: 45vh;
+  overflow: hidden;
+  padding: 0.65rem 0.9rem;
+  border-radius: 0.5rem;
+  background: rgba(0, 0, 0, 0.58);
+  backdrop-filter: blur(6px);
+  color: #f8fafc;
+  font-size: 0.85rem;
+  line-height: 1.4;
+  z-index: 9;
+  pointer-events: none;
+  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.65);
+}
+
+.metadata-overlay-row {
+  display: flex;
+  gap: 0.45rem;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.metadata-overlay-label {
+  color: rgba(255, 255, 255, 0.72);
+  font-weight: 600;
+  flex-shrink: 0;
+}
+
+.metadata-overlay-value {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* --- Top-right HUD --- */
+.hud-top-right {
+  position: absolute;
+  top: 1.25rem;
+  right: 1.25rem;
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  z-index: 12;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.25s ease;
+}
+
+.hud-top-right.visible {
+  opacity: 1;
+  pointer-events: auto;
+}
+
+.hud-pill {
+  background: rgba(0, 0, 0, 0.58);
+  color: #fff;
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  border-radius: 999px;
+  padding: 0.35rem 0.75rem;
+  font-size: 0.85rem;
+  font-weight: 500;
+  backdrop-filter: blur(4px);
+}
+
+.hud-paused {
+  background: rgba(217, 119, 6, 0.85);
+  border-color: transparent;
+}
+
+.hud-btn {
+  background-color: rgba(0, 0, 0, 0.55);
   color: #ffffff;
-  border: 1px solid rgba(255, 255, 255, 0.2);
+  border: 1px solid rgba(255, 255, 255, 0.22);
   border-radius: 50%;
-  width: 3.5rem;
-  height: 3.5rem;
+  width: 2.75rem;
+  height: 2.75rem;
   display: flex;
   justify-content: center;
   align-items: center;
+  font-size: 0.95rem;
+  font-weight: 600;
   cursor: pointer;
-  z-index: 10;
-  opacity: 0; /* Hidden by default for a clean presentation */
+  backdrop-filter: blur(4px);
   transition:
-    opacity 0.3s ease,
     background-color 0.2s ease,
-    transform 0.2s;
+    transform 0.15s ease;
 }
 
-/* Show the exit button when the user moves their mouse over the screen */
-.fullscreen-player-wrapper:hover .exit-btn {
-  opacity: 1;
-}
-
-@media (hover: none) {
-  .exit-btn {
-    opacity: 0.85;
-  }
-}
-
-.exit-btn:hover {
-  background-color: rgba(255, 255, 255, 0.2);
+.hud-btn:hover {
+  background-color: rgba(255, 255, 255, 0.22);
   transform: scale(1.05);
+}
+
+/* --- Left / Right Nav Buttons --- */
+.hud-nav-btn {
+  position: absolute;
+  top: 50%;
+  transform: translateY(-50%);
+  z-index: 12;
+  width: 3.25rem;
+  height: 3.25rem;
+  border-radius: 50%;
+  border: 1px solid rgba(255, 255, 255, 0.22);
+  background: rgba(0, 0, 0, 0.5);
+  color: #fff;
+  font-size: 2rem;
+  line-height: 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  opacity: 0;
+  pointer-events: none;
+  transition:
+    opacity 0.25s ease,
+    background-color 0.2s ease;
+}
+
+.hud-nav-btn.visible {
+  opacity: 1;
+  pointer-events: auto;
+}
+
+.hud-nav-btn:hover {
+  background: rgba(255, 255, 255, 0.22);
+}
+
+.hud-nav-prev {
+  left: 1.25rem;
+}
+
+.hud-nav-next {
+  right: 1.25rem;
 }
 
 /* --- Media Container & Elements --- */
@@ -62,11 +165,13 @@
   align-items: center;
 }
 
-/* Applies to both <img> and <video> */
 .media-element {
   max-width: 100%;
   max-height: 100%;
-  object-fit: contain; /* Ensures the media scales beautifully without cropping */
+  object-fit: contain;
+  transform-origin: center center;
+  user-select: none;
+  transition: transform 0.08s ease-out;
 }
 
 /* --- Audio Presentation Layout --- */
@@ -75,7 +180,7 @@
   flex-direction: column;
   align-items: center;
   justify-content: center;
-  gap: 2.5rem;
+  gap: 2rem;
   width: 100%;
   max-width: 600px;
   padding: 2rem;
@@ -85,18 +190,26 @@
   display: flex;
   flex-direction: column;
   align-items: center;
+  gap: 1.25rem;
+}
+
+.audio-cover-art {
+  max-width: 220px;
+  max-height: 220px;
+  border-radius: 0.5rem;
+  object-fit: contain;
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.6);
 }
 
 .audio-icon {
-  margin-bottom: 1.5rem;
-  color: var(--button-primary-bg); /* Tie into your app's theme */
+  color: var(--button-primary-bg);
   animation: pulse 2s infinite ease-in-out;
 }
 
 .audio-title {
   font-size: var(--text-xl);
   font-weight: 500;
-  color: var(--text-primary);
+  color: #f8fafc;
   text-align: center;
   word-break: break-word;
 }
@@ -105,7 +218,7 @@
   width: 100%;
 }
 
-/* --- Loading State --- */
+/* --- Loading & Transition Spinners --- */
 .loading-overlay {
   position: absolute;
   display: flex;
@@ -114,22 +227,35 @@
   color: var(--text-secondary);
 }
 
+.transition-spinner-badge {
+  top: 1.25rem;
+  z-index: 11;
+  padding: 0.45rem;
+}
+
 .spinner {
   width: 48px;
   height: 48px;
-  border: 4px solid rgba(255, 255, 255, 0.1);
+  border: 4px solid rgba(255, 255, 255, 0.15);
   border-top: 4px solid var(--button-primary-bg);
   border-radius: 50%;
   animation: spin 1s linear infinite;
   margin-bottom: 1.25rem;
 }
 
+.zoom-hint-badge {
+  bottom: 1.25rem;
+  z-index: 11;
+  background: rgba(0, 0, 0, 0.62);
+  font-size: 0.8rem;
+  padding: 0.25rem 0.7rem;
+}
+
 .fallback-wrapper {
-  color: var(--text-muted);
+  color: #cbd5e1;
   font-size: var(--text-lg);
 }
 
-/* --- Animations --- */
 @keyframes pulse {
   0% {
     transform: scale(1);

@@ -1,0 +1,162 @@
+.entry-map-wrapper {
+  position: relative;
+  width: 100%;
+  min-height: 260px;
+  border-radius: 0.5rem;
+  overflow: hidden;
+  border: 1px solid var(--border-color);
+  background: #1e293b;
+}
+
+.entry-map-canvas {
+  width: 100%;
+  height: 100%;
+  background: #1e293b;
+  z-index: 1;
+}
+
+.entry-map-canvas.is-offline {
+  background: #0f172a;
+}
+
+:host-context(body.light-theme) .entry-map-wrapper,
+:host-context(body.light-theme) .entry-map-canvas {
+  background: #cbd5e1;
+}
+
+:host-context(body.light-theme) .entry-map-canvas.is-offline {
+  background: #e2e8f0;
+}
+
+.map-loading-overlay {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: rgba(15, 23, 42, 0.72);
+  color: #e2e8f0;
+  z-index: 400;
+  font-size: 0.9rem;
+}
+
+.map-toolbar-top-right {
+  position: absolute;
+  top: 0.65rem;
+  right: 0.65rem;
+  z-index: 500;
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+}
+
+.map-toolbar-bottom-left {
+  position: absolute;
+  bottom: 0.75rem;
+  left: 0.65rem;
+  z-index: 500;
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+}
+
+.map-status-pill {
+  padding: 0.25rem 0.6rem;
+  border-radius: 999px;
+  background: rgba(15, 23, 42, 0.85);
+  color: #fbbf24;
+  border: 1px solid rgba(251, 191, 36, 0.4);
+  font-size: 0.75rem;
+  font-weight: 600;
+}
+
+.map-ctrl-btn {
+  padding: 0.3rem 0.65rem;
+  border-radius: 0.375rem;
+  border: 1px solid rgba(255, 255, 255, 0.2);
+  background: rgba(15, 23, 42, 0.85);
+  color: #f8fafc;
+  font-size: 0.78rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.map-ctrl-btn:hover {
+  background: rgba(30, 41, 59, 0.95);
+}
+
+.map-ctrl-primary {
+  background: var(--button-primary-bg);
+  border-color: transparent;
+}
+
+:host ::ng-deep .mh-pin {
+  border-radius: 50%;
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.55);
+  border: 2px solid #ffffff;
+}
+
+:host ::ng-deep .mh-pin-primary {
+  width: 20px;
+  height: 20px;
+  background: #3b82f6;
+}
+
+:host ::ng-deep .mh-pin-secondary {
+  width: 14px;
+  height: 14px;
+  background: #94a3b8;
+}
+
+:host ::ng-deep .mh-cluster-badge {
+  width: 34px;
+  height: 34px;
+  border-radius: 50%;
+  background: rgba(59, 130, 246, 0.9);
+  color: #ffffff;
+  border: 2px solid #ffffff;
+  font-size: 0.78rem;
+  font-weight: 700;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.45);
+}
+
+:host ::ng-deep .mh-map-popup {
+  display: flex;
+  flex-direction: column;
+  gap: 0.35rem;
+  min-width: 170px;
+}
+
+:host ::ng-deep .mh-map-popup-thumb {
+  width: 100%;
+  max-height: 120px;
+  object-fit: cover;
+  border-radius: 0.25rem;
+}
+
+:host ::ng-deep .mh-map-popup-title {
+  font-weight: 600;
+  font-size: 0.85rem;
+  word-break: break-word;
+  color: #0f172a;
+}
+
+:host ::ng-deep .mh-map-popup-meta {
+  font-size: 0.75rem;
+  color: #475569;
+}
+
+:host ::ng-deep .mh-map-popup-btn {
+  margin-top: 0.2rem;
+  padding: 0.3rem 0.55rem;
+  border: none;
+  border-radius: 0.25rem;
+  background: #2563eb;
+  color: #ffffff;
+  font-size: 0.78rem;
+  font-weight: 600;
+  cursor: pointer;
+}

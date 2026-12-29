@@ -207,7 +207,7 @@ func evalMediaTypeCondition(cond repo.Condition, mt repo.MediaType) (permits, ok
 // isMediaTypeExcludedByFilter returns true when a sync rule's filter statically guarantees
 // that entries of media type mt will never be selected for upload.
 func isMediaTypeExcludedByFilter(filter *repo.FilterGroup, mt repo.MediaType) bool {
-	if filter == nil || len(filter.Conditions) == 0 {
+	if filter == nil || (len(filter.Conditions) == 0 && len(filter.Groups) == 0) {
 		return false
 	}
 
@@ -219,6 +219,16 @@ func isMediaTypeExcludedByFilter(filter *repo.FilterGroup, mt repo.MediaType) bo
 				return true
 			}
 		} else if !ok || permits {
+			return false
+		}
+	}
+	for i := range filter.Groups {
+		excluded := isMediaTypeExcludedByFilter(&filter.Groups[i], mt)
+		if !isOr {
+			if excluded {
+				return true
+			}
+		} else if !excluded {
 			return false
 		}
 	}

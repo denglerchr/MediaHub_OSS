@@ -10,6 +10,7 @@ import { EntryDetailModalComponent } from '../../entries/entry-detail-modal/entr
 import { EditEntryModalComponent } from '../../entries/edit-entry-modal/edit-entry-modal.component';
 import { ApiKeyModalComponent } from '../../admin/api-key-modal/api-key-modal.component';
 import { FullscreenSettingsModalComponent } from '../../entries/fullscreen-settings-modal/fullscreen-settings-modal.component';
+import { EntryMapModalComponent } from '../../entries/entry-map-modal/entry-map-modal.component';
 
 @Component({
   selector: 'app-dashboard-page',
@@ -26,6 +27,7 @@ import { FullscreenSettingsModalComponent } from '../../entries/fullscreen-setti
     EditEntryModalComponent,
     ApiKeyModalComponent,
     FullscreenSettingsModalComponent,
+    EntryMapModalComponent,
   ],
 })
 export class DashboardPageComponent implements OnInit {

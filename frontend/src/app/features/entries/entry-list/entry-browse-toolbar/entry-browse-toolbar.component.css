@@ -1,0 +1,267 @@
+:host {
+  display: contents;
+}
+
+.search-column {
+  order: 2;
+  flex: 0 1 360px;
+  min-width: 180px;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 0.45rem;
+}
+
+.toolbar-view-actions {
+  order: 3;
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+/* Compound Search Box */
+.search-box {
+  display: flex;
+  align-items: center;
+  width: 100%;
+  max-width: 360px;
+  padding: 0 0.3rem 0 0.65rem;
+  background-color: var(--input-bg);
+  border: 1px solid var(--input-border);
+  border-radius: 0.375rem;
+  transition:
+    border-color 0.2s,
+    box-shadow 0.2s;
+}
+
+.search-box:focus-within {
+  border-color: var(--input-focus-border);
+  box-shadow: 0 0 0 2px rgba(66, 153, 225, 0.35);
+}
+
+.search-leading-icon {
+  color: var(--text-muted);
+  flex-shrink: 0;
+}
+
+.quick-search-input {
+  flex: 1 1 auto;
+  min-width: 0;
+  border: none;
+  outline: none;
+  background: transparent;
+  color: var(--text-primary);
+  font-size: 0.875rem;
+  padding: 0.5rem 0.35rem;
+}
+
+.quick-search-input::placeholder {
+  color: var(--text-muted);
+}
+
+.search-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.15rem;
+  flex-shrink: 0;
+}
+
+.search-pending-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background-color: var(--button-primary-bg);
+  opacity: 0.85;
+  margin-right: 0.15rem;
+}
+
+.search-action-btn {
+  background: transparent;
+  border: none;
+  border-radius: 0.25rem;
+  color: var(--text-muted);
+  padding: 0.25rem 0.3rem;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  gap: 0.2rem;
+  line-height: 1;
+  transition:
+    color 0.15s ease,
+    background-color 0.15s ease;
+}
+
+.search-action-btn:hover {
+  color: var(--text-primary);
+  background-color: var(--item-bg-hover);
+}
+
+.search-action-btn:focus-visible {
+  outline: 2px solid var(--input-focus-border);
+  outline-offset: 1px;
+}
+
+.filter-dropdown-btn.active {
+  color: var(--text-accent);
+}
+
+.filter-chevron {
+  transition: transform 0.2s ease;
+}
+
+.filter-dropdown-btn.open .filter-chevron {
+  transform: rotate(180deg);
+}
+
+.filter-count-badge {
+  background-color: var(--button-primary-bg);
+  color: var(--text-primary);
+  border-radius: 999px;
+  padding: 0.05rem 0.32rem;
+  font-size: 0.7rem;
+  font-weight: 700;
+  line-height: 1.25;
+}
+
+.quick-search-clear {
+  font-size: 1.15rem;
+  padding: 0.1rem 0.3rem;
+}
+
+/* Standalone Fullscreen Play Button */
+.fullscreen-btn {
+  background-color: var(--content-bg);
+  border: 1px solid var(--border-color-light);
+  border-radius: 0.375rem;
+  padding: 0.5rem 0.65rem;
+  color: var(--text-muted);
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  transition: all 0.2s;
+}
+
+.fullscreen-btn:hover {
+  color: var(--text-primary);
+  background-color: var(--item-bg-hover);
+}
+
+/* Segmented View Mode Toggle */
+.view-mode-toggle {
+  display: flex;
+  background-color: var(--content-bg);
+  border: 1px solid var(--border-color-light);
+  border-radius: 0.375rem;
+  overflow: hidden;
+  flex-shrink: 0;
+}
+
+.toggle-btn {
+  background: none;
+  border: none;
+  padding: 0.5rem 0.7rem;
+  color: var(--text-muted);
+  cursor: pointer;
+  transition: all 0.2s;
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.toggle-btn + .toggle-btn {
+  border-left: 1px solid var(--border-color-light);
+}
+
+.toggle-btn:hover {
+  color: var(--text-primary);
+  background-color: var(--item-bg-hover);
+}
+
+.toggle-btn.active {
+  color: var(--text-primary);
+  background-color: var(--button-primary-bg);
+}
+
+/* Active Filter Chips (anchored directly under search bar) */
+.active-chips-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 0.4rem;
+  width: 100%;
+  padding: 0;
+}
+
+.filter-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  padding: 0.18rem 0.55rem;
+  border-radius: 999px;
+  border: 1px solid var(--border-color-light);
+  background: var(--content-bg);
+  color: var(--text-secondary);
+  font-size: 0.76rem;
+  cursor: pointer;
+  transition:
+    border-color 0.15s ease,
+    color 0.15s ease;
+}
+
+.filter-chip:hover {
+  border-color: var(--text-danger, #ef4444);
+  color: var(--text-primary);
+}
+
+.filter-chip-quick {
+  border-color: var(--button-primary-bg);
+}
+
+.chip-close {
+  font-weight: 700;
+  opacity: 0.75;
+}
+
+.clear-all-chips-btn {
+  font-size: 0.76rem;
+  margin-left: 0.2rem;
+}
+
+/* Mobile Option 1: Row 1 = [<-] Title + [Play] [Grid|List|Map], Row 2 = Full-width Search */
+@media (max-width: 768px) {
+  .toolbar-view-actions {
+    order: 2;
+    gap: 0.35rem;
+  }
+
+  .fullscreen-btn {
+    padding: 0.42rem 0.52rem;
+  }
+
+  .toggle-btn {
+    padding: 0.42rem 0.55rem;
+  }
+
+  .search-column {
+    order: 3;
+    flex: 1 0 100%;
+    width: 100%;
+    max-width: none;
+    min-width: 0;
+    align-items: flex-start;
+  }
+
+  .search-box {
+    max-width: none;
+    width: 100%;
+  }
+
+  .active-chips-bar {
+    justify-content: flex-start;
+  }
+}

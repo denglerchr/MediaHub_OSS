@@ -186,10 +186,11 @@ type SearchRequest struct {
 	Pagination Pagination
 }
 
-// FilterGroup allows chaining multiple conditions together.
+// FilterGroup allows chaining multiple conditions and nested sub-groups together.
 type FilterGroup struct {
-	Operator   string      // e.g., "and", "or"
-	Conditions []Condition // The individual rules
+	Operator   string        `json:"operator,omitempty"`   // e.g., "and", "or"
+	Conditions []Condition   `json:"conditions,omitempty"` // The individual rules
+	Groups     []FilterGroup `json:"groups,omitempty"`     // Optional nested sub-groups
 }
 
 // Condition represents a single query filter.

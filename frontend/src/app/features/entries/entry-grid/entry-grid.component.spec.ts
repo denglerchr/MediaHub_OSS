@@ -12,12 +12,17 @@ import { EntryService } from '../../../core/services/entry.service';
 import { Entry } from '../../../core/models';
 
 @Component({
-  template: `<app-entry-grid [entries]="entries" [dbId]="dbId"></app-entry-grid>`,
+  template: `<app-entry-grid
+    [entries]="entries"
+    [dbId]="dbId"
+    [groupByField]="groupByField"
+  ></app-entry-grid>`,
   imports: [EntryGridComponent],
 })
 class TestHostComponent {
   entries: Entry[] = [];
   dbId: string | null = 'db1';
+  groupByField: 'timestamp' | 'created_at' | 'updated_at' = 'timestamp';
 }
 
 describe('EntryGridComponent — FE-027 group layout metrics at init', () => {
@@ -158,5 +163,39 @@ describe('EntryGridComponent — FE-027 group layout metrics at init', () => {
     };
     expect(gridComp.getPreviewUrl(noPreviewEntry)).toBe('');
     expect(gridComp.getPreviewUrl(withPreviewEntry)).toBe('/preview/db1/56');
+  });
+
+  it('groups entries by groupByField and re-groups when groupByField changes', () => {
+    const entryA: Entry = {
+      ...makeEntry(1),
+      timestamp: new Date(2024, 0, 10, 12, 0).getTime(),
+      created_at: new Date(2024, 5, 1, 12, 0).getTime(),
+      updated_at: new Date(2024, 8, 20, 12, 0).getTime(),
+    };
+    const entryB: Entry = {
+      ...makeEntry(2),
+      timestamp: new Date(2024, 0, 10, 15, 0).getTime(),
+      created_at: new Date(2024, 5, 2, 12, 0).getTime(),
+      updated_at: new Date(2024, 8, 20, 15, 0).getTime(),
+    };
+
+    host.entries = [entryA, entryB];
+    host.groupByField = 'timestamp';
+    fixture.detectChanges();
+
+    const gridComp = fixture.debugElement.query(By.css('app-entry-grid'))
+      .componentInstance as EntryGridComponent;
+    expect(gridComp.dateGroups.length).toBe(1);
+    expect(gridComp.dateGroups[0].dateStr).toContain('Jan 2024');
+
+    host.groupByField = 'created_at';
+    fixture.detectChanges();
+    expect(gridComp.dateGroups.length).toBe(2);
+    expect(gridComp.dateGroups[0].dateStr).toContain('Jun 2024');
+
+    host.groupByField = 'updated_at';
+    fixture.detectChanges();
+    expect(gridComp.dateGroups.length).toBe(1);
+    expect(gridComp.dateGroups[0].dateStr).toContain('Sep 2024');
   });
 });
