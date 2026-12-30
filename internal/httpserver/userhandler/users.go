@@ -7,6 +7,7 @@ import (
 	"mediahub_oss/internal/shared/customerrors"
 	"mediahub_oss/internal/shared/ulid"
 	"net/http"
+	"strings"
 
 	"golang.org/x/crypto/bcrypt"
 )
@@ -214,7 +215,7 @@ func (h *UserHandler) GetUsers(w http.ResponseWriter, r *http.Request) {
 
 // CreateUser godoc
 // @Summary      Create a new user
-// @Description  Creates a new user account and optionally defines their database permissions. Requires the global IsAdmin role.
+// @Description  Creates a new user account and optionally defines their database permissions. Leading and trailing whitespace is trimmed from username; whitespace-only values are rejected with 400 Bad Request. Passwords are never trimmed. Requires the global IsAdmin role.
 // @Tags         User
 // @Accept       json
 // @Produce      json
@@ -242,6 +243,7 @@ func (h *UserHandler) CreateUser(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// 2. Validate basic requirements
+	payload.Username = strings.TrimSpace(payload.Username)
 	if payload.Username == "" {
 		utils.RespondWithError(w, http.StatusBadRequest, "Username is required")
 		return
@@ -353,7 +355,7 @@ func (h *UserHandler) CreateUser(w http.ResponseWriter, r *http.Request) {
 
 // UpdateUser godoc
 // @Summary      Update an existing user
-// @Description  Updates an existing user's global status, password, or database permissions. Permissions act as an Upsert/Replace operation. Requires the global IsAdmin role.
+// @Description  Updates an existing user's username, global status, password, or database permissions. When username is provided, leading and trailing whitespace is trimmed and whitespace-only values are rejected with 400 Bad Request. Passwords are never trimmed. Permissions act as an Upsert/Replace operation. Requires the global IsAdmin role.
 // @Tags         User
 // @Accept       json
 // @Produce      json
@@ -420,6 +422,14 @@ func (h *UserHandler) UpdateUser(w http.ResponseWriter, r *http.Request) {
 	userChanged := false
 	passwordChanged := false
 
+	if payload.Username != "" {
+		trimmedUsername := strings.TrimSpace(payload.Username)
+		if trimmedUsername == "" {
+			utils.RespondWithError(w, http.StatusBadRequest, "Username cannot be blank")
+			return
+		}
+		payload.Username = trimmedUsername
+	}
 	if payload.Username != "" && payload.Username != existingUser.Username {
 		existingUser.Username = payload.Username
 		userChanged = true

@@ -519,7 +519,16 @@ const docTemplate = `{
                         "items": {
                             "$ref": "#/components/schemas/repository.Condition"
                         },
-                        "type": "array"
+                        "type": "array",
+                        "uniqueItems": false
+                    },
+                    "groups": {
+                        "description": "Optional nested sub-groups",
+                        "items": {
+                            "$ref": "#/components/schemas/repository.FilterGroup"
+                        },
+                        "type": "array",
+                        "uniqueItems": false
                     },
                     "operator": {
                         "description": "e.g., \"and\", \"or\"",
@@ -5556,7 +5565,7 @@ const docTemplate = `{
         },
         "/user": {
             "post": {
-                "description": "Creates a new user account and optionally defines their database permissions. Requires the global IsAdmin role.",
+                "description": "Creates a new user account and optionally defines their database permissions. Leading and trailing whitespace is trimmed from username; whitespace-only values are rejected with 400 Bad Request. Passwords are never trimmed. Requires the global IsAdmin role.",
                 "requestBody": {
                     "content": {
                         "application/json": {
@@ -5946,7 +5955,7 @@ const docTemplate = `{
                 ]
             },
             "patch": {
-                "description": "Updates an existing user's global status, password, or database permissions. Permissions act as an Upsert/Replace operation. Requires the global IsAdmin role.",
+                "description": "Updates an existing user's username, global status, password, or database permissions. When username is provided, leading and trailing whitespace is trimmed and whitespace-only values are rejected with 400 Bad Request. Passwords are never trimmed. Permissions act as an Upsert/Replace operation. Requires the global IsAdmin role.",
                 "parameters": [
                     {
                         "description": "User ULID",

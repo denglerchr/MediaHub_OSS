@@ -2,7 +2,7 @@
   #playerContainer
   class="fullscreen-player-wrapper"
   [class.hud-hidden]="!isHudVisible"
-  (mousemove)="onPointerActivity()"
+  (pointermove)="onPointerMove($event)"
   (pointerdown)="onBackgroundPointerDown($event)"
   (click)="onBackgroundTap($event)"
 >
@@ -23,8 +23,8 @@
   <div
     class="hud-top-right"
     [class.visible]="isHudVisible"
-    (mouseenter)="onHudMouseEnter()"
-    (mouseleave)="onHudMouseLeave()"
+    (pointerenter)="onHudPointerEnter($event)"
+    (pointerleave)="onHudPointerLeave($event)"
     (click)="$event.stopPropagation()"
   >
     <span *ngIf="positionLabel" class="hud-pill">{{ positionLabel }}</span>
@@ -46,8 +46,10 @@
       *ngIf="overlayRows.length > 0"
       type="button"
       class="hud-btn"
-      (click)="cycleOverlayVisibility()"
-      [title]="'Overlay: ' + overlayVisibility + ' (I)'"
+      [class.hud-btn-active]="showOverlay"
+      (click)="toggleOverlayVisibility()"
+      [title]="showOverlay ? 'Hide metadata overlay (I)' : 'Show metadata overlay (I)'"
+      [attr.aria-pressed]="showOverlay"
       aria-label="Toggle metadata overlay"
     >
       I
@@ -83,8 +85,8 @@
     type="button"
     class="hud-nav-btn hud-nav-prev"
     [class.visible]="isHudVisible"
-    (mouseenter)="onHudMouseEnter()"
-    (mouseleave)="onHudMouseLeave()"
+    (pointerenter)="onHudPointerEnter($event)"
+    (pointerleave)="onHudPointerLeave($event)"
     (click)="stepPrev(); $event.stopPropagation()"
     title="Previous entry (←)"
     aria-label="Previous entry"
@@ -97,8 +99,8 @@
     type="button"
     class="hud-nav-btn hud-nav-next"
     [class.visible]="isHudVisible"
-    (mouseenter)="onHudMouseEnter()"
-    (mouseleave)="onHudMouseLeave()"
+    (pointerenter)="onHudPointerEnter($event)"
+    (pointerleave)="onHudPointerLeave($event)"
     (click)="stepNext(); $event.stopPropagation()"
     title="Next entry (→)"
     aria-label="Next entry"

@@ -625,4 +625,38 @@ describe('AdminUserListComponent — FE-001 regression', () => {
     expect(component.isDeleting).toBeFalse();
     expect(component.selectedUser?.id).toBe('u2');
   });
+
+  it('rejects whitespace-only usernames and trims username while preserving password spaces on create and update', () => {
+    component.createNewUser();
+    component.detailForm.patchValue({
+      username: '   ',
+      password: ' pass 1234 ',
+    });
+    expect(component.detailForm.invalid).toBeTrue();
+    component.onSaveUser();
+    expect(userSpy.createUser).not.toHaveBeenCalled();
+
+    component.detailForm.patchValue({
+      username: '  new.user  ',
+      password: ' pass 1234 ',
+    });
+    userSpy.createUser.and.returnValue(of({ ...localUser, id: 'u9', username: 'new.user' }));
+    component.onSaveUser();
+    expect(userSpy.createUser).toHaveBeenCalledTimes(1);
+    const createdPayload = userSpy.createUser.calls.mostRecent().args[0];
+    expect(createdPayload.username).toBe('new.user');
+    expect(createdPayload.password).toBe(' pass 1234 ');
+
+    component.selectUser(localUser);
+    component.detailForm.patchValue({
+      username: '  renamed.user  ',
+      password: ' new pass ',
+    });
+    userSpy.updateUser.and.returnValue(of({ ...localUser, username: 'renamed.user' }));
+    component.onSaveUser();
+    expect(userSpy.updateUser).toHaveBeenCalledTimes(1);
+    const updatedPayload = userSpy.updateUser.calls.mostRecent().args[1];
+    expect(updatedPayload.username).toBe('renamed.user');
+    expect(updatedPayload.password).toBe(' new pass ');
+  });
 });

@@ -130,6 +130,14 @@
   fill: #ffffff;
 }
 
+:host ::ng-deep .mh-pin-count {
+  fill: #ffffff;
+  font-weight: 700;
+  font-family: inherit;
+  pointer-events: none;
+  user-select: none;
+}
+
 :host ::ng-deep .mh-pin-halo {
   position: absolute;
   bottom: -5px;
@@ -167,7 +175,41 @@
   display: flex;
   flex-direction: column;
   gap: 0.35rem;
-  min-width: 170px;
+  min-width: 200px;
+}
+
+:host ::ng-deep .mh-map-popup-pager {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  padding-bottom: 0.25rem;
+  border-bottom: 1px solid #e2e8f0;
+}
+
+:host ::ng-deep .mh-map-popup-nav {
+  width: 1.75rem;
+  height: 1.5rem;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border: 1px solid #cbd5e1;
+  border-radius: 0.25rem;
+  background: #f8fafc;
+  color: #0f172a;
+  font-size: 1rem;
+  line-height: 1;
+  cursor: pointer;
+}
+
+:host ::ng-deep .mh-map-popup-nav:hover {
+  background: #e2e8f0;
+}
+
+:host ::ng-deep .mh-map-popup-counter {
+  font-size: 0.78rem;
+  font-weight: 600;
+  color: #334155;
 }
 
 :host ::ng-deep .mh-map-popup-thumb {

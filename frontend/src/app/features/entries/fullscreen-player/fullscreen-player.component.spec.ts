@@ -556,13 +556,29 @@ describe('FullscreenPlayerComponent — FE-011/N-D1 media URL regeneration', () 
     expect(component.overlayRows.map((r) => r.label)).toEqual(['Filename', 'Dimensions', 'artist']);
     expect(component.isHudVisible).toBeFalse(); // idle auto-hide fired after 2.5s
 
-    // I key cycles overlay visibility always -> hud -> off -> always
-    component.cycleOverlayVisibility();
-    expect(component.overlayVisibility).toBe('hud');
-    component.cycleOverlayVisibility();
+    // Single click/press hides overlay in 'always' mode and restores it in one press
+    component.toggleOverlayVisibility();
     expect(component.overlayVisibility).toBe('off');
-    component.cycleOverlayVisibility();
+    expect(component.showOverlay).toBeFalse();
+    expect(component.isHudVisible).toBeTrue();
+
+    component.toggleOverlayVisibility();
     expect(component.overlayVisibility).toBe('always');
+    expect(component.showOverlay).toBeTrue();
+
+    // Starting in 'hud' mode with HUD visible: 1st toggle hides, 2nd restores 'hud'
+    component.settings = { ...component.settings, overlayVisibility: 'hud' };
+    component.ngOnInit();
+    expect(component.overlayVisibility).toBe('hud');
+    expect(component.showOverlay).toBeTrue();
+
+    component.toggleOverlayVisibility();
+    expect(component.overlayVisibility).toBe('off');
+    expect(component.showOverlay).toBeFalse();
+
+    component.toggleOverlayVisibility();
+    expect(component.overlayVisibility).toBe('hud');
+    expect(component.showOverlay).toBeTrue();
     discardPeriodicTasks();
   }));
 
@@ -599,8 +615,61 @@ describe('FullscreenPlayerComponent — FE-011/N-D1 media URL regeneration', () 
 
     // Tap background when HUD is hidden -> reveals HUD cleanly.
     (component as unknown as { hud: { isVisible: boolean } }).hud.isVisible = false;
-    component.onBackgroundPointerDown({ clientX: 100, clientY: 100 } as PointerEvent);
+    component.onBackgroundPointerDown({ clientX: 100, clientY: 100, isPrimary: true } as PointerEvent);
     component.onBackgroundTap({ clientX: 100, clientY: 100, target: document.createElement('div') } as unknown as MouseEvent);
     expect(component.isHudVisible).toBeTrue();
   });
+
+  it('handles touch tap, mouse move, sticky touch pointerenter, and video tap properly', fakeAsync(() => {
+    fixture.detectChanges();
+    const wrapper: HTMLElement = component.playerContainer.nativeElement;
+    const hud = fixture.nativeElement.querySelector('.hud-top-right') as HTMLElement;
+
+    // Auto-hide after 2.5s
+    tick(2500);
+    expect(component.isHudVisible).toBeFalse();
+
+    // Simulated mobile touch tap: pointerdown(touch) -> synthetic mousemove -> pointermove(touch) -> click
+    wrapper.dispatchEvent(new PointerEvent('pointerdown', { pointerType: 'touch', clientX: 150, clientY: 200, isPrimary: true, bubbles: true }));
+    wrapper.dispatchEvent(new MouseEvent('mousemove', { clientX: 150, clientY: 200, bubbles: true }));
+    wrapper.dispatchEvent(new PointerEvent('pointermove', { pointerType: 'touch', clientX: 150, clientY: 200, isPrimary: true, bubbles: true }));
+    wrapper.dispatchEvent(new MouseEvent('click', { clientX: 150, clientY: 200, bubbles: true }));
+    expect(component.isHudVisible).toBeTrue();
+
+    // Second touch tap hides HUD again
+    wrapper.dispatchEvent(new PointerEvent('pointerdown', { pointerType: 'touch', clientX: 150, clientY: 200, isPrimary: true, bubbles: true }));
+    wrapper.dispatchEvent(new MouseEvent('mousemove', { clientX: 150, clientY: 200, bubbles: true }));
+    wrapper.dispatchEvent(new PointerEvent('pointermove', { pointerType: 'touch', clientX: 150, clientY: 200, isPrimary: true, bubbles: true }));
+    wrapper.dispatchEvent(new MouseEvent('click', { clientX: 150, clientY: 200, bubbles: true }));
+    expect(component.isHudVisible).toBeFalse();
+
+    // Mouse pointermove reveals hidden HUD
+    wrapper.dispatchEvent(new PointerEvent('pointermove', { pointerType: 'mouse', clientX: 10, clientY: 10, bubbles: true }));
+    expect(component.isHudVisible).toBeTrue();
+
+    // Touch pointerenter on HUD does NOT lock auto-hide
+    hud.dispatchEvent(new PointerEvent('pointerenter', { pointerType: 'touch', bubbles: false }));
+    tick(2500);
+    expect(component.isHudVisible).toBeFalse();
+
+    // Mouse pointerenter on HUD DOES keep HUD visible until pointerleave
+    wrapper.dispatchEvent(new PointerEvent('pointermove', { pointerType: 'mouse', clientX: 10, clientY: 10, bubbles: true }));
+    hud.dispatchEvent(new PointerEvent('pointerenter', { pointerType: 'mouse', bubbles: false }));
+    tick(5000);
+    expect(component.isHudVisible).toBeTrue();
+    hud.dispatchEvent(new PointerEvent('pointerleave', { pointerType: 'mouse', bubbles: false }));
+    tick(2500);
+    expect(component.isHudVisible).toBeFalse();
+
+    // Tapping a <video> reveals hidden HUD and keeps it visible if tapped again
+    const videoEl = document.createElement('video');
+    component.onBackgroundPointerDown({ clientX: 100, clientY: 100, isPrimary: true } as PointerEvent);
+    component.onBackgroundTap({ clientX: 100, clientY: 100, target: videoEl } as unknown as MouseEvent);
+    expect(component.isHudVisible).toBeTrue();
+    component.onBackgroundPointerDown({ clientX: 100, clientY: 100, isPrimary: true } as PointerEvent);
+    component.onBackgroundTap({ clientX: 100, clientY: 100, target: videoEl } as unknown as MouseEvent);
+    expect(component.isHudVisible).toBeTrue();
+
+    discardPeriodicTasks();
+  }));
 });

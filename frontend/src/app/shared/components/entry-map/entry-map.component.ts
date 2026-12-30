@@ -34,6 +34,8 @@ export { buildCoordinateMarkers };
 const WORLD_GEOJSON_URL = 'assets/maps/world-110m.geojson';
 const OSM_TILE_URL = 'https://tile.openstreetmap.org/{z}/{x}/{y}.png';
 const MAX_TILE_ERRORS_BEFORE_OFFLINE = 4;
+const ONLINE_STACK_ZOOM = 17;
+const OFFLINE_STACK_ZOOM = 7;
 
 let cachedWorldGeoJson$: ReturnType<HttpClient['get']> | null = null;
 
@@ -237,6 +239,7 @@ export class EntryMapComponent implements AfterViewInit, OnChanges, OnDestroy {
           this.osmLoadFailed = false;
           this.isOfflineMode = false;
           this.detachOfflineLayer();
+          this.renderMarkers(false);
           this.cdr.markForCheck();
         });
       }
@@ -250,6 +253,7 @@ export class EntryMapComponent implements AfterViewInit, OnChanges, OnDestroy {
           this.osmLoadFailed = true;
           this.isOfflineMode = true;
           this.attachOfflineLayer();
+          this.renderMarkers(false);
           this.cdr.markForCheck();
         });
       }
@@ -280,6 +284,7 @@ export class EntryMapComponent implements AfterViewInit, OnChanges, OnDestroy {
     this.detachOsmLayer();
     this.isOfflineMode = true;
     this.attachOfflineLayer();
+    this.renderMarkers(false);
     this.cdr.markForCheck();
   }
 
@@ -288,6 +293,7 @@ export class EntryMapComponent implements AfterViewInit, OnChanges, OnDestroy {
     this.detachOfflineLayer();
     this.detachOsmLayer();
     this.attachOsmLayer();
+    this.renderMarkers(false);
     this.cdr.markForCheck();
   }
 
@@ -347,11 +353,12 @@ export class EntryMapComponent implements AfterViewInit, OnChanges, OnDestroy {
         data: m,
       }));
 
-      const clusters = clusterMapPoints(points, zoom);
+      const stackZoom = this.isOfflineMode ? OFFLINE_STACK_ZOOM : ONLINE_STACK_ZOOM;
+      const clusters = clusterMapPoints(points, zoom, 56, stackZoom);
       const hasPrimaryFocus = this.focusEntryId !== null || this.markers.some((m) => !!m.primary);
 
       for (const cluster of clusters) {
-        if (cluster.isCluster) {
+        if (cluster.isCluster && !cluster.isStackedPin) {
           const icon = L.divIcon({
             className: 'mh-map-cluster-icon',
             html: `<div class="mh-cluster-badge">${cluster.count}</div>`,
@@ -364,8 +371,47 @@ export class EntryMapComponent implements AfterViewInit, OnChanges, OnDestroy {
               [cluster.bounds.min_lat, cluster.bounds.min_lng],
               [cluster.bounds.max_lat, cluster.bounds.max_lng],
             );
-            map.fitBounds(b.pad(0.2), { maxZoom: Math.min(18, map.getZoom() + 3) });
+            const maxClickZoom = this.isOfflineMode ? OFFLINE_STACK_ZOOM : 18;
+            map.fitBounds(b.pad(0.2), { maxZoom: Math.min(maxClickZoom, map.getZoom() + 3) });
           });
+          marker.addTo(markerLayer);
+        } else if (cluster.isCluster && cluster.isStackedPin) {
+          const items = cluster.points.map((p) => p.data);
+          const primaryIdx = items.findIndex(
+            (i) => !!i.primary || (this.focusEntryId !== null && i.entry.id === this.focusEntryId),
+          );
+          const isPrimary = primaryIdx !== -1;
+          const initialIndex = isPrimary ? primaryIdx : 0;
+          const variant: 'default' | 'primary' | 'sibling' = isPrimary
+            ? 'primary'
+            : hasPrimaryFocus
+              ? 'sibling'
+              : 'default';
+          const iconSize: [number, number] =
+            variant === 'primary' ? [34, 44] : variant === 'sibling' ? [28, 36] : [32, 42];
+          const iconAnchor: [number, number] =
+            variant === 'primary' ? [17, 42] : variant === 'sibling' ? [14, 34] : [16, 40];
+          const popupAnchor: [number, number] =
+            variant === 'primary' ? [0, -40] : variant === 'sibling' ? [0, -32] : [0, -38];
+          const icon = L.divIcon({
+            className: 'mh-map-pin-icon',
+            html: EntryMapComponent.buildTeardropPinHtml(variant, items.length),
+            iconSize,
+            iconAnchor,
+            popupAnchor,
+          });
+          const marker = L.marker([cluster.lat, cluster.lng], {
+            icon,
+            zIndexOffset: isPrimary ? 500 : 0,
+          });
+          marker.on('click', () => {
+            this.ngZone.run(() => this.entrySelected.emit(items[initialIndex].entry));
+          });
+          if (this.enablePopups) {
+            marker.bindPopup(() => this.buildSafePopupElement(items, initialIndex), {
+              maxWidth: 250,
+            });
+          }
           marker.addTo(markerLayer);
         } else {
           const item = cluster.points[0].data;
@@ -397,7 +443,7 @@ export class EntryMapComponent implements AfterViewInit, OnChanges, OnDestroy {
             this.ngZone.run(() => this.entrySelected.emit(item.entry));
           });
           if (this.enablePopups) {
-            marker.bindPopup(() => this.buildSafePopupElement(item), { maxWidth: 240 });
+            marker.bindPopup(() => this.buildSafePopupElement([item], 0), { maxWidth: 250 });
           }
           marker.addTo(markerLayer);
         }
@@ -405,9 +451,18 @@ export class EntryMapComponent implements AfterViewInit, OnChanges, OnDestroy {
     });
   }
 
-  private static buildTeardropPinHtml(variant: 'default' | 'primary' | 'sibling'): string {
+  private static buildTeardropPinHtml(
+    variant: 'default' | 'primary' | 'sibling',
+    count?: number,
+  ): string {
     const halo = variant === 'primary' ? '<span class="mh-pin-halo"></span>' : '';
-    return `<div class="mh-pin-wrap mh-pin-${variant}">${halo}<svg class="mh-pin-svg" viewBox="0 0 28 38" width="100%" height="100%" aria-hidden="true"><path class="mh-pin-body" d="M14 2C7.4 2 2 7.3 2 13.8 2 22.8 14 36 14 36s12-13.2 12-22.2C26 7.3 20.6 2 14 2z"/><circle class="mh-pin-dot" cx="14" cy="14" r="4.8"/></svg></div>`;
+    let inner = '<circle class="mh-pin-dot" cx="14" cy="14" r="4.8"/>';
+    if (count !== undefined) {
+      const label = count > 99 ? '99+' : String(count);
+      const fontSize = label.length >= 3 ? '7.8' : label.length === 2 ? '9.5' : '11.5';
+      inner = `<text class="mh-pin-count" x="14" y="14.5" text-anchor="middle" dominant-baseline="central" font-size="${fontSize}">${label}</text>`;
+    }
+    return `<div class="mh-pin-wrap mh-pin-${variant}">${halo}<svg class="mh-pin-svg" viewBox="0 0 28 38" width="100%" height="100%" aria-hidden="true"><path class="mh-pin-body" d="M14 2C7.4 2 2 7.3 2 13.8 2 22.8 14 36 14 36s12-13.2 12-22.2C26 7.3 20.6 2 14 2z"/>${inner}</svg></div>`;
   }
 
   private fitViewToMarkers(): void {
@@ -431,47 +486,62 @@ export class EntryMapComponent implements AfterViewInit, OnChanges, OnDestroy {
 
   /**
    * Builds popup content purely via DOM APIs (`textContent`) so filenames/metadata
-   * can never inject HTML into Leaflet popups.
+   * can never inject HTML into Leaflet popups. Supports an in-place carousel pager
+   * when multiple co-located or stacked entries are passed.
    */
-  private buildSafePopupElement(item: EntryMapMarkerItem): HTMLElement {
+  private buildSafePopupElement(items: EntryMapMarkerItem[], initialIndex = 0): HTMLElement {
     const container = document.createElement('div');
     container.className = 'mh-map-popup';
+    this.L?.DomEvent.disableClickPropagation(container);
 
-    if (this.dbId && (item.entry.preview_filesize ?? 0) > 0) {
-      const img = document.createElement('img');
-      img.className = 'mh-map-popup-thumb';
-      img.alt = item.entry.filename || `Entry ${item.entry.id}`;
-      img.style.display = 'none';
-      container.appendChild(img);
+    let currentIndex = Math.max(0, Math.min(initialIndex, items.length - 1));
+    let counterEl: HTMLElement | null = null;
 
-      this.clearPopupImageSub();
-      const previewUrl = this.entryService.getEntryPreviewUrl(this.dbId, item.entry.id);
-      this.retainedPopupUrl = previewUrl;
-      this.imageCacheService.retain(previewUrl);
-      this.popupImageSub = this.imageCacheService
-        .getBlobUrl(previewUrl)
-        .subscribe({
-          next: (url) => {
-            img.src = url;
-            img.style.display = 'block';
-          },
-          error: () => {
-            img.remove();
-          },
-        });
+    if (items.length > 1) {
+      const pager = document.createElement('div');
+      pager.className = 'mh-map-popup-pager';
+
+      const prevBtn = document.createElement('button');
+      prevBtn.type = 'button';
+      prevBtn.className = 'mh-map-popup-nav';
+      prevBtn.textContent = '\u2039';
+      prevBtn.setAttribute('aria-label', 'Previous entry');
+
+      counterEl = document.createElement('span');
+      counterEl.className = 'mh-map-popup-counter';
+
+      const nextBtn = document.createElement('button');
+      nextBtn.type = 'button';
+      nextBtn.className = 'mh-map-popup-nav';
+      nextBtn.textContent = '\u203a';
+      nextBtn.setAttribute('aria-label', 'Next entry');
+
+      const step = (delta: number) => (ev: Event) => {
+        ev.stopPropagation();
+        currentIndex = (currentIndex + delta + items.length) % items.length;
+        renderCurrent();
+        this.ngZone.run(() => this.entrySelected.emit(items[currentIndex].entry));
+      };
+      prevBtn.addEventListener('click', step(-1));
+      nextBtn.addEventListener('click', step(1));
+
+      pager.appendChild(prevBtn);
+      pager.appendChild(counterEl);
+      pager.appendChild(nextBtn);
+      container.appendChild(pager);
     }
+
+    const img = document.createElement('img');
+    img.className = 'mh-map-popup-thumb';
+    img.style.display = 'none';
+    container.appendChild(img);
 
     const title = document.createElement('div');
     title.className = 'mh-map-popup-title';
-    title.textContent = item.entry.filename || `Entry #${item.entry.id}`;
     container.appendChild(title);
 
     const meta = document.createElement('div');
     meta.className = 'mh-map-popup-meta';
-    meta.textContent = `${formatEntryMediaType(item.entry)} · ${formatCoordinate({
-      latitude: item.lat,
-      longitude: item.lng,
-    })}`;
     container.appendChild(meta);
 
     const btn = document.createElement('button');
@@ -480,10 +550,47 @@ export class EntryMapComponent implements AfterViewInit, OnChanges, OnDestroy {
     btn.textContent = 'Open Details';
     btn.addEventListener('click', (ev) => {
       ev.stopPropagation();
-      this.ngZone.run(() => this.entryOpenDetails.emit(item.entry));
+      this.ngZone.run(() => this.entryOpenDetails.emit(items[currentIndex].entry));
     });
     container.appendChild(btn);
 
+    const renderCurrent = () => {
+      const item = items[currentIndex];
+      if (counterEl) {
+        counterEl.textContent = `${currentIndex + 1} / ${items.length}`;
+      }
+
+      this.clearPopupImageSub();
+      if (this.dbId && (item.entry.preview_filesize ?? 0) > 0) {
+        img.alt = item.entry.filename || `Entry ${item.entry.id}`;
+        img.style.display = 'none';
+        img.removeAttribute('src');
+        const previewUrl = this.entryService.getEntryPreviewUrl(this.dbId, item.entry.id);
+        this.retainedPopupUrl = previewUrl;
+        this.imageCacheService.retain(previewUrl);
+        this.popupImageSub = this.imageCacheService.getBlobUrl(previewUrl).subscribe({
+          next: (url) => {
+            img.src = url;
+            img.style.display = 'block';
+          },
+          error: () => {
+            img.style.display = 'none';
+            img.removeAttribute('src');
+          },
+        });
+      } else {
+        img.style.display = 'none';
+        img.removeAttribute('src');
+      }
+
+      title.textContent = item.entry.filename || `Entry #${item.entry.id}`;
+      meta.textContent = `${formatEntryMediaType(item.entry)} · ${formatCoordinate({
+        latitude: item.lat,
+        longitude: item.lng,
+      })}`;
+    };
+
+    renderCurrent();
     return container;
   }
 

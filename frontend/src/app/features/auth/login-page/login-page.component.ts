@@ -10,6 +10,7 @@ import { AppInfo } from '../../../core/models';
 import { throwError } from 'rxjs';
 import { catchError, finalize, switchMap } from 'rxjs/operators';
 import { extractHttpErrorMessage } from '../../../shared/utils/http-error';
+import { trimmedRequired } from '../../../shared/utils/validators';
 import { AuthCardComponent } from '../../../shared/components/auth-card/auth-card.component';
 
 @Component({
@@ -37,7 +38,7 @@ export class LoginPageComponent implements OnInit {
     private appInfoService: AppInfoService,
   ) {
     this.loginForm = this.fb.group({
-      username: ['', Validators.required],
+      username: ['', trimmedRequired],
       password: ['', Validators.required],
     });
   }
@@ -96,9 +97,13 @@ export class LoginPageComponent implements OnInit {
     this.notificationService.clearGlobalError();
 
     const { username, password } = this.loginForm.value;
+    const trimmedUsername = (username ?? '').trim();
+    if (trimmedUsername !== username) {
+      this.loginForm.patchValue({ username: trimmedUsername }, { emitEvent: false });
+    }
 
     this.authService
-      .basicAuthLogin(username, password)
+      .basicAuthLogin(trimmedUsername, password)
       .pipe(
         catchError((err: unknown) => {
           if ((err as { status?: number } | null)?.status === 401) {

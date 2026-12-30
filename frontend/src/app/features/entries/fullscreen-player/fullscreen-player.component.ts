@@ -75,6 +75,7 @@ export class FullscreenPlayerComponent implements OnInit, OnDestroy {
   public isPaused = false;
   public overlayVisibility: FullscreenOverlayVisibility = 'always';
   public overlayRows: OverlayFieldEntry[] = [];
+  private lastVisibleOverlayMode: 'always' | 'hud' = 'always';
 
   public readonly zoom = new ImageZoomController();
   public readonly hud: HudAutoHideController;
@@ -143,6 +144,9 @@ export class FullscreenPlayerComponent implements OnInit, OnDestroy {
 
   ngOnInit(): void {
     this.overlayVisibility = this.settings.overlayVisibility ?? 'always';
+    if (this.overlayVisibility !== 'off') {
+      this.lastVisibleOverlayMode = this.overlayVisibility;
+    }
     this.requestNativeFullscreen();
     this.hud.resetIdleTimer();
 
@@ -199,8 +203,7 @@ export class FullscreenPlayerComponent implements OnInit, OnDestroy {
       case 'i':
       case 'I':
         event.preventDefault();
-        this.hud.revealTemporarily();
-        this.cycleOverlayVisibility();
+        this.toggleOverlayVisibility();
         break;
       case '0':
         if (this.zoom.isZoomed) {
@@ -212,21 +215,30 @@ export class FullscreenPlayerComponent implements OnInit, OnDestroy {
     }
   }
 
-  public onPointerActivity(): void {
-    this.hud.revealTemporarily();
+  public onPointerMove(event: PointerEvent): void {
+    if (event.pointerType === 'mouse') {
+      this.hud.revealTemporarily();
+    }
   }
 
-  public onHudMouseEnter(): void {
-    this.hud.onHudMouseEnter();
+  public onHudPointerEnter(event: PointerEvent): void {
+    if (event.pointerType === 'mouse') {
+      this.hud.onHudMouseEnter();
+    }
   }
 
-  public onHudMouseLeave(): void {
-    this.hud.onHudMouseLeave();
+  public onHudPointerLeave(event: PointerEvent): void {
+    if (event.pointerType === 'mouse') {
+      this.hud.onHudMouseLeave();
+    }
   }
 
   private pointerDownPos: { x: number; y: number } | null = null;
 
   public onBackgroundPointerDown(event: PointerEvent): void {
+    if (event.isPrimary === false) {
+      return;
+    }
     this.pointerDownPos = { x: event.clientX, y: event.clientY };
   }
 
@@ -237,22 +249,28 @@ export class FullscreenPlayerComponent implements OnInit, OnDestroy {
         event.clientY - this.pointerDownPos.y,
       );
       this.pointerDownPos = null;
-      if (moved > 6) {
+      if (moved > 12) {
         return;
       }
     }
-    if (
-      event.target instanceof Element &&
-      event.target.closest(
-        '.hud-top-right, .hud-bottom-bar, .hud-nav-btn, .metadata-overlay, button, video, audio, input, select, a',
-      )
-    ) {
-      return;
+    if (event.target instanceof Element) {
+      if (
+        event.target.closest(
+          '.hud-top-right, .hud-bottom-bar, .hud-nav-btn, .metadata-overlay, button, input, select, a',
+        )
+      ) {
+        return;
+      }
+      if (event.target.closest('video, audio')) {
+        this.hud.revealTemporarily();
+        return;
+      }
     }
     this.hud.toggle();
   }
 
   public togglePause(): void {
+    this.hud.revealTemporarily();
     if (this.isManualMode) {
       this.mediaController.togglePlayPause(this.mediaElement?.nativeElement);
       return;
@@ -273,17 +291,21 @@ export class FullscreenPlayerComponent implements OnInit, OnDestroy {
     this.cdr.markForCheck();
   }
 
-  public cycleOverlayVisibility(): void {
-    this.overlayVisibility =
-      this.overlayVisibility === 'always'
-        ? 'hud'
-        : this.overlayVisibility === 'hud'
-          ? 'off'
-          : 'always';
+  public toggleOverlayVisibility(): void {
+    if (this.showOverlay) {
+      if (this.overlayVisibility !== 'off') {
+        this.lastVisibleOverlayMode = this.overlayVisibility;
+      }
+      this.overlayVisibility = 'off';
+    } else {
+      this.overlayVisibility = this.lastVisibleOverlayMode;
+    }
+    this.hud.revealTemporarily();
     this.cdr.markForCheck();
   }
 
   public stepPrev(): void {
+    this.hud.revealTemporarily();
     if (this.isClosing || this.playlist.length === 0) return;
     if (this.currentIndex <= 0 && !this.settings.repeat) return;
     this.clearDelayTimer();
@@ -295,6 +317,7 @@ export class FullscreenPlayerComponent implements OnInit, OnDestroy {
   }
 
   public stepNext(): void {
+    this.hud.revealTemporarily();
     this.playNext(true);
   }
 

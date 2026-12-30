@@ -1,3 +1,11 @@
+# v4.1.1
+
+Improvements:
+
+- trim leading and trailing spaces from usernames on login and user creation/update
+- entries with same coordinates collapse into single teardrop
+- fullscreen buttons on touchscreen reappear
+
 # v4.1
 
 Features:
@@ -9,6 +17,7 @@ Improvements:
 
 - frontend entry detail navigation with arrow keys and left/right buttons
 - improved full screen mode, with options for overlay of properties
+- improve filter/search to allow mixing AND with OR conditions
 
 # v4.0
 

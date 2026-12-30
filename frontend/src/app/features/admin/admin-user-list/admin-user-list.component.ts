@@ -18,6 +18,7 @@ import { UserService } from '../../../core/services/user.service';
 import { ApiKeyTableComponent } from '../api-key-table/api-key-table.component';
 import { PageHeaderComponent } from '../../../shared/components/page-header/page-header.component';
 import { UserDetailFormComponent } from '../user-detail-form/user-detail-form.component';
+import { trimmedRequired } from '../../../shared/utils/validators';
 
 @Component({
   selector: 'app-admin-user-list',
@@ -89,7 +90,7 @@ export class AdminUserListComponent implements OnInit, OnDestroy {
       // edit for such users. The length cap follows the DB contract
       // (AI/Concept/03_00_Database_Static.md: username VARCHAR(64) with
       // CHECK(length(username) <= 64)): longer names die at the DB constraint.
-      username: ['', [Validators.required, Validators.maxLength(64)]],
+      username: ['', [trimmedRequired, Validators.maxLength(64)]],
       password: [''], // Will be required dynamically for new standard users
       is_admin: [false],
       account_type: ['local'],
@@ -471,6 +472,9 @@ export class AdminUserListComponent implements OnInit, OnDestroy {
     this.isSaving = true;
 
     const formData = JSON.parse(JSON.stringify(this.detailForm.getRawValue()));
+    if (typeof formData.username === 'string') {
+      formData.username = formData.username.trim();
+    }
 
     // Bypasses password for service accounts and OIDC accounts or if password wasn't provided for edit
     if (

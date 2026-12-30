@@ -11,6 +11,8 @@ import (
 	"net/http/httptest"
 	"testing"
 
+	"golang.org/x/crypto/bcrypt"
+
 	"mediahub_oss/internal/httpserver/userhandler"
 	"mediahub_oss/internal/httpserver/utils"
 	"mediahub_oss/internal/logging/audit"
@@ -436,6 +438,105 @@ func TestUpdateUser_DuplicateUsernameReturnsConflict(t *testing.T) {
 
 	if rec.Code != http.StatusConflict {
 		t.Fatalf("expected status 409 Conflict for duplicate username in UpdateUser, got %d: %s", rec.Code, rec.Body.String())
+	}
+}
+
+func TestCreateUser_TrimsUsernameAndPreservesPasswordSpaces(t *testing.T) {
+	mockRepo := &mockUserRepo{users: make(map[repo.ULID]repo.User)}
+	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
+	auditor := audit.NewAuditLogger(false, "stdio", logger, mockRepo)
+	handler := userhandler.UserHandler{Logger: logger, Auditor: auditor, Repo: mockRepo}
+
+	rawPassword := " pass with spaces "
+	body, _ := json.Marshal(map[string]any{
+		"username": "  alice  ",
+		"password": rawPassword,
+	})
+	req := httptest.NewRequest(http.MethodPost, "/api/user", bytes.NewReader(body))
+	req = req.WithContext(context.WithValue(req.Context(), utils.UserKey, &repo.User{Username: "admin", IsAdmin: true}))
+	rec := httptest.NewRecorder()
+
+	handler.CreateUser(rec, req)
+
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("expected status 201 Created, got %d: %s", rec.Code, rec.Body.String())
+	}
+
+	var resp userhandler.UserResponse
+	if err := json.NewDecoder(rec.Body).Decode(&resp); err != nil {
+		t.Fatalf("failed to decode response: %v", err)
+	}
+	if resp.Username != "alice" {
+		t.Fatalf("expected trimmed username 'alice', got %q", resp.Username)
+	}
+
+	var created repo.User
+	for _, u := range mockRepo.users {
+		created = u
+		break
+	}
+	if created.Username != "alice" {
+		t.Fatalf("expected stored username 'alice', got %q", created.Username)
+	}
+	if err := bcrypt.CompareHashAndPassword([]byte(created.PasswordHash), []byte(rawPassword)); err != nil {
+		t.Fatalf("expected password spaces to be preserved verbatim, bcrypt check failed: %v", err)
+	}
+}
+
+func TestCreateUser_RejectsWhitespaceOnlyUsername(t *testing.T) {
+	mockRepo := &mockUserRepo{users: make(map[repo.ULID]repo.User)}
+	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
+	auditor := audit.NewAuditLogger(false, "stdio", logger, mockRepo)
+	handler := userhandler.UserHandler{Logger: logger, Auditor: auditor, Repo: mockRepo}
+
+	body := bytes.NewReader([]byte(`{"username":"   ","password":"password123"}`))
+	req := httptest.NewRequest(http.MethodPost, "/api/user", body)
+	req = req.WithContext(context.WithValue(req.Context(), utils.UserKey, &repo.User{Username: "admin", IsAdmin: true}))
+	rec := httptest.NewRecorder()
+
+	handler.CreateUser(rec, req)
+
+	if rec.Code != http.StatusBadRequest {
+		t.Fatalf("expected status 400 Bad Request for whitespace-only username, got %d: %s", rec.Code, rec.Body.String())
+	}
+}
+
+func TestUpdateUser_TrimsUsernameAndRejectsWhitespaceOnly(t *testing.T) {
+	u1ID := ulid.MustParse("01HGFB9Z5W7ABCDEFGHJKMNPQ1")
+	mockRepo := &mockUserRepo{
+		users: map[repo.ULID]repo.User{
+			u1ID: {ID: u1ID, Username: "alice", PasswordHash: "hash1"},
+		},
+	}
+	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
+	auditor := audit.NewAuditLogger(false, "stdio", logger, mockRepo)
+	handler := userhandler.UserHandler{Logger: logger, Auditor: auditor, Repo: mockRepo}
+
+	// Whitespace-only username rejected with 400
+	blankBody, _ := json.Marshal(userhandler.UpdateUserPayload{Username: "   "})
+	blankReq := httptest.NewRequest(http.MethodPatch, "/api/user/"+u1ID.String(), bytes.NewReader(blankBody))
+	blankReq.SetPathValue("user_ulid", u1ID.String())
+	blankReq = blankReq.WithContext(context.WithValue(blankReq.Context(), utils.UserKey, &repo.User{Username: "admin", IsAdmin: true}))
+	blankRec := httptest.NewRecorder()
+
+	handler.UpdateUser(blankRec, blankReq)
+	if blankRec.Code != http.StatusBadRequest {
+		t.Fatalf("expected status 400 Bad Request for whitespace-only username in UpdateUser, got %d: %s", blankRec.Code, blankRec.Body.String())
+	}
+
+	// Leading/trailing spaces trimmed cleanly
+	trimBody, _ := json.Marshal(userhandler.UpdateUserPayload{Username: "  bob  "})
+	trimReq := httptest.NewRequest(http.MethodPatch, "/api/user/"+u1ID.String(), bytes.NewReader(trimBody))
+	trimReq.SetPathValue("user_ulid", u1ID.String())
+	trimReq = trimReq.WithContext(context.WithValue(trimReq.Context(), utils.UserKey, &repo.User{Username: "admin", IsAdmin: true}))
+	trimRec := httptest.NewRecorder()
+
+	handler.UpdateUser(trimRec, trimReq)
+	if trimRec.Code != http.StatusOK {
+		t.Fatalf("expected status 200 OK for trimmed username in UpdateUser, got %d: %s", trimRec.Code, trimRec.Body.String())
+	}
+	if got := mockRepo.users[u1ID].Username; got != "bob" {
+		t.Fatalf("expected stored username 'bob', got %q", got)
 	}
 }
 
