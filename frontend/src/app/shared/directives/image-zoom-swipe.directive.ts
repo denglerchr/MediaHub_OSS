@@ -26,6 +26,7 @@ import { detectHorizontalSwipe } from '../utils/entry-viewer.utils';
 export class ImageZoomSwipeDirective implements OnInit, OnDestroy {
   @Input({ required: true }) zoomController!: ImageZoomController;
   @Input() zoomEnabled = false;
+  @Input() wheelZoomMode: 'always' | 'ctrl' | 'disabled' = 'always';
 
   @Output() zoomChange = new EventEmitter<void>();
   @Output() swipePrev = new EventEmitter<void>();
@@ -59,7 +60,11 @@ export class ImageZoomSwipeDirective implements OnInit, OnDestroy {
     this.ngZone.runOutsideAngular(() => {
       this.unlisteners.push(
         this.renderer.listen(el, 'wheel', (event: WheelEvent) => {
-          if (!this.zoomEnabled) {
+          if (
+            !this.zoomEnabled ||
+            this.wheelZoomMode === 'disabled' ||
+            (this.wheelZoomMode === 'ctrl' && !event.ctrlKey && !event.metaKey)
+          ) {
             return;
           }
           if (this.zoomController.onWheel(event, el)) {

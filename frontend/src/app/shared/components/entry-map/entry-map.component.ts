@@ -348,14 +348,15 @@ export class EntryMapComponent implements AfterViewInit, OnChanges, OnDestroy {
       }));
 
       const clusters = clusterMapPoints(points, zoom);
+      const hasPrimaryFocus = this.focusEntryId !== null || this.markers.some((m) => !!m.primary);
 
       for (const cluster of clusters) {
         if (cluster.isCluster) {
           const icon = L.divIcon({
             className: 'mh-map-cluster-icon',
             html: `<div class="mh-cluster-badge">${cluster.count}</div>`,
-            iconSize: [34, 34],
-            iconAnchor: [17, 17],
+            iconSize: [36, 36],
+            iconAnchor: [18, 18],
           });
           const marker = L.marker([cluster.lat, cluster.lng], { icon });
           marker.on('click', () => {
@@ -370,12 +371,23 @@ export class EntryMapComponent implements AfterViewInit, OnChanges, OnDestroy {
           const item = cluster.points[0].data;
           const isPrimary =
             !!item.primary || (this.focusEntryId !== null && item.entry.id === this.focusEntryId);
-          const pinClass = isPrimary ? 'mh-pin mh-pin-primary' : 'mh-pin mh-pin-secondary';
+          const variant: 'default' | 'primary' | 'sibling' = isPrimary
+            ? 'primary'
+            : hasPrimaryFocus
+              ? 'sibling'
+              : 'default';
+          const iconSize: [number, number] =
+            variant === 'primary' ? [30, 40] : variant === 'sibling' ? [24, 32] : [26, 34];
+          const iconAnchor: [number, number] =
+            variant === 'primary' ? [15, 38] : variant === 'sibling' ? [12, 30] : [13, 32];
+          const popupAnchor: [number, number] =
+            variant === 'primary' ? [0, -36] : variant === 'sibling' ? [0, -28] : [0, -30];
           const icon = L.divIcon({
             className: 'mh-map-pin-icon',
-            html: `<div class="${pinClass}"></div>`,
-            iconSize: isPrimary ? [20, 20] : [14, 14],
-            iconAnchor: isPrimary ? [10, 10] : [7, 7],
+            html: EntryMapComponent.buildTeardropPinHtml(variant),
+            iconSize,
+            iconAnchor,
+            popupAnchor,
           });
           const marker = L.marker([item.lat, item.lng], {
             icon,
@@ -391,6 +403,11 @@ export class EntryMapComponent implements AfterViewInit, OnChanges, OnDestroy {
         }
       }
     });
+  }
+
+  private static buildTeardropPinHtml(variant: 'default' | 'primary' | 'sibling'): string {
+    const halo = variant === 'primary' ? '<span class="mh-pin-halo"></span>' : '';
+    return `<div class="mh-pin-wrap mh-pin-${variant}">${halo}<svg class="mh-pin-svg" viewBox="0 0 28 38" width="100%" height="100%" aria-hidden="true"><path class="mh-pin-body" d="M14 2C7.4 2 2 7.3 2 13.8 2 22.8 14 36 14 36s12-13.2 12-22.2C26 7.3 20.6 2 14 2z"/><circle class="mh-pin-dot" cx="14" cy="14" r="4.8"/></svg></div>`;
   }
 
   private fitViewToMarkers(): void {

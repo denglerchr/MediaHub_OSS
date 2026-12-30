@@ -469,6 +469,17 @@ export class EntryDetailModalComponent implements OnInit, OnDestroy {
           this.onEdit();
         }
         break;
+      case 'Delete':
+        if (
+          this.canDelete &&
+          this.entryForMetadata &&
+          !this.isLoadingFile &&
+          canDeleteEntry(this.entryForMetadata)
+        ) {
+          event.preventDefault();
+          this.onDelete();
+        }
+        break;
       case '0':
         if (this.zoom.isZoomed) {
           event.preventDefault();

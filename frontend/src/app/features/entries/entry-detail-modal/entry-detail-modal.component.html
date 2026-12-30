@@ -5,6 +5,7 @@
       appImageZoomSwipe
       [zoomController]="zoom"
       [zoomEnabled]="mediaKind === 'image'"
+      wheelZoomMode="ctrl"
       (swipePrev)="stepPrev()"
       (swipeNext)="stepNext()"
     >
@@ -276,6 +277,7 @@
           class="btn btn-danger"
           (click)="onDelete()"
           [disabled]="isLoadingFile || !canDeleteEntry(entryForMetadata)"
+          title="Delete Entry (Del)"
         >
           Delete
         </button>

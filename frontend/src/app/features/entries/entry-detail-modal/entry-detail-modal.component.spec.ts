@@ -862,4 +862,38 @@ describe('EntryDetailModalComponent — FE-012/FE-023/FE-024 regressions', () =>
     expect(component.fileUrl).toBeNull();
     expect(component.loadError).toBeTrue();
   }));
+
+  it('triggers onDelete on Delete key only when allowed and not loading', () => {
+    const entry: Entry = { ...makeEntry('image/jpeg'), id: 9, media_type: 'image', status: 'ready' };
+    getEntryMetaSpy.and.returnValue(of(entry));
+    modalService.open(EntryDetailModalComponent.MODAL_ID);
+    selectedEntry$.next(entry);
+    fixture.detectChanges();
+
+    const deleteSpy = spyOn(component, 'onDelete');
+
+    // Allowed and loaded -> triggers onDelete and prevents default
+    component.canDelete = true;
+    component.isLoadingFile = false;
+    const allowedEv = new KeyboardEvent('keydown', { key: 'Delete', cancelable: true });
+    component.onKeydown(allowedEv);
+    expect(allowedEv.defaultPrevented).toBeTrue();
+    expect(deleteSpy).toHaveBeenCalledTimes(1);
+
+    // Disallowed -> ignored
+    deleteSpy.calls.reset();
+    component.canDelete = false;
+    const deniedEv = new KeyboardEvent('keydown', { key: 'Delete', cancelable: true });
+    component.onKeydown(deniedEv);
+    expect(deniedEv.defaultPrevented).toBeFalse();
+    expect(deleteSpy).not.toHaveBeenCalled();
+
+    // Loading -> ignored
+    component.canDelete = true;
+    component.isLoadingFile = true;
+    const loadingEv = new KeyboardEvent('keydown', { key: 'Delete', cancelable: true });
+    component.onKeydown(loadingEv);
+    expect(loadingEv.defaultPrevented).toBeFalse();
+    expect(deleteSpy).not.toHaveBeenCalled();
+  });
 });
