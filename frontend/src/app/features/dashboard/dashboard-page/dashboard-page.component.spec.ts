@@ -10,6 +10,7 @@ import { EntryDetailModalComponent } from '../../entries/entry-detail-modal/entr
 import { EditEntryModalComponent } from '../../entries/edit-entry-modal/edit-entry-modal.component';
 import { ApiKeyModalComponent } from '../../admin/api-key-modal/api-key-modal.component';
 import { FullscreenSettingsModalComponent } from '../../entries/fullscreen-settings-modal/fullscreen-settings-modal.component';
+import { EntryMapModalComponent } from '../../entries/entry-map-modal/entry-map-modal.component';
 
 interface MockChildRoute {
   snapshot: { data: Record<string, unknown> };
@@ -51,6 +52,7 @@ describe('DashboardPageComponent', () => {
             EditEntryModalComponent,
             ApiKeyModalComponent,
             FullscreenSettingsModalComponent,
+            EntryMapModalComponent,
           ],
         },
         add: { schemas: [NO_ERRORS_SCHEMA] },

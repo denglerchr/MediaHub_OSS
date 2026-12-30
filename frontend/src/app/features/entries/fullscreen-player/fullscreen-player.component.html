@@ -1,32 +1,136 @@
-<div #playerContainer class="fullscreen-player-wrapper">
+<div
+  #playerContainer
+  class="fullscreen-player-wrapper"
+  [class.hud-hidden]="!isHudVisible"
+  (mousemove)="onPointerActivity()"
+  (pointerdown)="onBackgroundPointerDown($event)"
+  (click)="onBackgroundTap($event)"
+>
   <div *ngIf="isLoading" class="loading-overlay">
     <div class="spinner"></div>
     <p>Loading presentation...</p>
   </div>
 
-  <button class="exit-btn" (click)="closePlayer()" title="Exit Presentation (Esc)">
-    <svg
-      xmlns="http://www.w3.org/2000/svg"
-      width="2em"
-      height="2em"
-      viewBox="0 0 24 24"
-      fill="none"
-      stroke="currentColor"
-      stroke-width="2"
-      stroke-linecap="round"
-      stroke-linejoin="round"
+  <!-- Top-left configurable metadata overlay (pointer-events: none) -->
+  <div *ngIf="!isLoading && showOverlay" class="metadata-overlay">
+    <div *ngFor="let row of overlayRows" class="metadata-overlay-row">
+      <span class="metadata-overlay-label">{{ row.label }}:</span>
+      <span class="metadata-overlay-value">{{ row.value }}</span>
+    </div>
+  </div>
+
+  <!-- Top-right HUD controls -->
+  <div
+    class="hud-top-right"
+    [class.visible]="isHudVisible"
+    (mouseenter)="onHudMouseEnter()"
+    (mouseleave)="onHudMouseLeave()"
+    (click)="$event.stopPropagation()"
+  >
+    <span *ngIf="positionLabel" class="hud-pill">{{ positionLabel }}</span>
+    <span *ngIf="!isManualMode && isPaused" class="hud-pill hud-paused">Paused</span>
+
+    <button
+      *ngIf="!isManualMode"
+      type="button"
+      class="hud-btn"
+      (click)="togglePause()"
+      [title]="isPaused ? 'Resume Slideshow (Space)' : 'Pause Slideshow (Space)'"
+      [attr.aria-label]="isPaused ? 'Resume Slideshow' : 'Pause Slideshow'"
     >
-      <line x1="18" y1="6" x2="6" y2="18"></line>
-      <line x1="6" y1="6" x2="18" y2="18"></line>
-    </svg>
+      <span *ngIf="isPaused">&#9654;</span>
+      <span *ngIf="!isPaused">&#10074;&#10074;</span>
+    </button>
+
+    <button
+      *ngIf="overlayRows.length > 0"
+      type="button"
+      class="hud-btn"
+      (click)="cycleOverlayVisibility()"
+      [title]="'Overlay: ' + overlayVisibility + ' (I)'"
+      aria-label="Toggle metadata overlay"
+    >
+      I
+    </button>
+
+    <button
+      type="button"
+      class="hud-btn exit-btn"
+      (click)="closePlayer()"
+      title="Exit Presentation (Esc / F)"
+      aria-label="Exit Presentation"
+    >
+      <svg
+        xmlns="http://www.w3.org/2000/svg"
+        width="1.35em"
+        height="1.35em"
+        viewBox="0 0 24 24"
+        fill="none"
+        stroke="currentColor"
+        stroke-width="2"
+        stroke-linecap="round"
+        stroke-linejoin="round"
+      >
+        <line x1="18" y1="6" x2="6" y2="18"></line>
+        <line x1="6" y1="6" x2="18" y2="18"></line>
+      </svg>
+    </button>
+  </div>
+
+  <!-- Left/Right navigation arrows -->
+  <button
+    *ngIf="canNavigate"
+    type="button"
+    class="hud-nav-btn hud-nav-prev"
+    [class.visible]="isHudVisible"
+    (mouseenter)="onHudMouseEnter()"
+    (mouseleave)="onHudMouseLeave()"
+    (click)="stepPrev(); $event.stopPropagation()"
+    title="Previous entry (←)"
+    aria-label="Previous entry"
+  >
+    &#8249;
   </button>
 
-  <div *ngIf="!isLoading && currentEntry" class="media-container" [ngSwitch]="currentMediaType">
+  <button
+    *ngIf="canNavigate"
+    type="button"
+    class="hud-nav-btn hud-nav-next"
+    [class.visible]="isHudVisible"
+    (mouseenter)="onHudMouseEnter()"
+    (mouseleave)="onHudMouseLeave()"
+    (click)="stepNext(); $event.stopPropagation()"
+    title="Next entry (→)"
+    aria-label="Next entry"
+  >
+    &#8250;
+  </button>
+
+  <!-- Compact transition spinner kept above outgoing media -->
+  <div *ngIf="!isLoading && isTransitioning && displayedEntry" class="transition-spinner-badge">
+    <div class="spinner spinner-sm"></div>
+  </div>
+
+  <div
+    #mediaContainer
+    *ngIf="!isLoading && displayedEntry"
+    class="media-container"
+    appImageZoomSwipe
+    [zoomController]="zoom"
+    [zoomEnabled]="currentMediaType === 'image'"
+    (zoomChange)="onZoomChange()"
+    (swipePrev)="stepPrev()"
+    (swipeNext)="stepNext()"
+    [ngSwitch]="currentMediaType"
+  >
     <ng-container *ngSwitchCase="'image'">
       <img
-        *ngIf="mediaUrl; else unavailable"
+        *ngIf="mediaUrl && !mediaError; else unavailable"
         [src]="mediaUrl"
         class="media-element"
+        [style.transform]="zoom.transformStyle"
+        [class.is-interacting]="zoom.isPanning"
+        draggable="false"
         alt="Fullscreen Image"
         (error)="onMediaError()"
       />
@@ -34,11 +138,11 @@
 
     <ng-container *ngSwitchCase="'video'">
       <video
-        *ngIf="mediaUrl; else unavailable"
+        *ngIf="mediaUrl && !mediaError; else unavailable"
         #mediaElement
         [src]="mediaUrl"
         class="media-element"
-        autoplay
+        [autoplay]="isManualMode || !isPaused"
         controls
         (ended)="onMediaEnded()"
         (loadedmetadata)="onMediaLoadedMetadata()"
@@ -49,29 +153,38 @@
     <ng-container *ngSwitchCase="'audio'">
       <div class="audio-wrapper">
         <div class="audio-visualizer-placeholder">
-          <svg
-            xmlns="http://www.w3.org/2000/svg"
-            width="6em"
-            height="6em"
-            viewBox="0 0 24 24"
-            fill="none"
-            stroke="currentColor"
-            stroke-width="2"
-            stroke-linecap="round"
-            stroke-linejoin="round"
-            class="audio-icon"
-          >
-            <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"></polygon>
-            <path d="M19.07 4.93a10 10 0 0 1 0 14.14M15.54 8.46a5 5 0 0 1 0 7.07"></path>
-          </svg>
-          <p class="audio-title">{{ currentEntry.filename || 'Audio Track' }}</p>
+          <img
+            *ngIf="hasAudioPreview; else defaultAudioIcon"
+            [secureSrc]="displayedPreviewUrl"
+            (imageError)="onAudioPreviewError()"
+            class="audio-cover-art"
+            [alt]="displayedEntry.filename || 'Audio cover'"
+          />
+          <ng-template #defaultAudioIcon>
+            <svg
+              xmlns="http://www.w3.org/2000/svg"
+              width="6em"
+              height="6em"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="2"
+              stroke-linecap="round"
+              stroke-linejoin="round"
+              class="audio-icon"
+            >
+              <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"></polygon>
+              <path d="M19.07 4.93a10 10 0 0 1 0 14.14M15.54 8.46a5 5 0 0 1 0 7.07"></path>
+            </svg>
+          </ng-template>
+          <p class="audio-title">{{ displayedEntry.filename || 'Audio Track' }}</p>
         </div>
 
         <audio
-          *ngIf="mediaUrl; else unavailable"
+          *ngIf="mediaUrl && !mediaError; else unavailable"
           #mediaElement
           [src]="mediaUrl"
-          autoplay
+          [autoplay]="isManualMode || !isPaused"
           controls
           (ended)="onMediaEnded()"
           (loadedmetadata)="onMediaLoadedMetadata()"
@@ -88,8 +201,12 @@
     </ng-container>
   </div>
 
-  <div *ngIf="!isLoading && !currentEntry" class="fallback-wrapper">
+  <div *ngIf="!isLoading && !displayedEntry && !currentEntry" class="fallback-wrapper">
     <p>No ready media entries available.</p>
+  </div>
+
+  <div *ngIf="zoom.isZoomed" class="zoom-hint-badge">
+    {{ zoom.scale | number: '1.0-1' }}&times; &middot; Press 0 to reset
   </div>
 
   <ng-template #unavailable>

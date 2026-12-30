@@ -44,6 +44,7 @@ export class ApiKeyModalComponent implements OnInit, OnDestroy {
   public tokenCopied = false;
 
   private initialExpiryString = '';
+  private initialExpiryMs: number | null = null;
   private isOpen = false;
   private isDestroyed = false;
   private readonly destroyRef = inject(DestroyRef);
@@ -146,6 +147,7 @@ export class ApiKeyModalComponent implements OnInit, OnDestroy {
     this.isTokenSavedConfirmed = false;
     this.tokenCopied = false;
     this.initialExpiryString = '';
+    this.initialExpiryMs = null;
 
     this.keyForm.reset({
       name: '',
@@ -161,6 +163,7 @@ export class ApiKeyModalComponent implements OnInit, OnDestroy {
       const key: ApiKey = data.apiKey;
       const expiryString = key.expires_at ? toDatetimeLocal(key.expires_at, 'minutes') : '';
       this.initialExpiryString = expiryString;
+      this.initialExpiryMs = key.expires_at ?? null;
 
       this.keyForm.patchValue({
         name: key.name,
@@ -232,16 +235,21 @@ export class ApiKeyModalComponent implements OnInit, OnDestroy {
 
     const formVal = this.keyForm.getRawValue();
 
-    // Process expires_at to ms timestamp if set; never allow NaN to serialize to null.
+    // Process expires_at to ms timestamp if set; preserve exact original ms when untouched in edit mode.
     let expiresAtMs: number | null = null;
-    if (formVal.expires_at && String(formVal.expires_at).trim() !== '') {
-      const parsedMs = parseDatetimeLocalToMs(String(formVal.expires_at));
-      if (parsedMs === null) {
-        this.keyForm.get('expires_at')?.setErrors({ invalidDate: true });
-        this.keyForm.markAllAsTouched();
-        return;
+    const rawExpiry = formVal.expires_at ? String(formVal.expires_at).trim() : '';
+    if (rawExpiry !== '') {
+      if (this.isEditMode && rawExpiry === this.initialExpiryString && this.initialExpiryMs !== null) {
+        expiresAtMs = this.initialExpiryMs;
+      } else {
+        const parsedMs = parseDatetimeLocalToMs(rawExpiry);
+        if (parsedMs === null) {
+          this.keyForm.get('expires_at')?.setErrors({ invalidDate: true });
+          this.keyForm.markAllAsTouched();
+          return;
+        }
+        expiresAtMs = parsedMs;
       }
-      expiresAtMs = parsedMs;
     }
 
     this.isLoading = true;

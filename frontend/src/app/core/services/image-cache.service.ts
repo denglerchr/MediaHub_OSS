@@ -88,11 +88,11 @@ export class ImageCacheService implements OnDestroy {
               httpSub = null;
               const current = this.cache.get(url);
               if (current !== stream$ && current !== undefined) {
-                // A newer request already owns this cache slot; discard stale blob cleanly.
+                // A newer request already owns this cache slot; discard stale blob and forward waiters.
                 this.revokeBlobUrl(blobUrl);
                 const snapshot = Array.from(observers);
                 observers.clear();
-                snapshot.forEach((o) => o.complete());
+                snapshot.forEach((o) => current.subscribe(o));
                 return;
               }
               if (current !== stream$) {
@@ -101,10 +101,7 @@ export class ImageCacheService implements OnDestroy {
                   this.revokeBlobUrl(blobUrl);
                   const snapshot = Array.from(observers);
                   observers.clear();
-                  snapshot.forEach((o) => {
-                    o.next(blobUrl);
-                    o.complete();
-                  });
+                  snapshot.forEach((o) => o.complete());
                   return;
                 }
                 this.evictedWhileInUse.add(url);

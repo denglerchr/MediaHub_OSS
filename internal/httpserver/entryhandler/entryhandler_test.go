@@ -592,4 +592,31 @@ func TestQueryAndSearchEntries_MediaTypeFiltering(t *testing.T) {
 	if len(gotSearch) != 1 || gotSearch[0].MediaType != "audio" || gotSearch[0].MediaFields.Channels != 2 {
 		t.Fatalf("unexpected SearchEntries response: %+v", gotSearch)
 	}
+
+	// 4. POST .../entries/search with nested OR inside AND
+	nestedBody := `{"filter":{"operator":"and","conditions":[{"field":"status","operator":"=","value":"ready"}],"groups":[{"operator":"or","conditions":[{"field":"media_type","operator":"=","value":"image"},{"field":"media_type","operator":"=","value":"video"}]}]},"pagination":{"limit":10}}`
+	reqNested := httptest.NewRequest(http.MethodPost, "/api/database/"+db.ID.String()+"/entries/search", strings.NewReader(nestedBody)).WithContext(userCtx)
+	reqNested.Header.Set("Content-Type", "application/json")
+	reqNested.SetPathValue("database_id", db.ID.String())
+	recNested := httptest.NewRecorder()
+	handler.SearchEntries(recNested, reqNested)
+	if recNested.Code != http.StatusOK {
+		t.Fatalf("expected 200 OK for nested search, got %d: %s", recNested.Code, recNested.Body.String())
+	}
+	var gotNested []entryhandler.EntryResponse
+	_ = json.NewDecoder(recNested.Body).Decode(&gotNested)
+	if len(gotNested) != 2 {
+		t.Fatalf("expected 2 entries for nested search, got %d: %+v", len(gotNested), gotNested)
+	}
+
+	// 5. POST .../entries/search with empty nested group -> 400 Bad Request
+	badNestedBody := `{"filter":{"operator":"and","groups":[{"operator":"or"}]},"pagination":{"limit":10}}`
+	reqBad := httptest.NewRequest(http.MethodPost, "/api/database/"+db.ID.String()+"/entries/search", strings.NewReader(badNestedBody)).WithContext(userCtx)
+	reqBad.Header.Set("Content-Type", "application/json")
+	reqBad.SetPathValue("database_id", db.ID.String())
+	recBad := httptest.NewRecorder()
+	handler.SearchEntries(recBad, reqBad)
+	if recBad.Code != http.StatusBadRequest {
+		t.Fatalf("expected 400 for empty nested group, got %d: %s", recBad.Code, recBad.Body.String())
+	}
 }

@@ -20,3 +20,32 @@
   background: transparent;
   padding-bottom: 0;
 }
+
+.sticky-header-align-top {
+  align-items: flex-start;
+  gap: 0.75rem;
+}
+
+.sticky-header-align-top .page-header-left {
+  order: 1;
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: 2.35rem;
+}
+
+.sticky-header-align-top .shortened-title {
+  max-width: 100%;
+}
+
+@media (max-width: 768px) {
+  .sticky-header-align-top {
+    flex-wrap: wrap;
+    row-gap: 0.6rem;
+    column-gap: 0.5rem;
+  }
+
+  .sticky-header-align-top .page-header-left {
+    flex: 1 1 0%;
+    min-height: 2.15rem;
+  }
+}

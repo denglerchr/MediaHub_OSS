@@ -24,32 +24,36 @@ import {
 } from '@angular/forms';
 import { Subject } from 'rxjs';
 import { takeUntil } from 'rxjs/operators';
-import { SearchFilter, SearchCondition, CustomFieldType } from '../../../core/models';
+import { SearchFilter, SearchCondition } from '../../../core/models';
 import { EntryStatus, MediaType } from '../../../core/models/enums';
 import { DatetimeDefaultDirective } from '../../../shared/directives/datetime-default.directive';
 import { coordinateBoxValidator, sanitizeCoordinateBox } from '../../../shared/utils/coordinates';
 import { CUSTOM_FIELD_INTEGER_PATTERN } from '../../../shared/utils/custom-fields';
-import { parseDatetimeLocalToMs } from '../../../shared/utils/datetime';
 import { MEDIA_TYPE_OPTIONS } from '../../../shared/utils/entry-domain';
+import {
+  AvailableFilter,
+  DEFAULT_SORT_OPTIONS,
+  EMPTY_FILTER_STATE,
+  FilterChipDescriptor,
+  SerializedCustomFilterRow,
+  SerializedFilterState,
+  TimestampSortField,
+  compileFilterState,
+  isTimestampSortField,
+} from './entry-query.utils';
+
+export type { AvailableFilter, FilterChipDescriptor, SerializedFilterState };
 
 export interface FilterChangedEvent {
   filter: SearchFilter | undefined;
+  conditions: SearchCondition[];
   limit: number;
+  sortField: TimestampSortField;
+  sortDirection: 'asc' | 'desc';
+  state: SerializedFilterState;
+  chips: FilterChipDescriptor[];
 }
 
-export interface AvailableFilter {
-  name: string;
-  type: CustomFieldType | 'STATUS' | 'MEDIA_TYPE';
-}
-
-/**
- * FE-027/FE-033: precomputed per-row state. The template used to call
- * `getSelectedFieldType(i)` three times per row per change-detection cycle (each a
- * linear scan over availableFilters) and `activeFiltersCount` was a getter
- * recomputed per cycle — both are now maintained on value changes instead.
- * `destroy$` scopes the row's `field.valueChanges` subscription so a removed row
- * (FE-033) does not leak until component destruction.
- */
 interface FilterRowMeta {
   fieldType: string | null;
   operators: string[];
@@ -66,17 +70,21 @@ interface FilterRowMeta {
 })
 export class EntryFilterComponent implements OnInit, OnChanges, OnDestroy {
   @Input() availableFilters: AvailableFilter[] = [];
+  @Input() filterState: SerializedFilterState = EMPTY_FILTER_STATE;
+  @Input() sortField: TimestampSortField = 'timestamp';
+  @Input() sortDirection: 'asc' | 'desc' = 'desc';
+  @Input() sortFieldOptions: ReadonlyArray<{ value: TimestampSortField; label: string }> =
+    DEFAULT_SORT_OPTIONS;
+  @Input() isCollapsed = true;
   @Input() isLoading = false;
+  @Input() defaultLimit = 200;
 
   @Output() filterApplied = new EventEmitter<FilterChangedEvent>();
   @Output() activeFiltersCountChange = new EventEmitter<number>();
+  @Output() isCollapsedChange = new EventEmitter<boolean>();
 
   public filterForm: FormGroup;
-  public isCollapsed = true;
-
-  // FE-027: precomputed per-row state (kept in sync with the customFilters FormArray).
   public filterRows: FilterRowMeta[] = [];
-  // FE-027: precomputed active-filter count (was a per-cycle getter).
   public activeFiltersCount = 0;
 
   public readonly MediaType = MediaType;
@@ -123,27 +131,65 @@ export class EntryFilterComponent implements OnInit, OnChanges, OnDestroy {
       ],
       tstart: [''],
       tend: [''],
+      sortField: ['timestamp'],
+      sortDirection: ['desc'],
       customFilters: this.fb.array([]),
     });
   }
 
   ngOnInit(): void {
-    // Automatically re-evaluate the active filters count if the form changes
     this.filterForm.valueChanges.pipe(takeUntilDestroyed(this.destroyRef)).subscribe(() => {
       this.recomputeActiveFilters();
       this.cdr.markForCheck();
     });
   }
 
+  ngOnChanges(changes: SimpleChanges): void {
+    if (changes['defaultLimit'] && changes['defaultLimit'].currentValue) {
+      const lim = Number(changes['defaultLimit'].currentValue);
+      if (Number.isFinite(lim) && lim >= 1 && lim <= 999) {
+        this.filterForm.get('limitPerPage')?.setValue(Math.trunc(lim), { emitEvent: false });
+      }
+    }
+    if (changes['filterState'] || (changes['availableFilters'] && !changes['availableFilters'].firstChange)) {
+      this.inOnChanges = true;
+      try {
+        this.syncFormFromState(this.filterState ?? EMPTY_FILTER_STATE);
+        this.cdr.markForCheck();
+      } finally {
+        this.inOnChanges = false;
+      }
+    }
+    if (changes['sortField'] || changes['sortDirection']) {
+      this.inOnChanges = true;
+      try {
+        this.filterForm.patchValue(
+          {
+            sortField: this.sortField ?? 'timestamp',
+            sortDirection: this.sortDirection ?? 'desc',
+          },
+          { emitEvent: false },
+        );
+        this.recomputeActiveFilters();
+        this.cdr.markForCheck();
+      } finally {
+        this.inOnChanges = false;
+      }
+    }
+  }
+
+  public toggleSortDirection(): void {
+    const ctrl = this.filterForm.get('sortDirection');
+    if (!ctrl) return;
+    ctrl.setValue(ctrl.value === 'desc' ? 'asc' : 'desc');
+  }
+
   toggleCollapse(): void {
     this.isCollapsed = !this.isCollapsed;
+    this.isCollapsedChange.emit(this.isCollapsed);
     this.cdr.markForCheck();
   }
 
-  /**
-   * FE-027: how many filter conditions are actively set. Recomputed on every form
-   * change instead of being derived per change-detection cycle.
-   */
   private recomputeActiveFilters(): void {
     let count = 0;
     const formValue = this.filterForm.value;
@@ -151,15 +197,16 @@ export class EntryFilterComponent implements OnInit, OnChanges, OnDestroy {
     if (formValue.mediaTypeFilter) count++;
     if (formValue.tstart) count++;
     if (formValue.tend) count++;
+    if (
+      (formValue.sortField || 'timestamp') !== 'timestamp' ||
+      (formValue.sortDirection || 'desc') !== 'desc'
+    ) {
+      count++;
+    }
 
     formValue.customFilters.forEach((filter: { field?: string; value?: unknown }) => {
-      // Only count custom filters that actually have a field and a value selected
       if (filter.field && filter.value !== null && filter.value !== undefined) {
-        if (
-          typeof filter.value === 'object' &&
-          filter.value !== null &&
-          'min_lat' in filter.value
-        ) {
+        if (typeof filter.value === 'object' && 'min_lat' in filter.value) {
           if (sanitizeCoordinateBox(filter.value) !== null) {
             count++;
           }
@@ -183,31 +230,17 @@ export class EntryFilterComponent implements OnInit, OnChanges, OnDestroy {
     }
   }
 
-  ngOnChanges(changes: SimpleChanges): void {
-    if (changes['availableFilters'] && !changes['availableFilters'].firstChange) {
-      this.inOnChanges = true;
-      try {
-        this.clearAllFilters();
-        this.isCollapsed = true;
-        this.cdr.markForCheck();
-      } finally {
-        this.inOnChanges = false;
-      }
-    }
-  }
-
   get customFilters(): FormArray {
     return this.filterForm.get('customFilters') as FormArray;
   }
 
-  addCustomFilter(): void {
+  addCustomFilter(expand = true): void {
     const newGroup: FormGroup = this.fb.group({
       field: ['', Validators.required],
       operator: ['='],
       value: this.fb.control<unknown>('', Validators.required),
     });
 
-    // FE-033: per-row teardown scope — completed in removeCustomFilter/clearAllFilters.
     const meta: FilterRowMeta = {
       fieldType: null,
       operators: ['=', '!='],
@@ -220,65 +253,61 @@ export class EntryFilterComponent implements OnInit, OnChanges, OnDestroy {
       .subscribe(() => {
         const index = this.customFilters.controls.indexOf(newGroup);
         if (index === -1) return;
-        const rowMeta = this.filterRows[index];
-
-        const fieldType = this.getSelectedFieldTypeForGroup(newGroup);
-        rowMeta.fieldType = fieldType;
-        rowMeta.operators = this.getOperatorsForFieldType(fieldType);
-
-        const defaultOp = rowMeta.operators[0] || '=';
-        newGroup.get('operator')?.setValue(defaultOp);
-
-        if (fieldType === 'COORDINATE') {
-          newGroup.setControl(
-            'value',
-            this.fb.group(
-              {
-                min_lat: [''],
-                max_lat: [''],
-                min_lng: [''],
-                max_lng: [''],
-              },
-              { validators: [coordinateBoxValidator] },
-            ),
-          );
-        } else {
-          const validators =
-            fieldType === 'INTEGER'
-              ? [Validators.required, Validators.pattern(CUSTOM_FIELD_INTEGER_PATTERN)]
-              : [Validators.required];
-          let defaultValue = '';
-          if (fieldType === 'BOOLEAN') {
-            defaultValue = 'true';
-          } else if (fieldType === 'STATUS') {
-            defaultValue = EntryStatus.Ready;
-          } else if (fieldType === 'MEDIA_TYPE') {
-            defaultValue = MediaType.Image;
-          }
-          const existingValueControl = newGroup.get('value');
-          if (existingValueControl instanceof FormGroup) {
-            newGroup.setControl('value', this.fb.control<unknown>(defaultValue, validators));
-          } else {
-            existingValueControl?.setValidators(validators);
-            existingValueControl?.setValue(defaultValue);
-            existingValueControl?.updateValueAndValidity();
-          }
-        }
+        this.configureRowForField(newGroup, this.filterRows[index]);
       });
 
     this.customFilters.push(newGroup);
     this.filterRows.push(meta);
 
-    // Automatically expand the panel if a user clicks "+ Add Filter" programmatically
-    // or if a filter is added via another method
-    if (this.isCollapsed) {
+    if (expand && this.isCollapsed) {
       this.isCollapsed = false;
+      this.isCollapsedChange.emit(false);
+    }
+  }
+
+  private configureRowForField(group: FormGroup, rowMeta: FilterRowMeta): void {
+    const fieldType = this.getSelectedFieldTypeForGroup(group);
+    rowMeta.fieldType = fieldType;
+    rowMeta.operators = this.getOperatorsForFieldType(fieldType);
+    group.get('operator')?.setValue(rowMeta.operators[0] || '=', { emitEvent: false });
+
+    if (fieldType === 'COORDINATE') {
+      group.setControl(
+        'value',
+        this.fb.group(
+          { min_lat: [''], max_lat: [''], min_lng: [''], max_lng: [''] },
+          { validators: [coordinateBoxValidator] },
+        ),
+        { emitEvent: false },
+      );
+      return;
+    }
+
+    const validators =
+      fieldType === 'INTEGER'
+        ? [Validators.required, Validators.pattern(CUSTOM_FIELD_INTEGER_PATTERN)]
+        : [Validators.required];
+    let defaultValue = '';
+    if (fieldType === 'BOOLEAN') {
+      defaultValue = 'true';
+    } else if (fieldType === 'STATUS') {
+      defaultValue = EntryStatus.Ready;
+    } else if (fieldType === 'MEDIA_TYPE') {
+      defaultValue = MediaType.Image;
+    }
+    const existingValueControl = group.get('value');
+    if (existingValueControl instanceof FormGroup) {
+      group.setControl('value', this.fb.control<unknown>(defaultValue, validators), {
+        emitEvent: false,
+      });
+    } else {
+      existingValueControl?.setValidators(validators);
+      existingValueControl?.setValue(defaultValue, { emitEvent: false });
+      existingValueControl?.updateValueAndValidity({ emitEvent: false });
     }
   }
 
   removeCustomFilter(index: number): void {
-    // FE-033: the removed row's `field.valueChanges` subscription must die with the
-    // row — it used to leak until component destruction.
     const meta = this.filterRows[index];
     if (meta) {
       meta.destroy$.next();
@@ -290,15 +319,45 @@ export class EntryFilterComponent implements OnInit, OnChanges, OnDestroy {
     this.cdr.markForCheck();
   }
 
-  /** Drops every filter row (and its subscription) plus the time range. */
-  private clearAllFilters(): void {
+  private clearCustomFilterRows(): void {
     this.filterRows.forEach((meta) => {
       meta.destroy$.next();
       meta.destroy$.complete();
     });
     this.filterRows = [];
-    this.customFilters.clear();
-    this.filterForm.patchValue({ mediaTypeFilter: '', limitPerPage: 200, tstart: '', tend: '' });
+    this.customFilters.clear({ emitEvent: false });
+  }
+
+  private syncFormFromState(state: SerializedFilterState): void {
+    this.clearCustomFilterRows();
+    this.filterForm.patchValue(
+      {
+        mediaTypeFilter: state.mediaTypeFilter ?? '',
+        tstart: state.tstart ?? '',
+        tend: state.tend ?? '',
+        limitPerPage: this.defaultLimit || 200,
+      },
+      { emitEvent: false },
+    );
+
+    for (const row of state.customFilters ?? []) {
+      if (!row?.field) {
+        continue;
+      }
+      this.addCustomFilter(false);
+      const idx = this.customFilters.length - 1;
+      const group = this.customFilters.at(idx) as FormGroup;
+      group.get('field')?.setValue(row.field, { emitEvent: false });
+      this.configureRowForField(group, this.filterRows[idx]);
+      const normalizedOp = row.operator === 'LIKE' ? 'ILIKE' : row.operator;
+      if (normalizedOp && this.filterRows[idx]?.operators.includes(normalizedOp)) {
+        group.get('operator')?.setValue(normalizedOp, { emitEvent: false });
+      }
+      if (row.value !== undefined && row.value !== null) {
+        group.get('value')?.setValue(row.value, { emitEvent: false });
+      }
+    }
+
     this.recomputeActiveFilters();
   }
 
@@ -308,90 +367,35 @@ export class EntryFilterComponent implements OnInit, OnChanges, OnDestroy {
       return;
     }
 
-    const event = this.buildFilterEvent();
-    this.filterApplied.emit(event);
+    this.filterApplied.emit(this.buildFilterEvent());
 
-    // Auto-collapse on mobile after applying to get the filter out of the way of the results
     if (window.innerWidth < 768) {
       this.isCollapsed = true;
+      this.isCollapsedChange.emit(true);
     }
   }
 
   private buildFilterEvent(): FilterChangedEvent {
     const formValue = this.filterForm.value;
-    const conditions: SearchCondition[] = [];
-
-    // 1. Media Type & Time Filters
-    if (formValue.mediaTypeFilter) {
-      conditions.push({ field: 'media_type', operator: '=', value: formValue.mediaTypeFilter });
-    }
-    if (formValue.tstart) {
-      const tstartUnix = parseDatetimeLocalToMs(formValue.tstart);
-      if (tstartUnix !== null) {
-        conditions.push({ field: 'timestamp', operator: '>=', value: tstartUnix });
-      }
-    }
-    if (formValue.tend) {
-      const tendUnix = parseDatetimeLocalToMs(formValue.tend, { endOfMinute: true });
-      if (tendUnix !== null) {
-        conditions.push({ field: 'timestamp', operator: '<=', value: tendUnix });
-      }
-    }
-
-    // 2. Custom Filters
-    formValue.customFilters.forEach(
-      (filter: { field?: string; operator: string; value?: unknown }) => {
-        if (filter.field && filter.value !== null && filter.value !== undefined) {
-          const fieldDefinition = this.availableFilters.find((f) => f.name === filter.field);
-          let filterValue: unknown = filter.value;
-
-          if (fieldDefinition) {
-            if (fieldDefinition.type === 'COORDINATE' && filter.operator === 'in_box') {
-              filterValue = sanitizeCoordinateBox(filterValue);
-            } else {
-              filterValue = String(filterValue).trim();
-              if (filterValue === '') {
-                filterValue = null;
-              } else if (fieldDefinition.type === 'INTEGER' || fieldDefinition.type === 'REAL') {
-                const num = Number(filterValue);
-                if (!isNaN(num)) {
-                  filterValue = num;
-                }
-              } else if (fieldDefinition.type === 'BOOLEAN') {
-                const lowerVal = String(filterValue).toLowerCase();
-                if (lowerVal === 'true' || lowerVal === '1') {
-                  filterValue = true;
-                } else if (lowerVal === 'false' || lowerVal === '0') {
-                  filterValue = false;
-                }
-              } else if (fieldDefinition.type === 'TEXT' && filter.operator === 'LIKE') {
-                filterValue = `%${filterValue}%`;
-              }
-            }
-          }
-
-          if (filterValue !== null) {
-            conditions.push({
-              field: filter.field,
-              operator: filter.operator,
-              value: filterValue,
-            });
-          }
-        }
-      },
-    );
-
-    let filterObject: SearchFilter | undefined;
-    if (conditions.length > 0) {
-      filterObject = {
-        operator: 'and',
-        conditions: conditions,
-      };
-    }
-
+    const rawState: SerializedFilterState = {
+      mediaTypeFilter: formValue.mediaTypeFilter || '',
+      tstart: formValue.tstart || '',
+      tend: formValue.tend || '',
+      customFilters: (formValue.customFilters as SerializedCustomFilterRow[]) ?? [],
+    };
+    const compiled = compileFilterState(rawState, this.availableFilters);
+    const sortField: TimestampSortField = isTimestampSortField(formValue.sortField)
+      ? formValue.sortField
+      : 'timestamp';
+    const sortDirection: 'asc' | 'desc' = formValue.sortDirection === 'asc' ? 'asc' : 'desc';
     return {
-      filter: filterObject,
+      filter: compiled.filter,
+      conditions: compiled.conditions,
       limit: formValue.limitPerPage,
+      sortField,
+      sortDirection,
+      state: compiled.state,
+      chips: compiled.chips,
     };
   }
 
@@ -405,7 +409,7 @@ export class EntryFilterComponent implements OnInit, OnChanges, OnDestroy {
       case 'MEDIA_TYPE':
         return ['=', '!='];
       case 'TEXT':
-        return ['=', '!=', 'LIKE'];
+        return ['=', '!=', 'ILIKE'];
       case 'COORDINATE':
         return ['in_box'];
       default:
@@ -434,7 +438,6 @@ export class EntryFilterComponent implements OnInit, OnChanges, OnDestroy {
 
   ngOnDestroy(): void {
     this.isDestroyed = true;
-    // FE-033: tear down per-row subscriptions too.
     this.filterRows.forEach((meta) => {
       meta.destroy$.next();
       meta.destroy$.complete();

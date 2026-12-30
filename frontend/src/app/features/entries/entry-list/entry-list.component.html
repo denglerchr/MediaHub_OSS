@@ -8,90 +8,39 @@
     <app-page-header
       [title]="currentDb?.name || 'Loading...'"
       [titleTooltip]="currentDb?.name || ''"
+      [alignTop]="true"
     >
-      <div class="header-toolbar">
-        <!-- Filter Button (FE-015: filtering queries entries → requires can_view) -->
-        <button
-          *ngIf="canView"
-          class="btn btn-outline filter-toggle-btn"
-          (click)="toggleFilters()"
-          title="Toggle Filters"
-        >
-          <span class="filter-count-badge" *ngIf="activeFiltersCount > 0">{{
-            activeFiltersCount
-          }}</span>
-          Filter
-        </button>
-
-        <div class="view-mode-toggle">
-          <button
-            *ngIf="canView && hasPlayableMediaTypes"
-            class="toggle-btn"
-            style="margin-right: 12px"
-            (click)="openFullscreenSettingsModal()"
-            title="Fullscreen Presentation"
-          >
-            <svg
-              xmlns="http://www.w3.org/2000/svg"
-              width="1.25em"
-              height="1.25em"
-              viewBox="0 0 24 24"
-              fill="none"
-              stroke="currentColor"
-              stroke-width="2"
-              stroke-linecap="round"
-              stroke-linejoin="round"
-            >
-              <polygon points="5 3 19 12 5 21 5 3"></polygon>
-            </svg>
-          </button>
-
-          <button
-            class="toggle-btn"
-            [class.active]="viewMode === 'grid'"
-            (click)="setViewMode('grid')"
-            title="Grid View"
-          >
-            <svg
-              xmlns="http://www.w3.org/2000/svg"
-              width="1.25em"
-              height="1.25em"
-              viewBox="0 0 20 20"
-              fill="currentColor"
-            >
-              <path
-                d="M5 3a2 2 0 00-2 2v2a2 2 0 002 2h2a2 2 0 002-2V5a2 2 0 00-2-2H5zM5 11a2 2 0 00-2 2v2a2 2 0 002 2h2a2 2 0 002-2v-2a2 2 0 00-2-2H5zM11 5a2 2 0 012-2h2a2 2 0 012 2v2a2 2 0 01-2 2h-2a2 2 0 01-2-2V5zM11 11a2 2 0 012-2h2a2 2 0 012 2v2a2 2 0 01-2 2h-2a2 2 0 01-2-2v-2z"
-              />
-            </svg>
-          </button>
-
-          <button
-            class="toggle-btn"
-            [class.active]="viewMode === 'list'"
-            (click)="setViewMode('list')"
-            title="List View"
-          >
-            <svg
-              xmlns="http://www.w3.org/2000/svg"
-              width="1.25em"
-              height="1.25em"
-              viewBox="0 0 20 20"
-              fill="currentColor"
-            >
-              <path
-                fill-rule="evenodd"
-                d="M3 5a1 1 0 011-1h12a1 1 0 110 2H4a1 1 0 01-1-1zM3 10a1 1 0 011-1h12a1 1 0 110 2H4a1 1 0 01-1-1zM3 15a1 1 0 011-1h12a1 1 0 110 2H4a1 1 0 01-1-1z"
-                clip-rule="evenodd"
-              />
-            </svg>
-          </button>
-        </div>
-      </div>
+      <app-entry-browse-toolbar
+        [canView]="canView"
+        [quickSearchText]="quickSearchText"
+        [isQuickSearchPending]="isQuickSearchPending"
+        [activeFiltersCount]="activeFiltersCount"
+        [isFilterDrawerCollapsed]="isFilterDrawerCollapsed"
+        [activeChips]="activeChips"
+        [hasPlayableMediaTypes]="hasPlayableMediaTypes"
+        [hasCoordinateFields]="hasCoordinateFields"
+        [effectiveViewMode]="effectiveViewMode"
+        (quickSearchChange)="onQuickSearchInput($event)"
+        (quickSearchEnter)="onQuickSearchEnter()"
+        (quickSearchEscape)="onQuickSearchEscape()"
+        (quickSearchClear)="clearQuickSearch()"
+        (toggleFilters)="toggleFilters()"
+        (removeChip)="removeActiveChip($event)"
+        (clearAllFilters)="clearAllActiveFilters()"
+        (openFullscreen)="openFullscreenSettingsModal()"
+        (viewModeChange)="setViewMode($event)"
+      ></app-entry-browse-toolbar>
     </app-page-header>
 
     <app-entry-filter
       *ngIf="canView"
       [availableFilters]="availableFilters"
+      [filterState]="serializedFilterState"
+      [sortField]="sortField"
+      [sortDirection]="sortDirection"
+      [sortFieldOptions]="sortFieldOptions"
+      [(isCollapsed)]="isFilterDrawerCollapsed"
+      [defaultLimit]="imagesPerPage"
       [isLoading]="isLoading"
       (filterApplied)="onFilterApplied($event)"
       (activeFiltersCountChange)="activeFiltersCount = $event"
@@ -103,14 +52,11 @@
         <p>Loading entries...</p>
       </div>
 
-      <!-- FE-012: distinguish "the load/search failed" from "no permission" or "no results". -->
       <div *ngIf="!isLoading && loadError" class="state-message">
         <p>Could not load entries. Please check your connection and try again.</p>
         <button type="button" class="btn btn-primary" (click)="retryLoad()">Retry</button>
       </div>
 
-      <!-- FE-015: the entries list requires can_view; upload-only users get an
-           explanation instead of a failed search. -->
       <div *ngIf="!isLoading && !loadError && !canView" class="state-message">
         <p>You do not have permission to view entries in this database.</p>
         <p *ngIf="canCreate">You can still add new entries with the upload button.</p>
@@ -119,7 +65,7 @@
       <ng-container *ngIf="!isLoading && !loadError && canView">
         <ng-container *ngIf="entriesToShow.length > 0; else emptyState">
           <app-entry-list-view
-            *ngIf="viewMode === 'list'"
+            *ngIf="effectiveViewMode === 'list'"
             [entries]="entriesToShow"
             [tableColumns]="tableColumns"
             [user]="currentUser"
@@ -133,14 +79,43 @@
           </app-entry-list-view>
 
           <app-entry-grid
-            *ngIf="viewMode === 'grid'"
+            *ngIf="effectiveViewMode === 'grid'"
             [entries]="entriesToShow"
             [dbId]="dbId!"
+            [groupByField]="sortField"
             [selectedIds]="selectedEntryIds"
             (entryClicked)="openDetailModal($event)"
             (toggleSelection)="toggleSelection($event)"
           >
           </app-entry-grid>
+
+          <div *ngIf="effectiveViewMode === 'map'" class="map-view-container">
+            <div class="map-view-toolbar">
+              <span class="map-count-badge">
+                Showing {{ mapPlottedCount }} of {{ entriesToShow.length }} entries with coordinates
+              </span>
+              <select
+                *ngIf="coordinateFields.length > 1"
+                class="form-control map-field-select"
+                [ngModel]="selectedMapField"
+                (ngModelChange)="onMapFieldChange($event)"
+                aria-label="Coordinate field to display"
+              >
+                <option *ngFor="let f of coordinateFields" [value]="f">{{ f }}</option>
+              </select>
+            </div>
+            <app-entry-map
+              [dbId]="dbId!"
+              [markers]="mapMarkers"
+              [showAreaFilterControls]="true"
+              [hasActiveAreaFilter]="hasActiveAreaFilter"
+              [fitOnMarkersChange]="!hasActiveAreaFilter"
+              height="62vh"
+              (entryOpenDetails)="openDetailModal($event)"
+              (areaFilterRequested)="onMapAreaFilterRequested($event)"
+              (areaFilterCleared)="onMapAreaFilterCleared()"
+            ></app-entry-map>
+          </div>
         </ng-container>
 
         <ng-template #emptyState>
@@ -255,6 +230,7 @@
     <app-fullscreen-player
       [settings]="fullscreenSettings!"
       [dbId]="dbId!"
+      [customFields]="currentDb!.custom_fields"
       (exit)="closeFullscreenPlayer()"
     >
     </app-fullscreen-player>

@@ -121,6 +121,10 @@ export class EntryListViewComponent implements OnChanges {
     this.failedImageIds.add(entryId);
   }
 
+  public onSelectEntryFromMap = (entry: Entry): void => {
+    this.entryClicked.emit(entry);
+  };
+
   public trackById(index: number, entry: Entry): number {
     return entry.id;
   }

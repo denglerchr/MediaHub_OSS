@@ -474,3 +474,66 @@ func TestHostPolicyAndFilterEdgeCases(t *testing.T) {
 		t.Fatal("expected string label 'Infinity' > '999' to compare lexically as true")
 	}
 }
+
+func TestFilterGroup_NestedValidationAndMatching(t *testing.T) {
+	cf := []repo.CustomFieldDef{
+		{Name: "notes", Type: repo.CustomFieldTypeText},
+	}
+	filter := &repo.FilterGroup{
+		Operator: "and",
+		Conditions: []repo.Condition{
+			{Field: "media_type", Operator: "=", Value: "image"},
+		},
+		Groups: []repo.FilterGroup{
+			{
+				Operator: "or",
+				Conditions: []repo.Condition{
+					{Field: "filename", Operator: "ILIKE", Value: "%sunset%"},
+					{Field: "notes", Operator: "ILIKE", Value: "%sunset%"},
+				},
+			},
+		},
+	}
+	if err := ValidateFilterGroup(filter, cf); err != nil {
+		t.Fatalf("expected valid nested filter, got: %v", err)
+	}
+
+	matching := repo.Entry{
+		ID:           1,
+		MediaType:    repo.MediaTypeImage,
+		FileName:     "beach.jpg",
+		Status:       repo.EntryStatusReady,
+		CustomFields: map[string]any{"notes": "Golden Sunset"},
+	}
+	wrongType := repo.Entry{
+		ID:           2,
+		MediaType:    repo.MediaTypeVideo,
+		FileName:     "sunset.mp4",
+		Status:       repo.EntryStatusReady,
+		CustomFields: map[string]any{},
+	}
+	wrongText := repo.Entry{
+		ID:           3,
+		MediaType:    repo.MediaTypeImage,
+		FileName:     "mountain.jpg",
+		Status:       repo.EntryStatusReady,
+		CustomFields: map[string]any{"notes": "snow"},
+	}
+	if !MatchEntry(filter, matching, cf) {
+		t.Fatal("expected matching entry to pass nested filter")
+	}
+	if MatchEntry(filter, wrongType, cf) {
+		t.Fatal("expected wrong media_type entry to fail nested filter")
+	}
+	if MatchEntry(filter, wrongText, cf) {
+		t.Fatal("expected non-matching text entry to fail nested filter")
+	}
+
+	// Empty nested group must fail validation.
+	if err := ValidateFilterGroup(&repo.FilterGroup{
+		Operator: "and",
+		Groups:   []repo.FilterGroup{{Operator: "or"}},
+	}, cf); err == nil {
+		t.Fatal("expected empty nested group to fail validation")
+	}
+}

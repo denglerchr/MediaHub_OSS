@@ -1,8 +1,34 @@
-<app-modal [modalId]="'fullscreenSettingsModal'" [modalTitle]="'Presentation Settings'">
+<app-modal [modalId]="'fullscreenSettingsModal'" [modalTitle]="'Presentation Settings'" [size]="'lg'">
   <form [formGroup]="settingsForm" (ngSubmit)="onSubmit()">
     <div class="form-section">
       <div class="form-grid">
         <div class="form-group">
+          <label for="playbackMode" class="form-label">Playback Mode</label>
+          <select id="playbackMode" formControlName="mode" class="form-control">
+            <option value="slideshow">Slideshow (auto-advance)</option>
+            <option value="manual">Manual (left / right)</option>
+          </select>
+          <small class="text-muted block mt-1">
+            Switch freely with Arrow keys or swipe. Press Space to pause/resume in Slideshow mode.
+          </small>
+        </div>
+
+        <div class="form-group">
+          <label for="entrySource" class="form-label">Entry Source</label>
+          <select id="entrySource" formControlName="source" class="form-control">
+            <option value="live">Live latest entries (N)</option>
+            <option value="filtered">Use current search &amp; filters</option>
+          </select>
+          <small class="text-muted block mt-1">
+            Live mode polls every 5s for new uploads. Filtered mode presents your current query.
+          </small>
+        </div>
+      </div>
+    </div>
+
+    <div class="form-section pt-4">
+      <div class="form-grid">
+        <div class="form-group" *ngIf="isSlideshowMode">
           <label for="delaySeconds" class="form-label">Delay (Seconds)</label>
           <input
             id="delaySeconds"
@@ -11,10 +37,9 @@
             class="form-control"
             min="1"
           />
-          <small class="text-muted block mt-1"
-            >Time to wait before switching entries. For video/audio, this delay starts after
-            playback finishes.</small
-          >
+          <small class="text-muted block mt-1">
+            Wait before advancing. For video/audio, starts after playback finishes.
+          </small>
           <div
             *ngIf="
               settingsForm.get('delaySeconds')?.invalid && settingsForm.get('delaySeconds')?.touched
@@ -26,7 +51,7 @@
         </div>
 
         <div class="form-group">
-          <label for="entryLimit" class="form-label">Recent Entries Limit (N)</label>
+          <label for="entryLimit" class="form-label">Entry Limit (N)</label>
           <input
             id="entryLimit"
             type="number"
@@ -36,10 +61,9 @@
             max="1000"
             step="1"
           />
-          <small class="text-muted block mt-1"
-            >How many of the most recent entries to include in the loop (N=1 waits for new
-            files).</small
-          >
+          <small class="text-muted block mt-1">
+            Maximum entries included in the presentation (1–1000).
+          </small>
           <div
             *ngIf="
               settingsForm.get('entryLimit')?.invalid && settingsForm.get('entryLimit')?.touched
@@ -62,7 +86,7 @@
             trueLabel="On"
             falseLabel="Off"
           ></app-toggle-switch>
-          <small class="text-muted">Play the selected entries in a random order.</small>
+          <small class="text-muted">Play entries in a random order.</small>
         </div>
 
         <div class="form-group">
@@ -76,6 +100,71 @@
           <small class="text-muted">Loop the presentation continuously.</small>
         </div>
       </div>
+    </div>
+
+    <div class="form-section pt-4">
+      <div class="overlay-header">
+        <div>
+          <label for="overlayVisibility" class="form-label">Metadata Overlay</label>
+          <select id="overlayVisibility" formControlName="overlayVisibility" class="form-control">
+            <option value="always">Always visible</option>
+            <option value="hud">Show with mouse controls</option>
+            <option value="off">Hidden</option>
+          </select>
+        </div>
+        <div class="overlay-quick-actions">
+          <button type="button" class="btn-link" (click)="selectAllOverlayFields()">Select all</button>
+          <button type="button" class="btn-link" (click)="clearOverlayFields()">Clear</button>
+        </div>
+      </div>
+
+      <div class="overlay-groups">
+        <div class="overlay-group">
+          <span class="overlay-group-title">Standard</span>
+          <div class="overlay-checkbox-grid">
+            <label *ngFor="let opt of standardOptions" class="overlay-check">
+              <input
+                type="checkbox"
+                [checked]="selectedOverlayFields.has(opt.key)"
+                (change)="toggleOverlayField(opt.key)"
+              />
+              <span>{{ opt.label }}</span>
+            </label>
+          </div>
+        </div>
+
+        <div class="overlay-group">
+          <span class="overlay-group-title">Media</span>
+          <div class="overlay-checkbox-grid">
+            <label *ngFor="let opt of mediaOptions" class="overlay-check">
+              <input
+                type="checkbox"
+                [checked]="selectedOverlayFields.has(opt.key)"
+                (change)="toggleOverlayField(opt.key)"
+              />
+              <span>{{ opt.label }}</span>
+            </label>
+          </div>
+        </div>
+
+        <div class="overlay-group" *ngIf="customOptions.length > 0">
+          <span class="overlay-group-title">Custom Fields</span>
+          <div class="overlay-checkbox-grid">
+            <label *ngFor="let opt of customOptions" class="overlay-check">
+              <input
+                type="checkbox"
+                [checked]="selectedOverlayFields.has(opt.key)"
+                (change)="toggleOverlayField(opt.key)"
+              />
+              <span>{{ opt.label }}</span>
+            </label>
+          </div>
+        </div>
+      </div>
+      <small class="text-muted block mt-1">
+        Empty or null fields are automatically hidden in the overlay. Press I inside fullscreen to
+        toggle the overlay live.
+      </small>
     </div>
 
     <div class="modal-actions">

@@ -44,7 +44,7 @@ describe('MediaPlaybackController', () => {
     expect(url).toBe('/api/database/db1/entry/7/file?token=t1');
   });
 
-  it('loads image blobs, creates and tracks object URLs, and revokes previous URLs', () => {
+  it('loads image blobs, swaps object URLs atomically, and revokes the superseded URL on commit', () => {
     let n = 0;
     const createSpy = spyOn(URL, 'createObjectURL').and.callFake(() => `blob:obj-${++n}`);
     const revokeSpy = spyOn(URL, 'revokeObjectURL');
@@ -59,6 +59,9 @@ describe('MediaPlaybackController', () => {
     let secondUrl = '';
     controller.loadImageBlob('db1', 2).subscribe((u) => (secondUrl = u));
     expect(createSpy).toHaveBeenCalledTimes(2);
+    // Superseded URL stays alive until committed so the outgoing frame never flashes blank.
+    expect(revokeSpy).not.toHaveBeenCalledWith('blob:obj-1');
+    controller.commitObjectUrl();
     expect(revokeSpy).toHaveBeenCalledWith('blob:obj-1');
     expect(secondUrl).toBe('blob:obj-2');
     expect(controller.isCurrentObjectUrl('blob:obj-2')).toBeTrue();
@@ -218,6 +221,25 @@ describe('MediaPlaybackController', () => {
     expect(onRetryUrl).not.toHaveBeenCalled();
     expect(notificationService.showError).toHaveBeenCalledTimes(1);
     expect(onFatalError).toHaveBeenCalledTimes(1);
+  });
+
+  it('commitMediaSwap captures old URL synchronously so a subsequent image load is never revoked', async () => {
+    let n = 0;
+    spyOn(URL, 'createObjectURL').and.callFake(() => `blob:swap-${++n}`);
+    const revokeSpy = spyOn(URL, 'revokeObjectURL');
+
+    controller.loadImageBlob('db1', 1).subscribe();
+    controller.commitMediaSwap(false, true);
+
+    // Load a new image BEFORE the microtask from commitMediaSwap runs.
+    let latestUrl = '';
+    controller.loadImageBlob('db1', 2).subscribe((u) => (latestUrl = u));
+    expect(latestUrl).toBe('blob:swap-2');
+
+    await Promise.resolve();
+    expect(revokeSpy).toHaveBeenCalledWith('blob:swap-1');
+    expect(revokeSpy).not.toHaveBeenCalledWith('blob:swap-2');
+    expect(controller.isCurrentObjectUrl('blob:swap-2')).toBeTrue();
   });
 
   it('ignores refresh completion when isStillActive returns false or after destroy', () => {

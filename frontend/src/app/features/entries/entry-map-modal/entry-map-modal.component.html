@@ -1,0 +1,38 @@
+<app-modal [modalId]="'entryMapModal'" [modalTitle]="modalTitle" [size]="'lg'">
+  <div *ngIf="data" class="map-modal-body">
+    <div class="map-modal-header-bar">
+      <span class="coord-summary">&#128205; {{ formattedCoord }} ({{ data.fieldName }})</span>
+      <label *ngIf="siblingCount > 0" class="sibling-toggle">
+        <input type="checkbox" [checked]="showSiblings" (change)="toggleSiblings()" />
+        <span>Show other entries on page ({{ siblingCount }})</span>
+      </label>
+    </div>
+
+    <app-entry-map
+      [dbId]="data.dbId"
+      [markers]="markers"
+      [focusEntryId]="data.entry.id"
+      height="460px"
+      (entrySelected)="onEntrySelected($event)"
+      (entryOpenDetails)="onOpenDetails($event)"
+    ></app-entry-map>
+
+    <div class="modal-actions map-modal-actions">
+      <a [href]="osmUrl" target="_blank" rel="noopener noreferrer" class="btn btn-secondary">
+        Open in OpenStreetMap &#8599;
+      </a>
+
+      <div class="map-modal-right-actions">
+        <button
+          *ngIf="selectedEntry && selectedEntry.id !== data.entry.id && data.onSelectEntry"
+          type="button"
+          class="btn btn-secondary"
+          (click)="onOpenDetails(selectedEntry)"
+        >
+          Open Entry #{{ selectedEntry.id }}
+        </button>
+        <button type="button" class="btn btn-primary" (click)="closeModal()">Close</button>
+      </div>
+    </div>
+  </div>
+</app-modal>

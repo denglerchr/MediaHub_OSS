@@ -16,4 +16,5 @@ export class PageHeaderComponent {
   @Input() backLink: string | string[] = '/dashboard';
   @Input() backTitle = 'Back to Overview';
   @Input() transparent = false;
+  @Input() alignTop = false;
 }

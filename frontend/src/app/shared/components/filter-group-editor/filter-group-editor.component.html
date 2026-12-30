@@ -1,4 +1,15 @@
 <div class="filter-editor" [formGroup]="form">
+  @if (hasUnsupportedNestedGroups) {
+    <div class="alert alert-warning" role="alert">
+      <p>
+        This rule uses nested filter groups that cannot be edited in the flat editor. Saving will
+        preserve the existing filter unchanged.
+      </p>
+      <button type="button" class="btn btn-outline btn-sm" (click)="replaceNestedFilter()">
+        Replace with flat filter
+      </button>
+    </div>
+  } @else {
   <div class="filter-editor-toolbar">
     @if (conditions.length > 0) {
       <div class="operator-toggle">
@@ -191,5 +202,6 @@
         </div>
       }
     </div>
+  }
   }
 </div>

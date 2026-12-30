@@ -1,0 +1,47 @@
+<div class="entry-map-wrapper" [style.height]="height">
+  <div #mapContainer class="entry-map-canvas" [class.is-offline]="isOfflineMode"></div>
+
+  <div *ngIf="isLoadingMap" class="map-loading-overlay">
+    <span>Loading map...</span>
+  </div>
+
+  <div class="map-toolbar-top-right">
+    <span *ngIf="isOfflineMode" class="map-status-pill">Offline map</span>
+    <button
+      *ngIf="osmLoadFailed"
+      type="button"
+      class="map-ctrl-btn"
+      (click)="retryOnlineTiles()"
+      title="Retry loading OpenStreetMap tiles"
+    >
+      Retry
+    </button>
+    <button
+      type="button"
+      class="map-ctrl-btn"
+      (click)="toggleOfflineMode()"
+      [title]="isOfflineMode ? 'Switch to OpenStreetMap tiles' : 'Use bundled offline vector map'"
+    >
+      {{ isOfflineMode ? 'OSM' : 'Offline' }}
+    </button>
+  </div>
+
+  <div *ngIf="showAreaFilterControls" class="map-toolbar-bottom-left">
+    <button
+      type="button"
+      class="map-ctrl-btn map-ctrl-primary"
+      (click)="onFilterVisibleArea()"
+      title="Filter entries to the currently visible map area"
+    >
+      Filter to visible area
+    </button>
+    <button
+      *ngIf="hasActiveAreaFilter"
+      type="button"
+      class="map-ctrl-btn"
+      (click)="onClearAreaFilter()"
+    >
+      Clear area filter
+    </button>
+  </div>
+</div>

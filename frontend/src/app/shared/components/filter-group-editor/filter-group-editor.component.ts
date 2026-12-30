@@ -190,7 +190,9 @@ export class FilterGroupEditorComponent implements OnInit, OnChanges, OnDestroy 
   public readonly mediaFieldOptions: ReadonlyArray<FilterFieldOption> = MEDIA_FILTER_FIELDS;
   public readonly standardFieldOptions: ReadonlyArray<FilterFieldOption> = STANDARD_FILTER_FIELDS;
   public rowMeta: ConditionRowMeta[] = [];
+  public hasUnsupportedNestedGroups = false;
 
+  private preservedNestedFilter: SearchFilter | null = null;
   private isHydrating = false;
   private initialized = false;
 
@@ -231,7 +233,20 @@ export class FilterGroupEditorComponent implements OnInit, OnChanges, OnDestroy 
   }
 
   public isValid(): boolean {
+    if (this.hasUnsupportedNestedGroups) {
+      return true;
+    }
     return this.form.valid && this.rowMeta.every((meta) => !meta.deletedFieldName);
+  }
+
+  public replaceNestedFilter(): void {
+    this.hasUnsupportedNestedGroups = false;
+    this.preservedNestedFilter = null;
+    this.clearRows();
+    this.form.controls.operator.setValue('and', { emitEvent: false });
+    this.form.markAsDirty();
+    this.filterChange.emit(null);
+    this.cdr.markForCheck();
   }
 
   public markAllAsTouched(): void {
@@ -269,6 +284,9 @@ export class FilterGroupEditorComponent implements OnInit, OnChanges, OnDestroy 
   }
 
   public getFilter(): SearchFilter | null {
+    if (this.hasUnsupportedNestedGroups) {
+      return this.preservedNestedFilter;
+    }
     const raw = this.form.getRawValue();
 
     if (!raw.conditions || raw.conditions.length === 0) {
@@ -337,6 +355,14 @@ export class FilterGroupEditorComponent implements OnInit, OnChanges, OnDestroy 
     this.isHydrating = true;
     try {
       this.clearRows();
+      if (filter?.groups?.length) {
+        this.hasUnsupportedNestedGroups = true;
+        this.preservedNestedFilter = filter;
+        this.form.markAsPristine();
+        return;
+      }
+      this.hasUnsupportedNestedGroups = false;
+      this.preservedNestedFilter = null;
       const op = filter?.operator?.toLowerCase() === 'or' ? 'or' : 'and';
       this.form.controls.operator.setValue(op, { emitEvent: false });
 
@@ -562,6 +588,7 @@ export class FilterGroupEditorComponent implements OnInit, OnChanges, OnDestroy 
         meta.deletedFieldName = fieldName;
       }
     });
+    this.form.updateValueAndValidity({ emitEvent: false });
     this.cdr.markForCheck();
   }
 

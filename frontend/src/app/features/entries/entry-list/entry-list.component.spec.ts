@@ -1,16 +1,18 @@
 // frontend/src/app/components/entry-list/entry-list.component.spec.ts
 // Regression specs for FE-012: one failed request must never permanently brick the
 // entry list — errors stay inside the inner stream and the list recovers on retry.
-import { ComponentFixture, TestBed } from '@angular/core/testing';
+import { ComponentFixture, TestBed, fakeAsync, tick } from '@angular/core/testing';
 import { NO_ERRORS_SCHEMA } from '@angular/core';
-import { ActivatedRoute, convertToParamMap } from '@angular/router';
-import { defer, merge, of, Subject, throwError } from 'rxjs';
+import { ActivatedRoute, Router, convertToParamMap } from '@angular/router';
+import { EMPTY, defer, merge, of, Subject, throwError } from 'rxjs';
 import { EntryListComponent } from './entry-list.component';
 import { PageHeaderComponent } from '../../../shared/components/page-header/page-header.component';
+import { EntryBrowseToolbarComponent } from './entry-browse-toolbar/entry-browse-toolbar.component';
 import { EntryFilterComponent } from '../entry-filter/entry-filter.component';
 import { EntryGridComponent } from '../entry-grid/entry-grid.component';
 import { EntryListViewComponent } from '../entry-list-view/entry-list-view.component';
 import { FullscreenPlayerComponent } from '../fullscreen-player/fullscreen-player.component';
+import { EntryMapComponent } from '../../../shared/components/entry-map/entry-map.component';
 import { FileDragDropDirective } from '../../../shared/directives/file-drag-drop.directive';
 import { DatabaseService } from '../../../core/services/database.service';
 import { EntryService } from '../../../core/services/entry.service';
@@ -105,14 +107,28 @@ describe('EntryListComponent — FE-012/FE-015/FE-021 regressions', () => {
           provide: ActivatedRoute,
           useValue: {
             paramMap: merge(of(convertToParamMap({ id: 'db1' })), paramMapSubject.asObservable()),
+            snapshot: { queryParamMap: convertToParamMap({}) },
           },
+        },
+        {
+          provide: Router,
+          useValue: jasmine.createSpyObj('Router', ['navigate']),
         },
         { provide: DatabaseService, useValue: databaseServiceMock },
         { provide: EntryService, useValue: entryServiceMock },
         { provide: AuthService, useValue: authServiceMock },
         {
           provide: ModalService,
-          useValue: jasmine.createSpyObj('ModalService', ['open', 'close', 'confirm']),
+          useValue: jasmine.createSpyObj(
+            'ModalService',
+            {
+              open: of(null),
+              close: undefined,
+              confirm: of(false),
+              hasOpenModals: false,
+              getModalEvents: EMPTY,
+            },
+          ),
         },
         {
           provide: NotificationService,
@@ -130,9 +146,11 @@ describe('EntryListComponent — FE-012/FE-015/FE-021 regressions', () => {
         remove: {
           imports: [
             PageHeaderComponent,
+            EntryBrowseToolbarComponent,
             EntryFilterComponent,
             EntryGridComponent,
             EntryListViewComponent,
+            EntryMapComponent,
             FullscreenPlayerComponent,
             FileDragDropDirective,
           ],
@@ -236,7 +254,15 @@ describe('EntryListComponent — FE-012/FE-015/FE-021 regressions', () => {
   it('FE-021: with an active filter the entry is NOT spliced in — a silent refetch runs instead', () => {
     searchSpy.and.returnValue(of([makeEntry(1)]));
     component.ngOnInit();
-    component.onFilterApplied({ filter: { operator: 'and', conditions: [] }, limit: 200 });
+    component.onFilterApplied({
+      filter: { operator: 'and', conditions: [{ field: 'filename', operator: 'ILIKE', value: '%foo%' }] },
+      conditions: [{ field: 'filename', operator: 'ILIKE', value: '%foo%' }],
+      limit: 200,
+      sortField: 'timestamp',
+      sortDirection: 'desc',
+      state: { mediaTypeFilter: '', tstart: '', tend: '', customFilters: [] },
+      chips: [{ id: 'adv-cf-0', label: 'filename contains "foo"', kind: 'custom', customIndex: 0 }],
+    });
 
     entryCreatedSubject.next(makeEntry(2));
 
@@ -347,17 +373,32 @@ describe('EntryListComponent — FE-012/FE-015/FE-021 regressions', () => {
     component.ngOnInit();
     const modalSpy = TestBed.inject(ModalService) as jasmine.SpyObj<ModalService>;
     modalSpy.open.and.returnValue(
-      of({ delaySeconds: 10, entryLimit: 25, shuffle: false, repeat: true }),
+      of({
+        mode: 'slideshow',
+        source: 'live',
+        delaySeconds: 10,
+        entryLimit: 25,
+        shuffle: false,
+        repeat: true,
+        overlayVisibility: 'always',
+        overlayFields: [],
+      }),
     );
 
     component.openFullscreenSettingsModal();
 
     expect(component.showFullscreenPlayer).toBeTrue();
     expect(component.fullscreenSettings).toEqual({
+      mode: 'slideshow',
+      source: 'live',
       delaySeconds: 10,
       entryLimit: 25,
       shuffle: false,
       repeat: true,
+      overlayVisibility: 'always',
+      overlayFields: [],
+      activeFilter: undefined,
+      activeSort: { field: 'timestamp', direction: 'desc' },
     });
   });
 
@@ -377,7 +418,7 @@ describe('EntryListComponent — FE-012/FE-015/FE-021 regressions', () => {
     const processingEntry = { ...makeEntry(1), status: 'processing' };
     searchSpy.and.returnValue(of([processingEntry]));
     component.ngOnInit();
-    component.selectedEntryIds = new Set([1]);
+    component.selection.selectedIds = new Set([1]);
 
     const notifSpy = TestBed.inject(NotificationService) as jasmine.SpyObj<NotificationService>;
     const modalSpy = TestBed.inject(ModalService) as jasmine.SpyObj<ModalService>;
@@ -393,7 +434,7 @@ describe('EntryListComponent — FE-012/FE-015/FE-021 regressions', () => {
     bulkExportSpy.and.returnValue(throwError(() => new Error('Export failed')));
     searchSpy.and.returnValue(of([makeEntry(1)]));
     component.ngOnInit();
-    component.selectedEntryIds = new Set([1]);
+    component.selection.selectedIds = new Set([1]);
 
     const notifSpy = TestBed.inject(NotificationService) as jasmine.SpyObj<NotificationService>;
     component.onBulkDownload();
@@ -451,10 +492,14 @@ describe('EntryListComponent — FE-012/FE-015/FE-021 regressions', () => {
   it('H8: closes fullscreen player on route database switch and on null database id', () => {
     fixture.detectChanges();
     component.fullscreenSettings = {
+      mode: 'slideshow',
+      source: 'live',
       delaySeconds: 5,
       entryLimit: 10,
       shuffle: false,
       repeat: false,
+      overlayVisibility: 'always',
+      overlayFields: [],
     };
     component.showFullscreenPlayer = true;
 
@@ -466,10 +511,14 @@ describe('EntryListComponent — FE-012/FE-015/FE-021 regressions', () => {
 
     // Also closes safely when id becomes null
     component.fullscreenSettings = {
+      mode: 'slideshow',
+      source: 'live',
       delaySeconds: 5,
       entryLimit: 10,
       shuffle: false,
       repeat: false,
+      overlayVisibility: 'always',
+      overlayFields: [],
     };
     component.showFullscreenPlayer = true;
     paramMapSubject.next(convertToParamMap({}));
@@ -520,4 +569,114 @@ describe('EntryListComponent — FE-012/FE-015/FE-021 regressions', () => {
     expect(searchSpy.calls.argsFor(1)[1].pagination.offset).toBe(0);
     expect(component.entriesToShow.map((e) => e.id)).toEqual([1]);
   });
+
+  it('v4.1: debounces quick search by 1s, flushes immediately on Enter, removes chips, sorts, and falls back from map view without coordinate fields', fakeAsync(() => {
+    component.ngOnInit();
+    searchSpy.calls.reset();
+
+    // 1s debounce: should NOT fire at 900ms, SHOULD fire at 1000ms
+    component.onQuickSearchInput('sunset');
+    tick(900);
+    expect(searchSpy).not.toHaveBeenCalled();
+    expect(component.isQuickSearchPending).toBeTrue();
+    tick(100);
+    expect(searchSpy).toHaveBeenCalledTimes(1);
+    expect(component.isQuickSearchPending).toBeFalse();
+    expect(component.activeChips.length).toBe(1);
+
+    // Immediate Enter flush cancels debounce wait
+    searchSpy.calls.reset();
+    component.onQuickSearchInput('beach "golden hour"');
+    component.onQuickSearchEnter();
+    expect(searchSpy).toHaveBeenCalledTimes(1);
+    expect(component.activeChips.length).toBe(2);
+
+    // Removing one quick-search chip keeps the other token
+    searchSpy.calls.reset();
+    component.removeActiveChip(component.activeChips[1]);
+    expect(component.quickSearchText).toBe('beach');
+    expect(searchSpy).toHaveBeenCalledTimes(1);
+
+    // Sort change triggers search with updated timestamp sort criteria and adds a removable Sort chip
+    searchSpy.calls.reset();
+    component.onSortFieldChange('created_at');
+    component.toggleSortDirection();
+    expect(searchSpy.calls.mostRecent().args[1].sort).toEqual({
+      field: 'created_at',
+      direction: 'asc',
+    });
+    const sortChip = component.activeChips.find((c) => c.source === 'sort');
+    expect(sortChip?.label).toBe('Sort: Created ↑');
+
+    // Removing the Sort chip resets sort back to default timestamp desc
+    searchSpy.calls.reset();
+    component.removeActiveChip(sortChip!);
+    expect(searchSpy.calls.mostRecent().args[1].sort).toEqual({
+      field: 'timestamp',
+      direction: 'desc',
+    });
+    expect(component.activeChips.some((c) => c.source === 'sort')).toBeFalse();
+
+    // Non-timestamp sort falls back to 'timestamp'
+    searchSpy.calls.reset();
+    component.onSortFieldChange('filename');
+    expect(searchSpy.calls.mostRecent().args[1].sort).toEqual({
+      field: 'timestamp',
+      direction: 'desc',
+    });
+
+    // onFilterApplied updates sortField and sortDirection
+    searchSpy.calls.reset();
+    component.onFilterApplied({
+      filter: undefined,
+      conditions: [],
+      limit: 200,
+      sortField: 'updated_at',
+      sortDirection: 'asc',
+      state: { mediaTypeFilter: '', tstart: '', tend: '', customFilters: [] },
+      chips: [],
+    });
+    expect(component.sortField).toBe('updated_at');
+    expect(component.sortDirection).toBe('asc');
+    expect(searchSpy.calls.mostRecent().args[1].sort).toEqual({
+      field: 'updated_at',
+      direction: 'asc',
+    });
+
+    // DB without coordinate fields falls back from 'map' to 'grid'
+    component.setViewMode('map');
+    expect(component.hasCoordinateFields).toBeFalse();
+    expect(component.effectiveViewMode).toBe('grid');
+  }));
+
+  it('clears isQuickSearchPending after debounce even when returning to previous query, and bounds empty-page fallback', fakeAsync(() => {
+    component.ngOnInit();
+    searchSpy.calls.reset();
+
+    // First search emits "cat"
+    component.onQuickSearchInput('cat');
+    tick(1000);
+    expect(searchSpy).toHaveBeenCalledTimes(1);
+    expect(component.isQuickSearchPending).toBeFalse();
+
+    // Edit to "cats" and back to "cat" within 1s -> distinctUntilChanged suppresses search,
+    // but pending indicator must still clear.
+    searchSpy.calls.reset();
+    component.onQuickSearchInput('cats');
+    tick(300);
+    component.onQuickSearchInput('cat');
+    tick(1000);
+    expect(searchSpy).not.toHaveBeenCalled();
+    expect(component.isQuickSearchPending).toBeFalse();
+
+    // Empty-page fallback steps back once, then jumps straight to page 1.
+    searchSpy.calls.reset();
+    searchSpy.and.callFake((_dbId: string, req: { pagination: { offset: number } }) =>
+      req.pagination.offset > 0 ? of([] as Entry[]) : of([makeEntry(1)]),
+    );
+    component.currentPage = 10;
+    refreshRequiredSubject.next();
+    expect(component.currentPage).toBe(1);
+    expect(searchSpy.calls.count()).toBe(3); // page 10 -> page 9 -> page 1
+  }));
 });

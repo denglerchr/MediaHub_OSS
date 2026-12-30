@@ -689,6 +689,7 @@ input:focus-visible + .toggle-slider {
   align-items: center;
   justify-content: space-between;
   gap: 1rem;
+  padding-top: 3px;
   padding-bottom: 1rem;
   border-bottom: 1px solid var(--border-color);
   margin-bottom: 1.5rem;
@@ -957,4 +958,56 @@ body.light-theme .alert-success {
 .btn-icon-danger:hover {
   background-color: rgba(229, 62, 98, 0.15);
   color: var(--text-danger);
+}
+
+/* =========================================
+   REUSABLE MEDIA VIEWER & ZOOM
+   ========================================= */
+[appImageZoomSwipe] {
+  touch-action: pan-y;
+}
+
+[appImageZoomSwipe].zoomable {
+  cursor: zoom-in;
+}
+
+[appImageZoomSwipe].is-zoomed {
+  cursor: grab;
+  touch-action: none;
+}
+
+[appImageZoomSwipe].is-panning {
+  cursor: grabbing;
+}
+
+[appImageZoomSwipe] img.is-interacting {
+  transition: none;
+  will-change: transform;
+}
+
+.transition-spinner-badge {
+  position: absolute;
+  left: 50%;
+  transform: translateX(-50%);
+  background: rgba(0, 0, 0, 0.58);
+  border-radius: 999px;
+  pointer-events: none;
+  backdrop-filter: blur(4px);
+}
+
+.transition-spinner-badge .spinner-sm {
+  width: 20px;
+  height: 20px;
+  border-width: 2px;
+  margin: 0;
+}
+
+.zoom-hint-badge {
+  position: absolute;
+  left: 50%;
+  transform: translateX(-50%);
+  background: rgba(0, 0, 0, 0.6);
+  color: #fff;
+  border-radius: 999px;
+  pointer-events: none;
 }

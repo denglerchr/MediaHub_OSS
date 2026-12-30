@@ -10,6 +10,12 @@ import (
 	"mediahub_oss/internal/shared/customerrors"
 )
 
+// MaxFilterDepth and MaxFilterConditions bound recursive FilterGroup evaluation.
+const (
+	MaxFilterDepth      = 5
+	MaxFilterConditions = 100
+)
+
 var standardSearchFields = map[string]bool{
 	"id": true, "timestamp": true, "created_at": true, "updated_at": true,
 	"filesize": true, "preview_filesize": true, "filename": true, "status": true,
@@ -33,6 +39,56 @@ func IsValidSearchOperator(op string) bool {
 	return validSearchOperators[strings.ToUpper(op)]
 }
 
+// FindCustomField looks up a custom field definition by exact name.
+func FindCustomField(customFields []repo.CustomFieldDef, name string) (repo.CustomFieldDef, bool) {
+	for _, cf := range customFields {
+		if cf.Name == name {
+			return cf, true
+		}
+	}
+	return repo.CustomFieldDef{}, false
+}
+
+// ValidateFilterGroup validates a FilterGroup tree (including nested groups) using
+// the exact rules enforced by BuildSearchFilter. Empty root groups are rejected.
+func ValidateFilterGroup(filter *repo.FilterGroup, customFields []repo.CustomFieldDef) error {
+	if filter == nil {
+		return nil
+	}
+	total := 0
+	return validateFilterGroup(filter, customFields, 1, &total)
+}
+
+func validateFilterGroup(filter *repo.FilterGroup, customFields []repo.CustomFieldDef, depth int, totalConditions *int) error {
+	if depth > MaxFilterDepth {
+		return fmt.Errorf("filter nesting depth exceeds maximum of %d", MaxFilterDepth)
+	}
+	op := strings.ToLower(strings.TrimSpace(filter.Operator))
+	if op != "" && op != "and" && op != "or" {
+		return fmt.Errorf("invalid filter operator %q (must be 'and' or 'or')", filter.Operator)
+	}
+	if len(filter.Conditions) == 0 && len(filter.Groups) == 0 {
+		return fmt.Errorf("filter must contain at least one condition or sub-group")
+	}
+	*totalConditions += len(filter.Conditions)
+	if *totalConditions > MaxFilterConditions {
+		return fmt.Errorf("total filter conditions exceed maximum of %d", MaxFilterConditions)
+	}
+	for i, cond := range filter.Conditions {
+		if _, err := buildConditionExpr(cond, customFields, SearchDialect{
+			CoordBoxExpr: func(repo.CustomFieldDef, repo.BoundingBox) squirrel.Sqlizer { return squirrel.Expr("1=1") },
+		}, false); err != nil {
+			return fmt.Errorf("condition[%d]: %w", i, err)
+		}
+	}
+	for i := range filter.Groups {
+		if err := validateFilterGroup(&filter.Groups[i], customFields, depth+1, totalConditions); err != nil {
+			return fmt.Errorf("group[%d]: %w", i, err)
+		}
+	}
+	return nil
+}
+
 // ValidateAndFormatSearchField validates field against standard, unified media, and
 // non-coordinate custom fields and returns its safely double-quoted SQL column identifier.
 func ValidateAndFormatSearchField(
@@ -43,13 +99,11 @@ func ValidateAndFormatSearchField(
 	if standardSearchFields[field] {
 		return fmt.Sprintf(`"%s"`, field), nil
 	}
-	for _, cf := range customFields {
-		if cf.Name == field {
-			if cf.Type.IsCoordinate() {
-				return "", fmt.Errorf("field '%s' is a coordinate field and cannot be used with scalar operators", field)
-			}
-			return fmt.Sprintf(`"%s%d"`, customFieldsPrefix, cf.ID), nil
+	if cf, ok := FindCustomField(customFields, field); ok {
+		if cf.Type.IsCoordinate() {
+			return "", fmt.Errorf("field '%s' is a coordinate field and cannot be used with scalar operators", field)
 		}
+		return fmt.Sprintf(`"%s%d"`, customFieldsPrefix, cf.ID), nil
 	}
 	return "", fmt.Errorf("field '%s' is not allowed or does not exist", field)
 }
@@ -69,12 +123,14 @@ func BuildSearchQuery(
 	tableName := fmt.Sprintf(`"entries_%s"`, dbID.String())
 	b := builder.Select("*").From(tableName)
 
-	if req.Filter != nil && len(req.Filter.Conditions) > 0 {
+	if req.Filter != nil && (len(req.Filter.Conditions) > 0 || len(req.Filter.Groups) > 0) {
 		whereExpr, err := BuildSearchFilter(req.Filter, customFields, dialect)
 		if err != nil {
 			return "", nil, err
 		}
-		b = b.Where(whereExpr)
+		if whereExpr != nil {
+			b = b.Where(whereExpr)
+		}
 	}
 
 	orderBy, err := buildSearchOrderBy(req.Sort, customFields, dialect)
@@ -103,7 +159,8 @@ func BuildSearchFilter(
 	customFields []repo.CustomFieldDef,
 	dialect SearchDialect,
 ) (squirrel.Sqlizer, error) {
-	return buildSearchFilter(filter, customFields, dialect, false)
+	total := 0
+	return buildSearchFilter(filter, customFields, dialect, false, 1, &total)
 }
 
 // BuildBackfillFilter converts a persisted sync rule FilterGroup into a SQL predicate,
@@ -113,7 +170,8 @@ func BuildBackfillFilter(
 	customFields []repo.CustomFieldDef,
 	dialect SearchDialect,
 ) (squirrel.Sqlizer, error) {
-	return buildSearchFilter(filter, customFields, dialect, true)
+	total := 0
+	return buildSearchFilter(filter, customFields, dialect, true, 1, &total)
 }
 
 func buildSearchFilter(
@@ -121,16 +179,33 @@ func buildSearchFilter(
 	customFields []repo.CustomFieldDef,
 	dialect SearchDialect,
 	deletedFieldsFalse bool,
+	depth int,
+	totalConditions *int,
 ) (squirrel.Sqlizer, error) {
-	if filter == nil || len(filter.Conditions) == 0 {
+	if filter == nil {
 		return nil, nil
+	}
+	if depth > MaxFilterDepth {
+		return nil, fmt.Errorf("%w: filter nesting depth exceeds maximum of %d", customerrors.ErrValidation, MaxFilterDepth)
 	}
 	op := strings.ToLower(strings.TrimSpace(filter.Operator))
 	if op != "" && op != "and" && op != "or" {
 		return nil, fmt.Errorf("%w: invalid filter operator %q (must be 'and' or 'or')", customerrors.ErrValidation, filter.Operator)
 	}
+	if len(filter.Conditions) == 0 && len(filter.Groups) == 0 {
+		if depth > 1 {
+			return nil, fmt.Errorf("%w: nested filter group must contain at least one condition or sub-group", customerrors.ErrValidation)
+		}
+		return nil, nil
+	}
+
+	*totalConditions += len(filter.Conditions)
+	if *totalConditions > MaxFilterConditions {
+		return nil, fmt.Errorf("%w: total filter conditions exceed maximum of %d", customerrors.ErrValidation, MaxFilterConditions)
+	}
+
 	isOr := op == "or"
-	exprs := make([]squirrel.Sqlizer, 0, len(filter.Conditions))
+	exprs := make([]squirrel.Sqlizer, 0, len(filter.Conditions)+len(filter.Groups))
 
 	for _, cond := range filter.Conditions {
 		expr, err := buildConditionExpr(cond, customFields, dialect, deletedFieldsFalse)
@@ -140,6 +215,19 @@ func buildSearchFilter(
 		exprs = append(exprs, expr)
 	}
 
+	for i := range filter.Groups {
+		subExpr, err := buildSearchFilter(&filter.Groups[i], customFields, dialect, deletedFieldsFalse, depth+1, totalConditions)
+		if err != nil {
+			return nil, err
+		}
+		if subExpr != nil {
+			exprs = append(exprs, subExpr)
+		}
+	}
+
+	if len(exprs) == 0 {
+		return nil, nil
+	}
 	if isOr {
 		return squirrel.Or(exprs), nil
 	}
@@ -152,16 +240,10 @@ func buildConditionExpr(
 	dialect SearchDialect,
 	deletedFieldsFalse bool,
 ) (squirrel.Sqlizer, error) {
-	var matchedCF *repo.CustomFieldDef
-	for i := range customFields {
-		if customFields[i].Name == cond.Field {
-			matchedCF = &customFields[i]
-			break
-		}
-	}
+	matchedCF, hasCF := FindCustomField(customFields, cond.Field)
 
 	opLower := strings.ToLower(strings.TrimSpace(cond.Operator))
-	if matchedCF != nil && matchedCF.Type.IsCoordinate() {
+	if hasCF && matchedCF.Type.IsCoordinate() {
 		if opLower != "in_box" {
 			return nil, fmt.Errorf("%w: operator '%s' is not supported on coordinate fields; only 'in_box' is allowed", customerrors.ErrValidation, cond.Operator)
 		}
@@ -172,7 +254,7 @@ func buildConditionExpr(
 		if dialect.CoordBoxExpr == nil {
 			return nil, fmt.Errorf("missing coordinate bounding-box dialect builder")
 		}
-		return dialect.CoordBoxExpr(*matchedCF, box), nil
+		return dialect.CoordBoxExpr(matchedCF, box), nil
 	}
 
 	isInBox := opLower == "in_box"
@@ -181,41 +263,31 @@ func buildConditionExpr(
 	}
 
 	safeField, err := ValidateAndFormatSearchField(cond.Field, customFields, dialect.CustomFieldsPrefix)
-	if err != nil {
-		if deletedFieldsFalse {
-			return squirrel.Expr("1 = 0"), nil
-		}
-		if isInBox {
-			return nil, fmt.Errorf("%w: 'in_box' operator is only supported on coordinate fields", customerrors.ErrValidation)
-		}
-		return nil, fmt.Errorf("%w: %v", customerrors.ErrValidation, err)
+	if err != nil && deletedFieldsFalse {
+		return squirrel.Expr("1 = 0"), nil
 	}
 	if isInBox {
 		return nil, fmt.Errorf("%w: 'in_box' operator is only supported on coordinate fields", customerrors.ErrValidation)
 	}
+	if err != nil {
+		return nil, fmt.Errorf("%w: %v", customerrors.ErrValidation, err)
+	}
 
 	sqlOp := strings.ToUpper(strings.TrimSpace(cond.Operator))
 	if cond.Field == "status" {
-		if sqlOp != "=" && sqlOp != "!=" {
-			return nil, fmt.Errorf("%w: operator '%s' is not supported on status field; only '=' and '!=' are allowed", customerrors.ErrValidation, cond.Operator)
-		}
-		statusCode, err := repo.ParseEntryStatusValue(cond.Value)
-		if err != nil {
-			return nil, err
-		}
-		return squirrel.Expr(fmt.Sprintf("%s %s ?", safeField, sqlOp), uint8(statusCode)), nil
+		return buildEnumConditionExpr(safeField, cond.Field, sqlOp, cond.Value, func(v any) (uint8, error) {
+			code, err := repo.ParseEntryStatusValue(v)
+			return uint8(code), err
+		})
 	}
 	if cond.Field == "media_type" {
-		if sqlOp != "=" && sqlOp != "!=" {
-			return nil, fmt.Errorf("%w: operator '%s' is not supported on media_type field; only '=' and '!=' are allowed", customerrors.ErrValidation, cond.Operator)
-		}
-		mt, err := repo.ParseMediaTypeValue(cond.Value)
-		if err != nil {
-			return nil, err
-		}
-		return squirrel.Expr(fmt.Sprintf("%s %s ?", safeField, sqlOp), uint8(mt)), nil
+		return buildEnumConditionExpr(safeField, cond.Field, sqlOp, cond.Value, func(v any) (uint8, error) {
+			mt, err := repo.ParseMediaTypeValue(v)
+			return uint8(mt), err
+		})
 	}
-	if sqlOp == "LIKE" || sqlOp == "ILIKE" {
+	isLike := sqlOp == "LIKE" || sqlOp == "ILIKE"
+	if isLike {
 		if _, ok := cond.Value.(string); !ok {
 			return nil, fmt.Errorf("%w: operator %s requires a non-nil string pattern", customerrors.ErrValidation, sqlOp)
 		}
@@ -225,7 +297,25 @@ func buildConditionExpr(
 		sqlOp = dialect.FormatOperator(sqlOp)
 	}
 
+	if isLike {
+		return squirrel.Expr(fmt.Sprintf("%s %s ? ESCAPE '\\'", safeField, sqlOp), cond.Value), nil
+	}
 	return squirrel.Expr(fmt.Sprintf("%s %s ?", safeField, sqlOp), cond.Value), nil
+}
+
+func buildEnumConditionExpr(
+	safeField, rawField, sqlOp string,
+	value any,
+	parse func(any) (uint8, error),
+) (squirrel.Sqlizer, error) {
+	if sqlOp != "=" && sqlOp != "!=" {
+		return nil, fmt.Errorf("%w: operator '%s' is not supported on %s field; only '=' and '!=' are allowed", customerrors.ErrValidation, sqlOp, rawField)
+	}
+	code, err := parse(value)
+	if err != nil {
+		return nil, err
+	}
+	return squirrel.Expr(fmt.Sprintf("%s %s ?", safeField, sqlOp), code), nil
 }
 
 func buildSearchOrderBy(
@@ -237,10 +327,8 @@ func buildSearchOrderBy(
 		return "timestamp DESC", nil
 	}
 
-	for _, cf := range customFields {
-		if cf.Name == sort.Field && cf.Type.IsCoordinate() {
-			return "", fmt.Errorf("%w: sorting by coordinate fields is not supported", customerrors.ErrValidation)
-		}
+	if cf, ok := FindCustomField(customFields, sort.Field); ok && cf.Type.IsCoordinate() {
+		return "", fmt.Errorf("%w: sorting by coordinate fields is not supported", customerrors.ErrValidation)
 	}
 
 	safeField, err := ValidateAndFormatSearchField(sort.Field, customFields, dialect.CustomFieldsPrefix)

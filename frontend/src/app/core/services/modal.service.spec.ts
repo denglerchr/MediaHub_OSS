@@ -168,13 +168,26 @@ describe('ModalService — FE-019 regressions', () => {
     const receivedSettings: Array<FullscreenSettings | null> = [];
     service.open('fullscreenSettingsModal').subscribe((r) => receivedSettings.push(r));
     service.close('fullscreenSettingsModal', {
+      mode: 'slideshow',
+      source: 'live',
       delaySeconds: 15,
       entryLimit: 100,
       shuffle: true,
       repeat: false,
+      overlayVisibility: 'always',
+      overlayFields: [],
     });
     expect(receivedSettings).toEqual([
-      { delaySeconds: 15, entryLimit: 100, shuffle: true, repeat: false },
+      {
+        mode: 'slideshow',
+        source: 'live',
+        delaySeconds: 15,
+        entryLimit: 100,
+        shuffle: true,
+        repeat: false,
+        overlayVisibility: 'always',
+        overlayFields: [],
+      },
     ]);
 
     const uploadEvents: Array<ModalEvent<{ files?: File[] } | undefined>> = [];

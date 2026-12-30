@@ -1,4 +1,5 @@
 import { ComponentFixture, TestBed } from '@angular/core/testing';
+import { ModalService } from '../../../core/services/modal.service';
 import { CoordinateLinkComponent } from './coordinate-link.component';
 
 describe('CoordinateLinkComponent', () => {
@@ -91,5 +92,30 @@ describe('CoordinateLinkComponent', () => {
     const anchor = fixture.nativeElement.querySelector('a') as HTMLAnchorElement | null;
     expect(anchor).not.toBeNull();
     expect(anchor?.textContent).toContain('-90.000000, 180.000000');
+  });
+
+  it('opens entryMapModal instead of external navigation when map context inputs are provided', () => {
+    const modalService = TestBed.inject(ModalService);
+    const openSpy = spyOn(modalService, 'open');
+    const entry = { id: 42, timestamp: 1000, created_at: 1000, updated_at: 1000, status: 'ready' };
+    fixture.componentRef.setInput('value', { latitude: 48.137, longitude: 11.576 });
+    fixture.componentRef.setInput('dbId', 'db1');
+    fixture.componentRef.setInput('entry', entry);
+    fixture.componentRef.setInput('fieldName', 'location');
+    fixture.detectChanges();
+
+    const anchor = fixture.nativeElement.querySelector('a') as HTMLAnchorElement;
+    expect(anchor.getAttribute('title')).toBe('Open location in map');
+    expect(anchor.querySelector('.external-icon')).toBeNull();
+
+    const ev = new MouseEvent('click', { bubbles: true, cancelable: true });
+    anchor.dispatchEvent(ev);
+    expect(ev.defaultPrevented).toBeTrue();
+    expect(openSpy).toHaveBeenCalledWith('entryMapModal', jasmine.objectContaining({
+      dbId: 'db1',
+      entry,
+      fieldName: 'location',
+      coordinate: { latitude: 48.137, longitude: 11.576 },
+    }));
   });
 });

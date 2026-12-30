@@ -20,6 +20,7 @@ import { Entry } from '../../../core/models';
 import { EntryService } from '../../../core/services/entry.service';
 import { CommonModule } from '@angular/common';
 import { EntryThumbnailComponent } from '../entry-thumbnail/entry-thumbnail.component';
+import { TimestampSortField } from '../entry-filter/entry-query.utils';
 import { fromEvent, Subject } from 'rxjs';
 import { debounceTime } from 'rxjs/operators';
 
@@ -43,6 +44,7 @@ export interface DateGroup {
 export class EntryGridComponent implements OnInit, OnChanges, AfterViewInit, OnDestroy {
   @Input() entries: Entry[] = [];
   @Input() dbId: string | null = null; // UPDATED: Changed from dbName to dbId
+  @Input() groupByField: TimestampSortField = 'timestamp';
 
   // --- SELECTION INPUTS ---
   @Input() selectedIds = new Set<number>();
@@ -147,6 +149,9 @@ export class EntryGridComponent implements OnInit, OnChanges, AfterViewInit, OnD
       }
       this.groupEntries();
       this.recalculateGroupAspectRatios();
+    } else if (changes['groupByField']) {
+      this.groupEntries();
+      this.recalculateGroupAspectRatios();
     }
   }
 
@@ -174,7 +179,8 @@ export class EntryGridComponent implements OnInit, OnChanges, AfterViewInit, OnD
     ];
 
     for (const entry of this.entries) {
-      const date = new Date(entry.timestamp);
+      const rawTimestamp = entry[this.groupByField] ?? entry.timestamp;
+      const date = new Date(rawTimestamp);
 
       const dayName = weekdays[date.getDay()];
       const dayVal = date.getDate();
@@ -196,6 +202,7 @@ export class EntryGridComponent implements OnInit, OnChanges, AfterViewInit, OnD
       isLarge: false,
     }));
     this.entryGroupMap.clear();
+    this.pendingGroups.clear();
     for (const group of this.dateGroups) {
       for (const entry of group.entries) {
         this.entryGroupMap.set(entry.id, { group, entry });

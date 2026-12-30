@@ -379,4 +379,647 @@ describe('MetadataExtractor', () => {
     expect(result?.timestamp).toBeDefined();
     expect(result?.timestamp?.getUTCFullYear()).toBe(1975);
   });
+
+  // --- Helpers for extended container & edge-case tests ---
+
+  function buildTiffBuffer(
+    builder: (view: DataView) => number,
+    totalSize = 512,
+  ): Uint8Array {
+    const buffer = new ArrayBuffer(totalSize);
+    const view = new DataView(buffer);
+    const used = builder(view);
+    return new Uint8Array(buffer, 0, used);
+  }
+
+  function writeAscii(view: DataView, offset: number, text: string): void {
+    for (let i = 0; i < text.length; i++) {
+      view.setUint8(offset + i, text.charCodeAt(i));
+    }
+  }
+
+  function buildAsciiEntry(
+    view: DataView,
+    entryOffset: number,
+    tag: number,
+    value: string,
+    dataOffset: number,
+  ): number {
+    const bytes = value.length + 1;
+    view.setUint16(entryOffset, tag, true);
+    view.setUint16(entryOffset + 2, 2, true); // ASCII
+    view.setUint32(entryOffset + 4, bytes, true);
+    if (bytes <= 4) {
+      writeAscii(view, entryOffset + 8, value);
+      view.setUint8(entryOffset + 8 + value.length, 0);
+      return dataOffset;
+    }
+    view.setUint32(entryOffset + 8, dataOffset, true);
+    writeAscii(view, dataOffset, value);
+    view.setUint8(dataOffset + value.length, 0);
+    return dataOffset + bytes;
+  }
+
+  function buildTiffWithExifAndGps(options: {
+    exifTags?: { tag: number; value: string }[];
+    gps?: {
+      latRef?: string;
+      lngRef?: string;
+      latType?: number;
+      lngType?: number;
+      latRationals?: [number, number][];
+      lngRationals?: [number, number][];
+      gpsDateStamp?: string;
+      gpsTimeRationals?: [number, number][];
+    };
+  }): Uint8Array {
+    return buildTiffBuffer((view) => {
+      const exifTags = options.exifTags ?? [];
+      const gps = options.gps;
+      const ifd0Count = (exifTags.length > 0 ? 1 : 0) + (gps ? 1 : 0);
+
+      view.setUint16(0, 0x4949); // Little Endian
+      view.setUint16(2, 0x002a, true);
+      view.setUint32(4, 8, true);
+
+      view.setUint16(8, ifd0Count, true);
+      let ifd0Entry = 10;
+      let cursor = 10 + ifd0Count * 12 + 4;
+
+      if (exifTags.length > 0) {
+        const exifIfdOffset = cursor;
+        view.setUint16(ifd0Entry, 0x8769, true);
+        view.setUint16(ifd0Entry + 2, 4, true);
+        view.setUint32(ifd0Entry + 4, 1, true);
+        view.setUint32(ifd0Entry + 8, exifIfdOffset, true);
+        ifd0Entry += 12;
+
+        view.setUint16(exifIfdOffset, exifTags.length, true);
+        let entry = exifIfdOffset + 2;
+        cursor = exifIfdOffset + 2 + exifTags.length * 12 + 4;
+        for (const item of exifTags) {
+          cursor = buildAsciiEntry(view, entry, item.tag, item.value, cursor);
+          entry += 12;
+        }
+      }
+
+      if (gps) {
+        const gpsIfdOffset = cursor;
+        view.setUint16(ifd0Entry, 0x8825, true);
+        view.setUint16(ifd0Entry + 2, 4, true);
+        view.setUint32(ifd0Entry + 4, 1, true);
+        view.setUint32(ifd0Entry + 8, gpsIfdOffset, true);
+
+        const count =
+          (gps.latRef ? 1 : 0) +
+          (gps.latRationals ? 1 : 0) +
+          (gps.lngRef ? 1 : 0) +
+          (gps.lngRationals ? 1 : 0) +
+          (gps.gpsDateStamp ? 1 : 0) +
+          (gps.gpsTimeRationals ? 1 : 0);
+
+        view.setUint16(gpsIfdOffset, count, true);
+        let entry = gpsIfdOffset + 2;
+        cursor = gpsIfdOffset + 2 + count * 12 + 4;
+
+        const writeRationalsEntry = (tag: number, pairs: [number, number][], type = 5) => {
+          view.setUint16(entry, tag, true);
+          view.setUint16(entry + 2, type, true);
+          view.setUint32(entry + 4, pairs.length, true);
+          view.setUint32(entry + 8, cursor, true);
+          for (const [num, den] of pairs) {
+            if (type === 10) {
+              view.setInt32(cursor, num, true);
+              view.setInt32(cursor + 4, den, true);
+            } else {
+              view.setUint32(cursor, num, true);
+              view.setUint32(cursor + 4, den, true);
+            }
+            cursor += 8;
+          }
+          entry += 12;
+        };
+
+        if (gps.latRef) {
+          cursor = buildAsciiEntry(view, entry, 0x0001, gps.latRef, cursor);
+          entry += 12;
+        }
+        if (gps.latRationals) {
+          writeRationalsEntry(0x0002, gps.latRationals, gps.latType ?? 5);
+        }
+        if (gps.lngRef) {
+          cursor = buildAsciiEntry(view, entry, 0x0003, gps.lngRef, cursor);
+          entry += 12;
+        }
+        if (gps.lngRationals) {
+          writeRationalsEntry(0x0004, gps.lngRationals, gps.lngType ?? 5);
+        }
+        if (gps.gpsTimeRationals) {
+          writeRationalsEntry(0x0007, gps.gpsTimeRationals, 5);
+        }
+        if (gps.gpsDateStamp) {
+          cursor = buildAsciiEntry(view, entry, 0x001d, gps.gpsDateStamp, cursor);
+        }
+      }
+
+      return cursor;
+    });
+  }
+
+  function makeApp1Segment(prefix: Uint8Array, payload: Uint8Array): Uint8Array {
+    const segLen = 2 + prefix.length + payload.length;
+    const out = new Uint8Array(2 + segLen);
+    out[0] = 0xff;
+    out[1] = 0xe1;
+    out[2] = (segLen >> 8) & 0xff;
+    out[3] = segLen & 0xff;
+    out.set(prefix, 4);
+    out.set(payload, 4 + prefix.length);
+    return out;
+  }
+
+  function concatBytes(parts: readonly Uint8Array[]): Uint8Array<ArrayBuffer> {
+    const total = parts.reduce((sum, p) => sum + p.length, 0);
+    const out = new Uint8Array(new ArrayBuffer(total));
+    let offset = 0;
+    for (const part of parts) {
+      out.set(part, offset);
+      offset += part.length;
+    }
+    return out;
+  }
+
+  function makePaddingApp2(payloadBytes: number): Uint8Array {
+    const segLen = 2 + payloadBytes;
+    const out = new Uint8Array(2 + segLen);
+    out[0] = 0xff;
+    out[1] = 0xe2;
+    out[2] = (segLen >> 8) & 0xff;
+    out[3] = segLen & 0xff;
+    return out;
+  }
+
+  const EXIF_PREFIX = new Uint8Array([0x45, 0x78, 0x69, 0x66, 0x00, 0x00]);
+  const XMP_PREFIX = new TextEncoder().encode('http://ns.adobe.com/xap/1.0/\0');
+  const JPEG_SOI = new Uint8Array([0xff, 0xd8]);
+  const JPEG_EOI = new Uint8Array([0xff, 0xd9]);
+
+  function makeChunk(type: string, payload: Uint8Array): Uint8Array {
+    const out = new Uint8Array(8 + payload.length + 4);
+    const view = new DataView(out.buffer);
+    view.setUint32(0, payload.length);
+    writeAscii(view, 4, type);
+    out.set(payload, 8);
+    return out;
+  }
+
+  function makeRiffChunk(type: string, payload: Uint8Array): Uint8Array {
+    const pad = payload.length & 1;
+    const out = new Uint8Array(8 + payload.length + pad);
+    const view = new DataView(out.buffer);
+    writeAscii(view, 0, type);
+    view.setUint32(4, payload.length, true);
+    out.set(payload, 8);
+    return out;
+  }
+
+  function makeMp4Box(type: string, payload: Uint8Array): Uint8Array<ArrayBuffer> {
+    const out = new Uint8Array(new ArrayBuffer(8 + payload.length));
+    const view = new DataView(out.buffer);
+    view.setUint32(0, out.length);
+    writeAscii(view, 4, type);
+    out.set(payload, 8);
+    return out;
+  }
+
+  it('should extract EXIF located past 128 KB and past the initial 512 KB slice', async () => {
+    const tiff = buildTiffWithExifAndGps({
+      exifTags: [{ tag: 0x9003, value: '2024:09:10 11:12:13' }],
+      gps: {
+        latRef: 'N',
+        latRationals: [[49, 1], [36, 1], [42, 1]],
+        lngRef: 'E',
+        lngRationals: [[6, 1], [7, 1], [55, 1]],
+      },
+    });
+    const padding = concatBytes(Array.from({ length: 10 }, () => makePaddingApp2(60_000))); // ~600 KB
+    const jpeg = concatBytes([JPEG_SOI, padding, makeApp1Segment(EXIF_PREFIX, tiff), JPEG_EOI]);
+    const file = new File([jpeg], 'ultra-hdr.jpg', { type: 'image/jpeg' });
+
+    const result = await extractMetadata(file);
+    expect(result?.timestamp?.getFullYear()).toBe(2024);
+    expect(result?.timestamp?.getMonth()).toBe(8);
+    expect(result?.coordinates?.latitude).toBeCloseTo(49.611667, 5);
+    expect(result?.coordinates?.longitude).toBeCloseTo(6.131944, 5);
+  });
+
+  it('should parse OffsetTimeOriginal (+02:00 and -05:00) and SubSecTimeOriginal', async () => {
+    const tiffPlus = buildTiffWithExifAndGps({
+      exifTags: [
+        { tag: 0x9003, value: '2024:06:15 14:30:00' },
+        { tag: 0x9011, value: '+02:00' },
+        { tag: 0x9291, value: '456' },
+      ],
+    });
+    const resPlus = await extractMetadata(
+      new File([concatBytes([JPEG_SOI, makeApp1Segment(EXIF_PREFIX, tiffPlus), JPEG_EOI])], 'a.jpg', {
+        type: 'image/jpeg',
+      }),
+    );
+    expect(resPlus?.timestamp?.toISOString()).toBe('2024-06-15T12:30:00.456Z');
+
+    const tiffMinus = buildTiffWithExifAndGps({
+      exifTags: [
+        { tag: 0x9003, value: '2024:06:15 14:30:00' },
+        { tag: 0x9011, value: '-05:00' },
+        { tag: 0x9291, value: '5' },
+      ],
+    });
+    const resMinus = await extractMetadata(
+      new File([concatBytes([JPEG_SOI, makeApp1Segment(EXIF_PREFIX, tiffMinus), JPEG_EOI])], 'b.jpg', {
+        type: 'image/jpeg',
+      }),
+    );
+    expect(resMinus?.timestamp?.toISOString()).toBe('2024-06-15T19:30:00.500Z');
+  });
+
+  it('should fall back to GPSDateStamp + GPSTimeStamp as UTC when DateTimeOriginal is absent', async () => {
+    const tiff = buildTiffWithExifAndGps({
+      gps: {
+        latRef: 'N',
+        latRationals: [[48, 1], [8, 1], [0, 1]],
+        lngRef: 'E',
+        lngRationals: [[11, 1], [34, 1], [0, 1]],
+        gpsDateStamp: '2024:07:04',
+        gpsTimeRationals: [[9, 1], [15, 1], [305, 10]],
+      },
+    });
+    const file = new File([concatBytes([JPEG_SOI, makeApp1Segment(EXIF_PREFIX, tiff), JPEG_EOI])], 'gps-time.jpg', {
+      type: 'image/jpeg',
+    });
+
+    const result = await extractMetadata(file);
+    expect(result?.timestamp?.toISOString()).toBe('2024-07-04T09:15:30.500Z');
+  });
+
+  it('should handle SRATIONAL negative coords, trailing 0/0 seconds, 1-element decimal degrees, and reject (0,0)', async () => {
+    const srat = buildTiffWithExifAndGps({
+      gps: {
+        latType: 10,
+        lngType: 10,
+        latRationals: [[-33, 1], [51, 1], [54, 1]],
+        lngRationals: [[-70, 1], [40, 1], [12, 1]],
+      },
+    });
+    const sratRes = await extractMetadata(
+      new File([concatBytes([JPEG_SOI, makeApp1Segment(EXIF_PREFIX, srat), JPEG_EOI])], 'srat.jpg', {
+        type: 'image/jpeg',
+      }),
+    );
+    expect(sratRes?.coordinates?.latitude).toBeCloseTo(-33.865, 5);
+    expect(sratRes?.coordinates?.longitude).toBeCloseTo(-70.67, 5);
+
+    const trailingZero = buildTiffWithExifAndGps({
+      gps: {
+        latRef: 'N',
+        latRationals: [[48, 1], [30, 1], [0, 0]],
+        lngRef: 'E',
+        lngRationals: [[11, 1], [15, 1], [0, 0]],
+      },
+    });
+    const tzRes = await extractMetadata(
+      new File([concatBytes([JPEG_SOI, makeApp1Segment(EXIF_PREFIX, trailingZero), JPEG_EOI])], 'tz.jpg', {
+        type: 'image/jpeg',
+      }),
+    );
+    expect(tzRes?.coordinates?.latitude).toBeCloseTo(48.5, 5);
+    expect(tzRes?.coordinates?.longitude).toBeCloseTo(11.25, 5);
+
+    const singleElem = buildTiffWithExifAndGps({
+      gps: {
+        latRef: 'N',
+        latRationals: [[49611667, 1000000]],
+        lngRef: 'E',
+        lngRationals: [[6131944, 1000000]],
+      },
+    });
+    const singleRes = await extractMetadata(
+      new File([concatBytes([JPEG_SOI, makeApp1Segment(EXIF_PREFIX, singleElem), JPEG_EOI])], 'single.jpg', {
+        type: 'image/jpeg',
+      }),
+    );
+    expect(singleRes?.coordinates?.latitude).toBeCloseTo(49.611667, 5);
+    expect(singleRes?.coordinates?.longitude).toBeCloseTo(6.131944, 5);
+
+    const nullIsland = buildTiffWithExifAndGps({
+      gps: {
+        latRef: 'N',
+        latRationals: [[0, 1], [0, 1], [0, 1]],
+        lngRef: 'E',
+        lngRationals: [[0, 1], [0, 1], [0, 1]],
+      },
+    });
+    const nullRes = await extractMetadata(
+      new File([concatBytes([JPEG_SOI, makeApp1Segment(EXIF_PREFIX, nullIsland), JPEG_EOI])], 'null.jpg', {
+        type: 'image/jpeg',
+      }),
+    );
+    expect(nullRes).toBeNull();
+  });
+
+  it('should parse XMP APP1 GPS/timestamp and merge XMP GPS with EXIF timestamp', async () => {
+    const xmp = new TextEncoder().encode(
+      `<x:xmpmeta><rdf:Description exif:GPSLatitude="49,36.7000N" exif:GPSLongitude="6,7.9167E" xmp:CreateDate="2024-05-01T08:15:00Z" /></x:xmpmeta>`,
+    );
+    const xmpOnlyFile = new File(
+      [concatBytes([JPEG_SOI, makeApp1Segment(XMP_PREFIX, xmp), JPEG_EOI])],
+      'xmp.jpg',
+      { type: 'image/jpeg' },
+    );
+    const xmpRes = await extractMetadata(xmpOnlyFile);
+    expect(xmpRes?.timestamp?.toISOString()).toBe('2024-05-01T08:15:00.000Z');
+    expect(xmpRes?.coordinates?.latitude).toBeCloseTo(49.611667, 4);
+    expect(xmpRes?.coordinates?.longitude).toBeCloseTo(6.131945, 4);
+
+    const exifTimestampOnly = buildTiffWithExifAndGps({
+      exifTags: [
+        { tag: 0x9003, value: '2024:05:02 10:00:00' },
+        { tag: 0x9011, value: 'Z' },
+      ],
+    });
+    const mergedFile = new File(
+      [
+        concatBytes([
+          JPEG_SOI,
+          makeApp1Segment(EXIF_PREFIX, exifTimestampOnly),
+          makeApp1Segment(XMP_PREFIX, xmp),
+          JPEG_EOI,
+        ]),
+      ],
+      'merged.jpg',
+      { type: 'image/jpeg' },
+    );
+    const mergedRes = await extractMetadata(mergedFile);
+    expect(mergedRes?.timestamp?.toISOString()).toBe('2024-05-02T10:00:00.000Z');
+    expect(mergedRes?.coordinates?.latitude).toBeCloseTo(49.611667, 4);
+  });
+
+  it('should extract WebP EXIF/XMP chunks and detect WebP misnamed as .jpg', async () => {
+    const tiff = buildTiffWithExifAndGps({
+      exifTags: [
+        { tag: 0x9003, value: '2024:08:20 16:45:00' },
+        { tag: 0x9011, value: 'Z' },
+      ],
+      gps: {
+        latRef: 'N',
+        latRationals: [[48, 1], [8, 1], [13, 1]],
+        lngRef: 'E',
+        lngRationals: [[11, 1], [34, 1], [34, 1]],
+      },
+    });
+    const buildWebp = (exifPayload: Uint8Array, xmpText?: string): Uint8Array<ArrayBuffer> => {
+      const chunks: Uint8Array[] = [makeRiffChunk('EXIF', exifPayload)];
+      if (xmpText) {
+        chunks.push(makeRiffChunk('XMP ', new TextEncoder().encode(xmpText)));
+      }
+      const body = concatBytes([new TextEncoder().encode('WEBP'), ...chunks]);
+      const header = new Uint8Array(8);
+      const hv = new DataView(header.buffer);
+      writeAscii(hv, 0, 'RIFF');
+      hv.setUint32(4, body.length, true);
+      return concatBytes([header, body]);
+    };
+
+    const rawRes = await extractMetadata(new File([buildWebp(tiff)], 'photo.webp', { type: 'image/webp' }));
+    expect(rawRes?.timestamp?.toISOString()).toBe('2024-08-20T16:45:00.000Z');
+    expect(rawRes?.coordinates?.latitude).toBeCloseTo(48.136944, 5);
+
+    const misnamedRes = await extractMetadata(
+      new File([buildWebp(concatBytes([EXIF_PREFIX, tiff]))], 'photo.jpg', { type: 'image/jpeg' }),
+    );
+    expect(misnamedRes?.coordinates?.longitude).toBeCloseTo(11.576111, 5);
+
+    const xmpWebp = new File(
+      [
+        concatBytes([
+          (() => {
+            const body = concatBytes([
+              new TextEncoder().encode('WEBP'),
+              makeRiffChunk(
+                'XMP ',
+                new TextEncoder().encode(
+                  '<rdf:Description exif:GPSLatitude="48,8.0N" exif:GPSLongitude="11,34.0E" xmp:CreateDate="2024-08-21T09:00:00Z" />',
+                ),
+              ),
+            ]);
+            const header = new Uint8Array(8);
+            const hv = new DataView(header.buffer);
+            writeAscii(hv, 0, 'RIFF');
+            hv.setUint32(4, body.length, true);
+            return concatBytes([header, body]);
+          })(),
+        ]),
+      ],
+      'xmp.webp',
+      { type: 'image/webp' },
+    );
+    const xmpWebpRes = await extractMetadata(xmpWebp);
+    expect(xmpWebpRes?.timestamp?.toISOString()).toBe('2024-08-21T09:00:00.000Z');
+    expect(xmpWebpRes?.coordinates?.latitude).toBeCloseTo(48.133333, 5);
+  });
+
+  it('should extract PNG eXIf, iTXt XMP, and tEXt Creation Time chunks', async () => {
+    const pngSig = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+    const tiff = buildTiffWithExifAndGps({
+      exifTags: [{ tag: 0x9003, value: '2024:03:10 12:00:00' }, { tag: 0x9011, value: 'Z' }],
+      gps: {
+        latRef: 'N',
+        latRationals: [[52, 1], [31, 1], [0, 1]],
+        lngRef: 'E',
+        lngRationals: [[13, 1], [24, 1], [0, 1]],
+      },
+    });
+    const pngExif = new File(
+      [concatBytes([pngSig, makeChunk('eXIf', tiff), makeChunk('IEND', new Uint8Array())])],
+      'photo.png',
+      { type: 'image/png' },
+    );
+    const exifRes = await extractMetadata(pngExif);
+    expect(exifRes?.timestamp?.toISOString()).toBe('2024-03-10T12:00:00.000Z');
+    expect(exifRes?.coordinates?.latitude).toBeCloseTo(52.516667, 5);
+
+    const enc = new TextEncoder();
+    const itxtPayload = concatBytes([
+      enc.encode('XML:com.adobe.xmp\0'),
+      new Uint8Array([0, 0, 0, 0]),
+      enc.encode('<rdf:Description exif:GPSLatitude="52,31.0N" exif:GPSLongitude="13,24.0E" />'),
+    ]);
+    const textPayload = enc.encode('Creation Time\0Mon, 15 Jun 2024 14:30:00 GMT');
+    const pngText = new File(
+      [
+        concatBytes([
+          pngSig,
+          makeChunk('iTXt', itxtPayload),
+          makeChunk('tEXt', textPayload),
+          makeChunk('IEND', new Uint8Array()),
+        ]),
+      ],
+      'text.png',
+      { type: 'image/png' },
+    );
+    const textRes = await extractMetadata(pngText);
+    expect(textRes?.timestamp?.toISOString()).toBe('2024-06-15T14:30:00.000Z');
+    expect(textRes?.coordinates?.longitude).toBeCloseTo(13.4, 5);
+  });
+
+  it('should extract EXIF GPS and timestamp from AVIF iinf/iloc Exif item', async () => {
+    const tiff = buildTiffWithExifAndGps({
+      exifTags: [{ tag: 0x9003, value: '2024:11:05 08:30:00' }, { tag: 0x9011, value: 'Z' }],
+      gps: {
+        latRef: 'N',
+        latRationals: [[48, 1], [51, 1], [24, 1]],
+        lngRef: 'E',
+        lngRationals: [[2, 1], [21, 1], [7, 1]],
+      },
+    });
+    const exifItem = concatBytes([new Uint8Array([0, 0, 0, 0]), tiff]); // 4-byte exif_tiff_header_offset = 0
+
+    // ftyp box: "avif" major brand
+    const ftyp = makeMp4Box('ftyp', new TextEncoder().encode('avif\0\0\0\0avifmif1'));
+
+    // infe v2 entry: item_id=1, protection=0, item_type='Exif', name='\0'
+    const infePayload = new Uint8Array(13);
+    const infeView = new DataView(infePayload.buffer);
+    infePayload[0] = 2;
+    infeView.setUint16(4, 1);
+    writeAscii(infeView, 8, 'Exif');
+    const iinfPayload = concatBytes([new Uint8Array([0, 0, 0, 0, 0, 1]), makeMp4Box('infe', infePayload)]);
+    const iinfBox = makeMp4Box('iinf', iinfPayload);
+
+    // iloc v0: offsetSize=4, lengthSize=4, baseOffsetSize=0; item_id=1 -> patch offset after header sizes known
+    const ilocPayload = new Uint8Array(22);
+    const ilocView = new DataView(ilocPayload.buffer);
+    ilocPayload[0] = 0;
+    ilocPayload[4] = 0x44;
+    ilocPayload[5] = 0x00;
+    ilocView.setUint16(6, 1); // item_count
+    ilocView.setUint16(8, 1); // item_id
+    ilocView.setUint16(10, 0); // data_reference_index
+    ilocView.setUint16(12, 1); // extent_count
+    const ilocBox = makeMp4Box('iloc', ilocPayload);
+
+    const metaPayload = concatBytes([new Uint8Array([0, 0, 0, 0]), iinfBox, ilocBox]);
+    const metaBox = makeMp4Box('meta', metaPayload);
+    const exifOffsetInFile = ftyp.length + metaBox.length;
+
+    const finalIlocView = new DataView(metaBox.buffer, 8 + 4 + iinfBox.length + 8);
+    finalIlocView.setUint32(14, exifOffsetInFile);
+    finalIlocView.setUint32(18, exifItem.length);
+
+    const avif = concatBytes([ftyp, metaBox, exifItem]);
+    const result = await extractMetadata(new File([avif], 'photo.avif', { type: 'image/avif' }));
+    expect(result?.timestamp?.toISOString()).toBe('2024-11-05T08:30:00.000Z');
+    expect(result?.coordinates?.latitude).toBeCloseTo(48.856667, 5);
+    expect(result?.coordinates?.longitude).toBeCloseTo(2.351944, 5);
+  });
+
+  it('should extract MP4/MOV ISO 6709 GPS from udta ©xyz and QuickTime meta keys/ilst', async () => {
+    const enc = new TextEncoder();
+    const xyzText = enc.encode('+48.1371+011.5761+520.00/');
+    const xyzPayload = new Uint8Array(4 + xyzText.length);
+    new DataView(xyzPayload.buffer).setUint16(0, xyzText.length);
+    xyzPayload.set(xyzText, 4);
+    const moovUdta = makeMp4Box('moov', makeMp4Box('udta', makeMp4Box('\u00a9xyz', xyzPayload)));
+
+    const udtaRes = await extractMetadata(new File([moovUdta], 'video.mp4', { type: 'video/mp4' }));
+    expect(udtaRes?.coordinates?.latitude).toBeCloseTo(48.1371, 4);
+    expect(udtaRes?.coordinates?.longitude).toBeCloseTo(11.5761, 4);
+
+    // QuickTime moov -> meta (non-FullBox) -> keys/ilst
+    const key1 = 'com.apple.quicktime.location.ISO6709';
+    const key2 = 'com.apple.quicktime.creationdate';
+    const makeKeyEntry = (name: string) => {
+      const b = enc.encode(name);
+      const out = new Uint8Array(8 + b.length);
+      const v = new DataView(out.buffer);
+      v.setUint32(0, out.length);
+      writeAscii(v, 4, 'mdta');
+      out.set(b, 8);
+      return out;
+    };
+    const keysHeader = new Uint8Array(8);
+    new DataView(keysHeader.buffer).setUint32(4, 2);
+    const keysBox = makeMp4Box('keys', concatBytes([keysHeader, makeKeyEntry(key1), makeKeyEntry(key2)]));
+
+    const makeIlstItem = (index: number, value: string) => {
+      const valBytes = enc.encode(value);
+      const dataPayload = new Uint8Array(8 + valBytes.length);
+      dataPayload.set(valBytes, 8);
+      const dataBox = makeMp4Box('data', dataPayload);
+      const item = new Uint8Array(8 + dataBox.length);
+      const v = new DataView(item.buffer);
+      v.setUint32(0, item.length);
+      v.setUint32(4, index);
+      item.set(dataBox, 8);
+      return item;
+    };
+    const ilstBox = makeMp4Box(
+      'ilst',
+      concatBytes([
+        makeIlstItem(1, '+49.6117+006.1319+300.0/'),
+        makeIlstItem(2, '2024-06-15T14:30:00+0200'),
+      ]),
+    );
+    const moovQt = makeMp4Box('moov', makeMp4Box('meta', concatBytes([keysBox, ilstBox])));
+
+    const qtRes = await extractMetadata(new File([moovQt], 'clip.mov', { type: 'video/quicktime' }));
+    expect(qtRes?.coordinates?.latitude).toBeCloseTo(49.6117, 4);
+    expect(qtRes?.coordinates?.longitude).toBeCloseTo(6.1319, 4);
+    expect(qtRes?.timestamp?.toISOString()).toBe('2024-06-15T12:30:00.000Z');
+  });
+
+  it('should fall back to common filename timestamp patterns and let EXIF override filename', async () => {
+    const pxl = await extractMetadata(new File([new Uint8Array(4)], 'PXL_20240615_123045123.jpg', { type: 'image/jpeg' }));
+    expect(pxl?.timestamp?.toISOString()).toBe('2024-06-15T12:30:45.123Z');
+
+    const img = await extractMetadata(new File([new Uint8Array(4)], 'IMG_20240615_143022.jpg', { type: 'image/jpeg' }));
+    expect(img?.timestamp?.getFullYear()).toBe(2024);
+    expect(img?.timestamp?.getMonth()).toBe(5);
+    expect(img?.timestamp?.getDate()).toBe(15);
+    expect(img?.timestamp?.getHours()).toBe(14);
+    expect(img?.timestamp?.getMinutes()).toBe(30);
+    expect(img?.timestamp?.getSeconds()).toBe(22);
+
+    const shot = await extractMetadata(new File([new Uint8Array(4)], 'Screenshot_2024-06-15-14-30-22.png', { type: 'image/png' }));
+    expect(shot?.timestamp?.getHours()).toBe(14);
+    expect(shot?.timestamp?.getSeconds()).toBe(22);
+
+    const waFull = await extractMetadata(
+      new File([new Uint8Array(4)], 'WhatsApp Image 2024-06-15 at 14.30.22.jpeg', { type: 'image/jpeg' }),
+    );
+    expect(waFull?.timestamp?.getMinutes()).toBe(30);
+    expect(waFull?.timestamp?.getSeconds()).toBe(22);
+
+    const waShort = await extractMetadata(new File([new Uint8Array(4)], 'IMG-20240615-WA0001.jpg', { type: 'image/jpeg' }));
+    expect(waShort?.timestamp?.getFullYear()).toBe(2024);
+    expect(waShort?.timestamp?.getMonth()).toBe(5);
+    expect(waShort?.timestamp?.getDate()).toBe(15);
+    expect(waShort?.timestamp?.getHours()).toBe(0);
+
+    // Embedded EXIF overrides filename timestamp
+    const tiff = buildTiffWithExifAndGps({
+      exifTags: [{ tag: 0x9003, value: '2022:01:02 03:04:05' }, { tag: 0x9011, value: 'Z' }],
+    });
+    const overrideFile = new File(
+      [concatBytes([JPEG_SOI, makeApp1Segment(EXIF_PREFIX, tiff), JPEG_EOI])],
+      'PXL_20240615_123045123.jpg',
+      { type: 'image/jpeg' },
+    );
+    const overrideRes = await extractMetadata(overrideFile);
+    expect(overrideRes?.timestamp?.toISOString()).toBe('2022-01-02T03:04:05.000Z');
+
+    // Non-date and invalid calendar filenames return null
+    expect(await extractMetadata(new File([new Uint8Array(4)], 'vacation.jpg', { type: 'image/jpeg' }))).toBeNull();
+    expect(await extractMetadata(new File([new Uint8Array(4)], 'IMG_20240231_120000.jpg', { type: 'image/jpeg' }))).toBeNull();
+  });
 });

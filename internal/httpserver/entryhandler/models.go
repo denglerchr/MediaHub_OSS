@@ -60,10 +60,11 @@ type SearchRequestPayload struct {
 	Pagination PaginationPayload    `json:"pagination"`
 }
 
-// FilterGroupPayload allows chaining multiple conditions together.
+// FilterGroupPayload allows chaining multiple conditions and nested sub-groups together.
 type FilterGroupPayload struct {
-	Operator   string             `json:"operator"`   // e.g., "and", "or"
-	Conditions []ConditionPayload `json:"conditions"` // The individual rules
+	Operator   string               `json:"operator"`             // e.g., "and", "or"
+	Conditions []ConditionPayload   `json:"conditions,omitempty"` // The individual rules
+	Groups     []FilterGroupPayload `json:"groups,omitempty"`     // Optional nested sub-groups
 }
 
 // ConditionPayload represents a single query filter.

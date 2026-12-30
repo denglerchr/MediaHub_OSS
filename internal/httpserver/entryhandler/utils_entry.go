@@ -80,6 +80,35 @@ func mapEntriesToResponses(dbID repo.ULID, entries []repo.Entry) []EntryResponse
 	return results
 }
 
+func toFilterGroupModel(p *FilterGroupPayload) *repo.FilterGroup {
+	if p == nil {
+		return nil
+	}
+	var conditions []repo.Condition
+	if len(p.Conditions) > 0 {
+		conditions = make([]repo.Condition, len(p.Conditions))
+		for i, c := range p.Conditions {
+			conditions[i] = repo.Condition{
+				Field:    c.Field,
+				Operator: c.Operator,
+				Value:    c.Value,
+			}
+		}
+	}
+	var groups []repo.FilterGroup
+	if len(p.Groups) > 0 {
+		groups = make([]repo.FilterGroup, len(p.Groups))
+		for i := range p.Groups {
+			groups[i] = *toFilterGroupModel(&p.Groups[i])
+		}
+	}
+	return &repo.FilterGroup{
+		Operator:   p.Operator,
+		Conditions: conditions,
+		Groups:     groups,
+	}
+}
+
 func (p SearchRequestPayload) toModel() repo.SearchRequest {
 	req := repo.SearchRequest{
 		Pagination: repo.Pagination{
@@ -88,22 +117,7 @@ func (p SearchRequestPayload) toModel() repo.SearchRequest {
 		},
 	}
 
-	// Map the Filter if it exists
-	if p.Filter != nil {
-		var conditions []repo.Condition
-		for _, c := range p.Filter.Conditions {
-			conditions = append(conditions, repo.Condition{
-				Field:    c.Field,
-				Operator: c.Operator,
-				Value:    c.Value,
-			})
-		}
-
-		req.Filter = &repo.FilterGroup{
-			Operator:   p.Filter.Operator,
-			Conditions: conditions,
-		}
-	}
+	req.Filter = toFilterGroupModel(p.Filter)
 
 	// Map the Sort criteria if it exists
 	if p.Sort != nil {

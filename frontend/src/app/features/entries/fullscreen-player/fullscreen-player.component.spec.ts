@@ -21,10 +21,14 @@ describe('FullscreenPlayerComponent — FE-011/N-D1 media URL regeneration', () 
   let notificationService: jasmine.SpyObj<NotificationService>;
 
   const settings: FullscreenSettings = {
+    mode: 'slideshow',
+    source: 'live',
     delaySeconds: 3,
     entryLimit: 10,
     shuffle: false,
     repeat: false,
+    overlayVisibility: 'always',
+    overlayFields: [],
   };
 
   const makeEntry = (id: number): Entry =>
@@ -77,6 +81,7 @@ describe('FullscreenPlayerComponent — FE-011/N-D1 media URL regeneration', () 
     component.settings = settings;
     component.dbId = 'db1';
     component.currentEntry = makeEntry(7);
+    component.displayedEntry = makeEntry(7);
     component.mediaUrl = '/api/database/db1/entry/7/file';
   });
 
@@ -127,6 +132,7 @@ describe('FullscreenPlayerComponent — FE-011/N-D1 media URL regeneration', () 
     forceAccessTokenRefreshSpy.and.callFake(() => {
       // The 5 s poll switched to another entry while the refresh was in flight.
       component.currentEntry = makeEntry(8);
+      component.displayedEntry = makeEntry(8);
       component.mediaUrl = '/api/database/db1/entry/8/file?token=fresh';
       return of(undefined);
     });
@@ -240,6 +246,7 @@ describe('FullscreenPlayerComponent — FE-011/N-D1 media URL regeneration', () 
     let token = 't1';
     getEntryFileUrlSpy.and.callFake(() => `/api/database/db1/entry/7/file?token=${token}`);
     component.isLoading = false;
+    component.mediaError = false;
     component.mediaUrl = getEntryFileUrlSpy();
     fixture.detectChanges();
 
@@ -311,6 +318,7 @@ describe('FullscreenPlayerComponent — FE-011/N-D1 media URL regeneration', () 
   it('renders empty state message when not loading and currentEntry is null', () => {
     component.isLoading = false;
     component.currentEntry = null;
+    component.displayedEntry = null;
     fixture.detectChanges();
 
     expect(fixture.nativeElement.textContent).toContain('No ready media entries available.');
@@ -510,4 +518,89 @@ describe('FullscreenPlayerComponent — FE-011/N-D1 media URL regeneration', () 
     expect(component.mediaUrl as string | null).toBe('blob:single-img');
     expect(startTimerSpy).not.toHaveBeenCalled();
   }));
+
+  it('v4.1: manual mode never auto-advances, overlay omits empty fields, I cycles visibility, and HUD auto-hides', fakeAsync(() => {
+    const entry: Entry = {
+      id: 301,
+      timestamp: 1700000000000,
+      created_at: 1700000000000,
+      updated_at: 1700000000000,
+      status: 'ready',
+      media_type: 'image',
+      mime_type: 'image/jpeg',
+      filename: 'sunset.jpg',
+      media_fields: { width: 1920, height: 1080 },
+      custom_fields: { artist: 'Alice', emptyField: '' },
+    };
+    component.settings = {
+      mode: 'manual',
+      source: 'filtered',
+      delaySeconds: 1,
+      entryLimit: 50,
+      shuffle: false,
+      repeat: false,
+      overlayVisibility: 'always',
+      overlayFields: ['std:filename', 'media:dimensions', 'media:duration', 'custom:artist', 'custom:emptyField'],
+      startEntryId: 301,
+      initialEntries: [entry],
+    };
+    component.customFields = [
+      { id: 1, name: 'artist', type: 'TEXT' },
+      { id: 2, name: 'emptyField', type: 'TEXT' },
+    ];
+
+    component.ngOnInit();
+    tick(5000);
+
+    expect(component.currentEntry?.id).toBe(301);
+    expect(component.overlayRows.map((r) => r.label)).toEqual(['Filename', 'Dimensions', 'artist']);
+    expect(component.isHudVisible).toBeFalse(); // idle auto-hide fired after 2.5s
+
+    // I key cycles overlay visibility always -> hud -> off -> always
+    component.cycleOverlayVisibility();
+    expect(component.overlayVisibility).toBe('hud');
+    component.cycleOverlayVisibility();
+    expect(component.overlayVisibility).toBe('off');
+    component.cycleOverlayVisibility();
+    expect(component.overlayVisibility).toBe('always');
+    discardPeriodicTasks();
+  }));
+
+  it('reveals hidden HUD on background tap and ignores stepPrev at index 0 when repeat is false', () => {
+    const entry = {
+      id: 401,
+      filename: 'first.jpg',
+      media_type: 'image',
+      mime_type: 'image/jpeg',
+      status: 'ready',
+      timestamp: 1700000000000,
+      created_at: 1700000000000,
+      updated_at: 1700000000000,
+    } as Entry;
+    component.settings = {
+      mode: 'manual',
+      source: 'filtered',
+      delaySeconds: 10,
+      entryLimit: 5,
+      shuffle: false,
+      repeat: false,
+      overlayVisibility: 'always',
+      overlayFields: [],
+      initialEntries: [entry],
+    };
+    component.ngOnInit();
+
+    const showSpy = spyOn(
+      component as unknown as { showCurrentIndex: () => void },
+      'showCurrentIndex',
+    );
+    component.stepPrev();
+    expect(showSpy).not.toHaveBeenCalled();
+
+    // Tap background when HUD is hidden -> reveals HUD cleanly.
+    (component as unknown as { hud: { isVisible: boolean } }).hud.isVisible = false;
+    component.onBackgroundPointerDown({ clientX: 100, clientY: 100 } as PointerEvent);
+    component.onBackgroundTap({ clientX: 100, clientY: 100, target: document.createElement('div') } as unknown as MouseEvent);
+    expect(component.isHudVisible).toBeTrue();
+  });
 });

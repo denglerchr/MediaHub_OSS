@@ -135,6 +135,11 @@
                     [value]="entry.custom_fields[col]"
                     variant="table"
                     [stopPropagation]="true"
+                    [dbId]="dbId"
+                    [entry]="entry"
+                    [fieldName]="col"
+                    [siblingEntries]="entries"
+                    [onSelectEntry]="onSelectEntryFromMap"
                   ></app-coordinate-link>
                 </ng-container>
                 <ng-template #defaultCustomValue>

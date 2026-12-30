@@ -135,3 +135,103 @@ func TestBuildSearchQuery_StatusField(t *testing.T) {
 		}
 	})
 }
+
+func TestBuildSearchQuery_NestedGroups(t *testing.T) {
+	dbID := ulid.MustParse("01HGFB9Z5W7ABCDEFGHJKMNPQR")
+	customFields := []repo.CustomFieldDef{
+		{ID: 1, Name: "notes", Type: repo.CustomFieldTypeText},
+	}
+
+	req := repo.SearchRequest{
+		Filter: &repo.FilterGroup{
+			Operator: "and",
+			Conditions: []repo.Condition{
+				{Field: "media_type", Operator: "=", Value: "video"},
+			},
+			Groups: []repo.FilterGroup{
+				{
+					Operator: "or",
+					Conditions: []repo.Condition{
+						{Field: "filename", Operator: "ILIKE", Value: "%vacation%"},
+						{Field: "notes", Operator: "ILIKE", Value: "%vacation%"},
+					},
+				},
+			},
+		},
+	}
+
+	// PostgreSQL dialect keeps ILIKE
+	pgQuery, pgArgs, err := sqlutil.BuildSearchQuery(
+		squirrel.StatementBuilder.PlaceholderFormat(squirrel.Dollar),
+		dbID,
+		req,
+		customFields,
+		sqlutil.SearchDialect{CustomFieldsPrefix: "cf_"},
+	)
+	if err != nil {
+		t.Fatalf("unexpected pg error: %v", err)
+	}
+	if !strings.Contains(pgQuery, `("media_type" = $1 AND ("filename" ILIKE $2 ESCAPE '\' OR "cf_1" ILIKE $3 ESCAPE '\'))`) {
+		t.Fatalf("unexpected pg query: %s", pgQuery)
+	}
+	if len(pgArgs) != 3 || pgArgs[0] != uint8(repo.MediaTypeVideo) || pgArgs[1] != "%vacation%" || pgArgs[2] != "%vacation%" {
+		t.Fatalf("unexpected pg args: %#v", pgArgs)
+	}
+
+	// SQLite dialect maps ILIKE -> LIKE
+	sqQuery, _, err := sqlutil.BuildSearchQuery(
+		squirrel.StatementBuilder,
+		dbID,
+		req,
+		customFields,
+		sqlutil.SearchDialect{
+			CustomFieldsPrefix: "cf_",
+			FormatOperator: func(op string) string {
+				if strings.ToUpper(op) == "ILIKE" {
+					return "LIKE"
+				}
+				return strings.ToUpper(op)
+			},
+		},
+	)
+	if err != nil {
+		t.Fatalf("unexpected sqlite error: %v", err)
+	}
+	if !strings.Contains(sqQuery, `("media_type" = ? AND ("filename" LIKE ? ESCAPE '\' OR "cf_1" LIKE ? ESCAPE '\'))`) {
+		t.Fatalf("unexpected sqlite query: %s", sqQuery)
+	}
+
+	// Empty nested group rejected
+	emptyNested := repo.SearchRequest{
+		Filter: &repo.FilterGroup{
+			Operator: "and",
+			Groups:   []repo.FilterGroup{{Operator: "or"}},
+		},
+	}
+	if _, _, err := sqlutil.BuildSearchQuery(squirrel.StatementBuilder, dbID, emptyNested, customFields, sqlutil.SearchDialect{}); !errors.Is(err, customerrors.ErrValidation) {
+		t.Fatalf("expected ErrValidation for empty nested group, got %v", err)
+	}
+
+	// Exceeding MaxFilterDepth rejected
+	deep := &repo.FilterGroup{
+		Operator:   "and",
+		Conditions: []repo.Condition{{Field: "filename", Operator: "=", Value: "x"}},
+	}
+	for range sqlutil.MaxFilterDepth {
+		deep = &repo.FilterGroup{Operator: "and", Groups: []repo.FilterGroup{*deep}}
+	}
+	if _, _, err := sqlutil.BuildSearchQuery(squirrel.StatementBuilder, dbID, repo.SearchRequest{Filter: deep}, customFields, sqlutil.SearchDialect{}); !errors.Is(err, customerrors.ErrValidation) {
+		t.Fatalf("expected ErrValidation for excessive depth, got %v", err)
+	}
+
+	// Exceeding MaxFilterConditions rejected
+	many := make([]repo.Condition, sqlutil.MaxFilterConditions+1)
+	for i := range many {
+		many[i] = repo.Condition{Field: "filename", Operator: "ILIKE", Value: "%a%"}
+	}
+	if _, _, err := sqlutil.BuildSearchQuery(squirrel.StatementBuilder, dbID, repo.SearchRequest{
+		Filter: &repo.FilterGroup{Operator: "or", Conditions: many},
+	}, customFields, sqlutil.SearchDialect{}); !errors.Is(err, customerrors.ErrValidation) {
+		t.Fatalf("expected ErrValidation for excessive conditions, got %v", err)
+	}
+}

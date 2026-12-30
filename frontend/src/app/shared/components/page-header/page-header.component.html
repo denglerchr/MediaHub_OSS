@@ -1,4 +1,8 @@
-<div class="sticky-header" [class.sticky-header-transparent]="transparent">
+<div
+  class="sticky-header"
+  [class.sticky-header-transparent]="transparent"
+  [class.sticky-header-align-top]="alignTop"
+>
   <div class="page-header-left">
     <a [routerLink]="backLink" class="back-btn" [title]="backTitle" [attr.aria-label]="backTitle">
       <svg

@@ -1,12 +1,37 @@
-<app-modal [modalId]="'entryDetailModal'" [modalTitle]="'Entry Details'" [size]="'lg'">
+<app-modal [modalId]="'entryDetailModal'" [modalTitle]="modalTitle" [size]="'lg'">
   <div class="detail-container" *ngIf="entryForMetadata && currentDatabase; else loading">
-    <div class="entry-preview">
-      <div *ngIf="!isLoadingFile && !loadError" [ngSwitch]="mediaKind">
+    <div
+      class="entry-preview"
+      appImageZoomSwipe
+      [zoomController]="zoom"
+      [zoomEnabled]="mediaKind === 'image'"
+      wheelZoomMode="ctrl"
+      (swipePrev)="stepPrev()"
+      (swipeNext)="stepNext()"
+    >
+      <button
+        *ngIf="hasNavigation"
+        type="button"
+        class="nav-btn nav-btn-prev"
+        (click)="stepPrev(); $event.stopPropagation()"
+        (dblclick)="$event.stopPropagation()"
+        (pointerdown)="$event.stopPropagation()"
+        [disabled]="!canStepPrev"
+        title="Previous entry (←)"
+        aria-label="Previous entry"
+      >
+        &#8249;
+      </button>
+
+      <div *ngIf="displayedEntry && !loadError" class="preview-media-stage" [ngSwitch]="mediaKind">
         <img
           *ngSwitchCase="'image'"
           [src]="fileUrl"
           class="preview-image"
-          alt="Entry preview for ID {{ entryForMetadata.id }}"
+          [style.transform]="zoom.transformStyle"
+          [class.is-interacting]="zoom.isPanning"
+          draggable="false"
+          alt="Entry preview for ID {{ displayedEntry.id }}"
         />
 
         <div *ngSwitchCase="'audio'" class="audio-preview-wrapper">
@@ -15,7 +40,7 @@
             [secureSrc]="previewUrl"
             (imageError)="onPreviewFallbackError()"
             class="audio-waveform"
-            alt="Waveform for {{ entryForMetadata.id }}"
+            alt="Waveform for {{ displayedEntry.id }}"
           />
           <audio
             controls
@@ -42,10 +67,10 @@
             [secureSrc]="previewUrl"
             (imageError)="onPreviewFallbackError()"
             class="stored-preview-image"
-            alt="Preview for {{ entryForMetadata.filename || entryForMetadata.id }}"
+            alt="Preview for {{ displayedEntry.filename || displayedEntry.id }}"
           />
           <p class="preview-caption text-muted">
-            Preview thumbnail for {{ entryForMetadata.mime_type || 'Unknown' }}. Use the download
+            Preview thumbnail for {{ displayedEntry.mime_type || 'Unknown' }}. Use the download
             button below to view the full file locally.
           </p>
         </div>
@@ -53,7 +78,7 @@
         <div *ngSwitchDefault class="generic-file-preview">
           <img src="assets/icons/file-icon.svg" class="file-icon" alt="File Icon" />
           <p class="preview-empty-title text-muted">
-            No preview available for {{ entryForMetadata.mime_type || 'Unknown' }}
+            No preview available for {{ displayedEntry.mime_type || 'Unknown' }}
           </p>
           <p class="preview-caption text-muted">
             Use the download button below to view this file locally.
@@ -61,15 +86,38 @@
         </div>
       </div>
 
-      <div *ngIf="isLoadingFile && !loadError" class="loading-placeholder">
+      <!-- Initial load placeholder (only when no previous frame exists yet) -->
+      <div *ngIf="!displayedEntry && isLoadingFile && !loadError" class="loading-placeholder">
         <div class="spinner" aria-hidden="true"></div>
         <p class="text-muted">Loading media...</p>
       </div>
 
-      <!-- FE-012: explicit error state with retry instead of a forever-spinning modal. -->
+      <!-- Compact translucent spinner overlay kept over the outgoing frame during transitions -->
+      <div *ngIf="displayedEntry && isLoadingFile && !loadError" class="transition-spinner-badge" aria-live="polite">
+        <div class="spinner spinner-sm" aria-hidden="true"></div>
+      </div>
+
       <div *ngIf="loadError" class="loading-placeholder">
         <p class="text-muted">Could not load this entry. Please check your connection.</p>
         <button type="button" class="btn btn-primary" (click)="retryLoad()">Retry</button>
+      </div>
+
+      <button
+        *ngIf="hasNavigation"
+        type="button"
+        class="nav-btn nav-btn-next"
+        (click)="stepNext(); $event.stopPropagation()"
+        (dblclick)="$event.stopPropagation()"
+        (pointerdown)="$event.stopPropagation()"
+        [disabled]="!canStepNext"
+        title="Next entry (→)"
+        aria-label="Next entry"
+      >
+        &#8250;
+      </button>
+
+      <div *ngIf="zoom.isZoomed" class="zoom-hint-badge">
+        {{ zoom.scale | number: '1.0-1' }}&times; &middot; Press 0 to reset
       </div>
     </div>
 
@@ -198,7 +246,15 @@
                     }
                     @case ('COORDINATE') {
                       <td>
-                        <app-coordinate-link [value]="val" variant="detail"></app-coordinate-link>
+                        <app-coordinate-link
+                          [value]="val"
+                          variant="detail"
+                          [dbId]="currentDatabase.id"
+                          [entry]="entryForMetadata"
+                          [fieldName]="field.name"
+                          [siblingEntries]="navEntries"
+                          [onSelectEntry]="onSelectEntryFromMap"
+                        ></app-coordinate-link>
                       </td>
                     }
                     @default {
@@ -221,6 +277,7 @@
           class="btn btn-danger"
           (click)="onDelete()"
           [disabled]="isLoadingFile || !canDeleteEntry(entryForMetadata)"
+          title="Delete Entry (Del)"
         >
           Delete
         </button>
@@ -237,8 +294,16 @@
       </div>
 
       <div class="action-group-right">
-        <!-- FE-011: download via blob + object URL (onDownload) so the tokenized
-             media URL never lands in browser history or download metadata. -->
+        <button
+          *ngIf="canLaunchFullscreen"
+          type="button"
+          class="btn btn-secondary"
+          (click)="onLaunchFullscreen()"
+          title="Open in Fullscreen (F)"
+        >
+          Fullscreen
+        </button>
+
         <button
           type="button"
           class="btn btn-secondary"

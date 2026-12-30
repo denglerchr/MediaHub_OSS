@@ -26,11 +26,13 @@
               "src/assets"
             ],
             "styles": [
+              "node_modules/leaflet/dist/leaflet.css",
               "src/styles.css"
             ],
             "allowedCommonJsDependencies": [
               "jszip",
-              "papaparse"
+              "papaparse",
+              "leaflet"
             ]
           },
           "configurations": {
@@ -91,6 +93,7 @@
               "src/assets"
             ],
             "styles": [
+              "node_modules/leaflet/dist/leaflet.css",
               "src/styles.css"
             ],
             "karmaConfig": "karma.conf.js"

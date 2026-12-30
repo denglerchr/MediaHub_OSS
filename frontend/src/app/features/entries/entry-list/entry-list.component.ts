@@ -1,8 +1,17 @@
 import { CommonModule } from '@angular/common';
-import { Component, OnInit, ChangeDetectorRef, DestroyRef, ViewChild, inject } from '@angular/core';
+import {
+  Component,
+  OnInit,
+  ChangeDetectorRef,
+  DestroyRef,
+  ViewChild,
+  HostListener,
+  inject,
+} from '@angular/core';
+import { FormsModule } from '@angular/forms';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
-import { ActivatedRoute, ParamMap } from '@angular/router';
-import { of, Subject, merge } from 'rxjs';
+import { ActivatedRoute, ParamMap, Router } from '@angular/router';
+import { of, Subject, merge, Observable } from 'rxjs';
 import {
   switchMap,
   finalize,
@@ -10,6 +19,7 @@ import {
   take,
   map,
   distinctUntilChanged,
+  debounceTime,
   tap,
   catchError,
 } from 'rxjs/operators';
@@ -18,7 +28,10 @@ import {
   User,
   SearchRequest,
   SearchFilter,
+  SearchCondition,
+  SearchSort,
   Entry,
+  CoordinateBoundingBox,
   ConfirmationModalData,
 } from '../../../core/models';
 import { DatabaseService } from '../../../core/services/database.service';
@@ -26,6 +39,10 @@ import { EntryService } from '../../../core/services/entry.service';
 import { AuthService } from '../../../core/services/auth.service';
 import { ModalService } from '../../../core/services/modal.service';
 import { NotificationService } from '../../../core/services/notification.service';
+import {
+  EntryViewMode,
+  UserPreferencesService,
+} from '../../../core/services/user-preferences.service';
 import { UploadEntryModalComponent } from '../upload-entry-modal/upload-entry-modal.component';
 import { EntryDetailModalComponent } from '../entry-detail-modal/entry-detail-modal.component';
 import { EditEntryModalComponent } from '../edit-entry-modal/edit-entry-modal.component';
@@ -37,6 +54,7 @@ import { PageHeaderComponent } from '../../../shared/components/page-header/page
 import { EntryGridComponent } from '../entry-grid/entry-grid.component';
 import { EntryListViewComponent } from '../entry-list-view/entry-list-view.component';
 import { FullscreenPlayerComponent } from '../fullscreen-player/fullscreen-player.component';
+import { EntryMapComponent } from '../../../shared/components/entry-map/entry-map.component';
 import { FileDragDropDirective } from '../../../shared/directives/file-drag-drop.directive';
 import {
   getAllowedMediaTypes,
@@ -46,22 +64,57 @@ import {
 import { isReservedCustomFieldName } from '../../../shared/utils/validation';
 import { resolveDatabasePermissions } from '../../../shared/utils/permissions';
 import {
-  ALL_MEDIA_FIELDS,
-  MEDIA_FIELD_TYPES,
   canDeleteEntry,
   canEditEntry,
   formatAllowedMediaTypes,
-  getVisibleMediaFields,
   isEntryProcessing,
+  isEntryQueued,
   isPlayableMediaType,
   resolveEntryMediaType,
 } from '../../../shared/utils/entry-domain';
 import { downloadBlob } from '../../../shared/utils/download';
+import { EntryMapMarkerItem, buildCoordinateMarkers } from '../../../shared/utils/coordinates';
+import { EntrySelectionController } from '../../../shared/utils/entry-selection.controller';
+import {
+  getAllOverlayFieldKeys,
+  isEditableEventTarget,
+} from '../../../shared/utils/entry-viewer.utils';
+import {
+  MAX_SEARCH_FILTER_CONDITIONS,
+  QuickSearchChip,
+  composeSearchFilter,
+  countFilterConditions,
+  removeQuickSearchToken,
+  translateQuickSearch,
+} from '../../../shared/utils/quick-search';
 import {
   AvailableFilter,
   FilterChangedEvent,
+  FilterChipDescriptor,
+  SerializedFilterState,
   EntryFilterComponent,
 } from '../entry-filter/entry-filter.component';
+import {
+  DEFAULT_SORT_OPTIONS,
+  EMPTY_FILTER_STATE,
+  TimestampSortField,
+  buildAvailableFilters,
+  buildSortOptions,
+  buildTableColumns,
+  clearCoordinateBoxInState,
+  compileFilterState,
+  isTimestampSortField,
+  parseEntryListQueryParams,
+  removeFilterChipFromState,
+  serializeEntryListQueryParams,
+  setCoordinateBoxInState,
+} from '../entry-filter/entry-query.utils';
+import {
+  ActiveChipItem,
+  EntryBrowseToolbarComponent,
+} from './entry-browse-toolbar/entry-browse-toolbar.component';
+
+export type { ActiveChipItem };
 
 @Component({
   selector: 'app-entry-list',
@@ -70,19 +123,21 @@ import {
   standalone: true,
   imports: [
     CommonModule,
+    FormsModule,
     PageHeaderComponent,
+    EntryBrowseToolbarComponent,
     EntryFilterComponent,
     EntryGridComponent,
     EntryListViewComponent,
+    EntryMapComponent,
     FullscreenPlayerComponent,
     FileDragDropDirective,
   ],
 })
 export class EntryListComponent implements OnInit {
-  // FE-015: the filter bar is gated behind can_view (*ngIf), so it cannot be a
-  // plain template-ref — its scope would change. A ViewChild keeps the header
-  // button working either way (it is hidden together with the bar).
-  @ViewChild(EntryFilterComponent) entryFilter?: EntryFilterComponent;
+  private static readonly QUICK_SEARCH_DEBOUNCE_MS = 1000;
+
+  @ViewChild(EntryBrowseToolbarComponent) browseToolbar?: EntryBrowseToolbarComponent;
 
   public entriesToShow: Entry[] = [];
   public currentUser: User | null = null;
@@ -90,45 +145,70 @@ export class EntryListComponent implements OnInit {
 
   public isLoading = true;
   public activeFiltersCount = 0;
-  // FE-012: distinguishes "the search failed" from "no results match the filters".
+  public isFilterDrawerCollapsed = true;
   public loadError = false;
   public isBulkProcessing = false;
   public tableColumns: string[] = [];
   public availableFilters: AvailableFilter[] = [];
 
-  public dbId: string | null = null; // UPDATED: dbName -> dbId
+  public dbId: string | null = null;
   public currentDb: Database | null = null;
   public fileAcceptString: string | null = null;
 
-  // Scoped permission flags
-  // FE-015: `can_view` gates the entries list / filters / search; the upload UI is
-  // reachable with `can_create` alone (upload-only accounts).
+  // Permissions
   public canView = false;
   public canCreate = false;
   public canEdit = false;
   public canDelete = false;
 
-  private readonly destroyRef = inject(DestroyRef);
-  private manualFetchTrigger$ = new Subject<void>();
-  // FE-012: re-runs the whole per-database chain after a failed database lookup.
-  private routeRetry$ = new Subject<void>();
+  // Quick Search, Sort & Chips
+  public quickSearchText = '';
+  public isQuickSearchPending = false;
+  public quickSearchChips: QuickSearchChip[] = [];
+  public advancedFilterChips: FilterChipDescriptor[] = [];
+  public activeChips: ActiveChipItem[] = [];
+  public sortField: TimestampSortField = 'timestamp';
+  public sortDirection: 'asc' | 'desc' = 'desc';
+  public sortFieldOptions: Array<{ value: TimestampSortField; label: string }> = [
+    ...DEFAULT_SORT_OPTIONS,
+  ];
+  public serializedFilterState: SerializedFilterState = { ...EMPTY_FILTER_STATE, customFilters: [] };
 
-  // --- STATE PROPERTIES ---
-  public viewMode: 'grid' | 'list' = 'grid';
+  // Map View state
+  public coordinateFields: string[] = [];
+  public selectedMapField = '';
+  public mapMarkers: EntryMapMarkerItem[] = [];
+  public mapPlottedCount = 0;
+  public hasActiveAreaFilter = false;
+
+  // View & Pagination state
+  public viewMode: EntryViewMode = 'grid';
   public currentPage = 1;
   public imagesPerPage = 200;
   public hasNextPage = false;
 
-  private currentFilterConditions: SearchFilter | undefined;
+  // Selection controller (with thin public getters for backwards compatibility)
+  public readonly selection = new EntrySelectionController();
 
-  // --- SELECTION STATE ---
-  public selectedEntryIds = new Set<number>();
-  public lastSelectedEntryId: number | null = null;
-
-  // --- FULLSCREEN PLAYER STATE ---
+  // Fullscreen Player state
   public showFullscreenPlayer = false;
-  // FE-052: typed instead of smuggling the settings through `as any`.
   public fullscreenSettings: FullscreenSettings | null = null;
+
+  private readonly destroyRef = inject(DestroyRef);
+  private readonly router = inject(Router);
+  private readonly userPreferences = inject(UserPreferencesService);
+
+  private manualFetchTrigger$ = new Subject<void>();
+  private routeRetry$ = new Subject<void>();
+  private quickSearchInput$ = new Subject<string>();
+  private quickSearchReset$ = new Subject<void>();
+
+  private advancedConditions: SearchCondition[] = [];
+  private currentFilterConditions: SearchFilter | undefined;
+  private pendingDeepLinkEntryId: number | null = null;
+  private deepLinkHandledForDb: string | null = null;
+  private detailModalOpenedFromList = false;
+  private emptyPageFallbackAttempted = false;
 
   constructor(
     private route: ActivatedRoute,
@@ -138,7 +218,47 @@ export class EntryListComponent implements OnInit {
     private modalService: ModalService,
     private notificationService: NotificationService,
     private cdr: ChangeDetectorRef,
-  ) {}
+  ) {
+    this.viewMode = this.userPreferences.getViewMode();
+    this.imagesPerPage = this.userPreferences.getImagesPerPage();
+  }
+
+  public get selectedEntryIds(): Set<number> {
+    return this.selection.selectedIds;
+  }
+
+  public get lastSelectedEntryId(): number | null {
+    return this.selection.lastSelectedId;
+  }
+
+  public get hasCoordinateFields(): boolean {
+    return this.coordinateFields.length > 0;
+  }
+
+  public get effectiveViewMode(): EntryViewMode {
+    return this.viewMode === 'map' && !this.hasCoordinateFields ? 'grid' : this.viewMode;
+  }
+
+  public get currentSort(): SearchSort {
+    return { field: this.sortField, direction: this.sortDirection };
+  }
+
+  @HostListener('document:keydown', ['$event'])
+  onGlobalKeydown(event: KeyboardEvent): void {
+    if (
+      event.key === '/' &&
+      !event.ctrlKey &&
+      !event.metaKey &&
+      !event.altKey &&
+      !this.showFullscreenPlayer &&
+      !this.modalService.hasOpenModals() &&
+      !isEditableEventTarget(event.target) &&
+      this.canView
+    ) {
+      event.preventDefault();
+      this.browseToolbar?.focusSearch();
+    }
+  }
 
   ngOnInit(): void {
     this.authService.currentUser$.pipe(takeUntilDestroyed(this.destroyRef)).subscribe((user) => {
@@ -147,58 +267,68 @@ export class EntryListComponent implements OnInit {
       if (this.currentDb) {
         this.setupTableColumns(this.currentDb);
       }
+      this.tryOpenPendingDeepLink();
       this.cdr.markForCheck();
     });
+
+    this.modalService
+      .getModalEvents(EntryDetailModalComponent.MODAL_ID)
+      .pipe(takeUntilDestroyed(this.destroyRef))
+      .subscribe((event) => {
+        if (event.action === 'close' && this.detailModalOpenedFromList) {
+          this.detailModalOpenedFromList = false;
+          this.syncEntryParamToUrl(null, false);
+        }
+      });
+
+    this.quickSearchReset$
+      .pipe(
+        switchMap(() =>
+          this.quickSearchInput$.pipe(
+            debounceTime(EntryListComponent.QUICK_SEARCH_DEBOUNCE_MS),
+            tap(() => {
+              this.isQuickSearchPending = false;
+              this.cdr.markForCheck();
+            }),
+            distinctUntilChanged(),
+          ),
+        ),
+        takeUntilDestroyed(this.destroyRef),
+      )
+      .subscribe((query) => {
+        this.applyQuickSearch(query, true);
+      });
+    this.quickSearchReset$.next();
 
     merge(
       this.route.paramMap.pipe(
         map((params: ParamMap) => params.get('id')),
         distinctUntilChanged(),
       ),
-      // FE-012: a retry re-runs the chain for the current id (e.g. after a failed
-      // database lookup).
       this.routeRetry$.pipe(map(() => this.dbId)),
     )
       .pipe(
         switchMap((id) => {
-          if (this.showFullscreenPlayer) {
-            this.closeFullscreenPlayer();
-          }
+          this.closeActiveOverlaysForDbSwitch();
           if (!id) {
-            this.dbId = null;
-            this.currentDb = null;
-            this.fileAcceptString = null;
-            this.hasPlayableMediaTypes = false;
-            this.activeFiltersCount = 0;
-            this.entriesToShow = [];
-            this.tableColumns = [];
-            this.availableFilters = [];
-            this.loadError = false;
+            this.resetDatabaseContext(null);
             this.isLoading = false;
-            this.updatePermissions();
             this.cdr.markForCheck();
             return of(null);
           }
 
-          this.dbId = id;
-          this.currentDb = null;
-          this.fileAcceptString = null;
-          this.hasPlayableMediaTypes = false;
-          this.tableColumns = [];
-          this.activeFiltersCount = 0;
-          this.entriesToShow = [];
-          this.currentPage = 1;
-          this.imagesPerPage = 200;
-          this.hasNextPage = false;
-          this.clearSelection();
-          this.currentFilterConditions = undefined;
-          this.loadError = false;
+          this.resetDatabaseContext(id);
+          const parsedUrl = parseEntryListQueryParams(this.route.snapshot.queryParamMap);
+          this.currentPage = parsedUrl.page;
+          this.quickSearchText = parsedUrl.quickSearchText;
+          this.sortField = parsedUrl.sortField;
+          this.sortDirection = parsedUrl.sortDirection;
+          this.pendingDeepLinkEntryId = parsedUrl.deepLinkEntryId;
+          this.serializedFilterState = parsedUrl.filterState;
           this.isLoading = true;
-          this.updatePermissions();
           this.cdr.markForCheck();
 
           return this.databaseService.selectDatabase(id).pipe(
-            // FE-012: a failed database lookup must not terminate the route pipeline.
             catchError(() => {
               this.loadError = true;
               this.isLoading = false;
@@ -210,16 +340,14 @@ export class EntryListComponent implements OnInit {
                 this.currentDb = db;
                 this.fileAcceptString = getFileAcceptStringForConfig(db.config);
                 this.updatePermissions();
+                this.availableFilters = buildAvailableFilters(db);
+                this.sortFieldOptions = buildSortOptions(db);
+                this.setupCoordinateFields(db);
                 this.setupTableColumns(db);
-                this.setupAvailableFilters(db);
+                this.applyUrlStateForDb(db, parsedUrl.filterState);
               } else {
-                this.currentDb = null;
-                this.fileAcceptString = null;
-                this.hasPlayableMediaTypes = false;
+                this.resetDatabaseContext(id);
                 this.loadError = true;
-                this.updatePermissions();
-                this.tableColumns = [];
-                this.availableFilters = [];
               }
               this.cdr.markForCheck();
             }),
@@ -244,21 +372,15 @@ export class EntryListComponent implements OnInit {
                   this.cdr.markForCheck();
                 }),
                 switchMap(() => {
-                  // FE-015: searching entries requires CanView. A user who only holds
-                  // e.g. CanCreate must not get a 403 here — the list UI is hidden and
-                  // only the upload affordances are offered.
                   if (this.currentUser && !this.canView) {
                     this.isLoading = false;
                     this.entriesToShow = [];
                     this.hasNextPage = false;
+                    this.rebuildMapMarkers();
                     this.cdr.markForCheck();
                     return of([] as Entry[]);
                   }
-                  const searchPayload = this.buildSearchPayload();
-                  // FE-012: keep the error inside the inner stream — one failed search
-                  // must never kill the (long-lived) route subscription. `null` marks
-                  // the error so `next` below does not treat it as an empty result.
-                  return this.entryService.searchEntries(id, searchPayload).pipe(
+                  return this.entryService.searchEntries(id, this.buildSearchPayload()).pipe(
                     catchError(() => {
                       this.loadError = true;
                       this.entriesToShow = [];
@@ -267,6 +389,7 @@ export class EntryListComponent implements OnInit {
                       if (this.currentDb) {
                         this.setupTableColumns(this.currentDb);
                       }
+                      this.rebuildMapMarkers();
                       return of(null);
                     }),
                   );
@@ -281,28 +404,30 @@ export class EntryListComponent implements OnInit {
         next: (entries) => {
           if (!entries) return;
           if (entries.length === 0 && this.currentPage > 1) {
-            this.currentPage--;
+            if (!this.emptyPageFallbackAttempted) {
+              this.emptyPageFallbackAttempted = true;
+              this.currentPage--;
+            } else {
+              this.emptyPageFallbackAttempted = false;
+              this.currentPage = 1;
+            }
+            this.syncStateToUrl();
             this.manualFetchTrigger$.next();
             return;
           }
-          if (entries.length > this.imagesPerPage) {
-            this.hasNextPage = true;
-            this.entriesToShow = entries.slice(0, this.imagesPerPage);
-          } else {
-            this.hasNextPage = false;
-            this.entriesToShow = entries;
-          }
-          this.pruneSelection();
+          this.emptyPageFallbackAttempted = false;
+          this.applyPagedEntries(entries);
+          this.selection.prune(this.entriesToShow);
           this.loadError = false;
           this.isLoading = false;
           if (this.currentDb) {
             this.setupTableColumns(this.currentDb);
           }
+          this.rebuildMapMarkers();
+          this.tryOpenPendingDeepLink();
           this.cdr.markForCheck();
         },
         error: () => {
-          // FE-012: defence in depth — errors are contained in the inner streams above,
-          // this only fires if something outside them fails.
           this.isLoading = false;
           this.loadError = true;
           this.entriesToShow = [];
@@ -310,6 +435,7 @@ export class EntryListComponent implements OnInit {
           if (this.currentDb) {
             this.setupTableColumns(this.currentDb);
           }
+          this.rebuildMapMarkers();
           this.cdr.markForCheck();
         },
       });
@@ -317,11 +443,6 @@ export class EntryListComponent implements OnInit {
     this.entryService.entryCreated$
       .pipe(takeUntilDestroyed(this.destroyRef))
       .subscribe((newEntry) => {
-        // FE-021: only splice a freshly created entry into the *first page of an
-        // unfiltered* view of its own database. On page > 1 the offset pagination
-        // would shift rows (duplicates on Next/Previous), and with a filter active
-        // the entry may not match the filter at all. Those views get a silent
-        // server-side refetch instead (the search contract is authoritative there).
         if (!this.currentDb || newEntry.database_id !== this.currentDb.id) {
           return;
         }
@@ -331,15 +452,15 @@ export class EntryListComponent implements OnInit {
         }
         if (!this.entriesToShow.some((e) => e.id === newEntry.id)) {
           const updated = [newEntry, ...this.entriesToShow];
-          updated.sort((a, b) => (b.timestamp || 0) - (a.timestamp || 0));
-          if (updated.length > this.imagesPerPage) {
-            this.entriesToShow = updated.slice(0, this.imagesPerPage);
-            this.hasNextPage = true;
-          } else {
-            this.entriesToShow = updated;
-          }
-          this.pruneSelection();
+          updated.sort((a, b) => {
+            const aVal = (a[this.sortField] ?? a.timestamp) || 0;
+            const bVal = (b[this.sortField] ?? b.timestamp) || 0;
+            return this.sortDirection === 'asc' ? aVal - bVal : bVal - aVal;
+          });
+          this.applyPagedEntries(updated);
+          this.selection.prune(this.entriesToShow);
           this.setupTableColumns(this.currentDb);
+          this.rebuildMapMarkers();
           this.cdr.markForCheck();
         }
       });
@@ -357,14 +478,402 @@ export class EntryListComponent implements OnInit {
         if (index !== -1) {
           this.entriesToShow[index] = { ...this.entriesToShow[index], ...updatedEntry };
           this.entriesToShow = [...this.entriesToShow];
-          this.pruneSelection();
+          this.selection.prune(this.entriesToShow);
           this.setupTableColumns(this.currentDb);
+          this.rebuildMapMarkers();
           this.cdr.markForCheck();
         }
       });
   }
 
-  // Calculates permissions for the currently selected database
+  private closeActiveOverlaysForDbSwitch(): void {
+    if (this.showFullscreenPlayer) {
+      this.closeFullscreenPlayer();
+    }
+    if (this.detailModalOpenedFromList) {
+      this.detailModalOpenedFromList = false;
+      this.modalService.close(EntryDetailModalComponent.MODAL_ID);
+    }
+    this.quickSearchReset$.next();
+    this.isQuickSearchPending = false;
+  }
+
+  private resetDatabaseContext(dbId: string | null): void {
+    this.dbId = dbId;
+    this.currentDb = null;
+    this.fileAcceptString = null;
+    this.hasPlayableMediaTypes = false;
+    this.tableColumns = [];
+    this.availableFilters = [];
+    this.activeFiltersCount = 0;
+    this.isFilterDrawerCollapsed = true;
+    this.entriesToShow = [];
+    this.coordinateFields = [];
+    this.selectedMapField = '';
+    this.mapMarkers = [];
+    this.mapPlottedCount = 0;
+    this.hasActiveAreaFilter = false;
+    this.imagesPerPage = this.userPreferences.getImagesPerPage();
+    this.viewMode = this.userPreferences.getViewMode();
+    this.sortField = 'timestamp';
+    this.sortDirection = 'desc';
+    this.hasNextPage = false;
+    this.clearSelection();
+    this.deepLinkHandledForDb = null;
+    this.pendingDeepLinkEntryId = null;
+    this.emptyPageFallbackAttempted = false;
+    this.advancedConditions = [];
+    this.advancedFilterChips = [];
+    this.quickSearchChips = [];
+    this.activeChips = [];
+    this.serializedFilterState = { ...EMPTY_FILTER_STATE, customFilters: [] };
+    this.currentFilterConditions = undefined;
+    this.loadError = false;
+    this.updatePermissions();
+  }
+
+  private applyUrlStateForDb(db: Database, urlFilterState: SerializedFilterState): void {
+    if (!this.sortFieldOptions.some((o) => o.value === this.sortField)) {
+      this.sortField = 'timestamp';
+      this.sortDirection = 'desc';
+    }
+    const compiled = compileFilterState(urlFilterState, this.availableFilters);
+    this.serializedFilterState = compiled.state;
+    this.advancedConditions = compiled.conditions;
+    this.advancedFilterChips = compiled.chips;
+
+    const translated = translateQuickSearch(this.quickSearchText, db.custom_fields);
+    const composed = composeSearchFilter(this.advancedConditions, translated.groups);
+    if (countFilterConditions(composed) <= MAX_SEARCH_FILTER_CONDITIONS) {
+      this.quickSearchChips = translated.chips;
+      this.currentFilterConditions = composed;
+    } else {
+      this.quickSearchChips = [];
+      this.currentFilterConditions = composeSearchFilter(this.advancedConditions, []);
+    }
+    this.recomputeHasActiveAreaFilter();
+    this.rebuildActiveChips();
+  }
+
+  // --- Quick Search, Sort & Chips ---
+
+  public onQuickSearchInput(value: string): void {
+    this.quickSearchText = value;
+    this.isQuickSearchPending = true;
+    this.quickSearchInput$.next(value);
+  }
+
+  public onQuickSearchEnter(): void {
+    this.quickSearchReset$.next();
+    this.isQuickSearchPending = false;
+    this.applyQuickSearch(this.quickSearchText, true);
+  }
+
+  public onQuickSearchEscape(): void {
+    if (this.quickSearchText) {
+      this.clearQuickSearch();
+    } else {
+      this.browseToolbar?.blurSearch();
+    }
+  }
+
+  public clearQuickSearch(): void {
+    this.quickSearchText = '';
+    this.quickSearchReset$.next();
+    this.isQuickSearchPending = false;
+    this.applyQuickSearch('', true);
+  }
+
+  private applyQuickSearch(query: string, triggerFetch: boolean): void {
+    if (!this.currentDb) {
+      this.quickSearchText = query;
+      return;
+    }
+    this.applyComposedFilters({
+      triggerFetch,
+      nextQuickQuery: query,
+      limitMessage:
+        'Search query generates too many conditions. Please shorten it or use field:value shorthand.',
+    });
+  }
+
+  private applyComposedFilters(options: {
+    triggerFetch: boolean;
+    limitMessage: string;
+    nextQuickQuery?: string;
+    nextSort?: { field: TimestampSortField; direction: 'asc' | 'desc' };
+    nextAdvanced?: {
+      conditions: SearchCondition[];
+      chips: FilterChipDescriptor[];
+      state: SerializedFilterState;
+      limit: number;
+    };
+  }): boolean {
+    const query = options.nextQuickQuery ?? this.quickSearchText;
+    const advConditions = options.nextAdvanced?.conditions ?? this.advancedConditions;
+    const translated = translateQuickSearch(query, this.currentDb?.custom_fields ?? []);
+    const composed = composeSearchFilter(advConditions, translated.groups);
+    if (countFilterConditions(composed) > MAX_SEARCH_FILTER_CONDITIONS) {
+      this.notificationService.showInfo(options.limitMessage);
+      return false;
+    }
+    if (options.nextQuickQuery !== undefined) {
+      this.quickSearchText = options.nextQuickQuery;
+    }
+    if (options.nextSort) {
+      this.sortField = options.nextSort.field;
+      this.sortDirection = options.nextSort.direction;
+    }
+    if (options.nextAdvanced) {
+      this.advancedConditions = options.nextAdvanced.conditions;
+      this.advancedFilterChips = options.nextAdvanced.chips;
+      this.serializedFilterState = options.nextAdvanced.state;
+      this.imagesPerPage = options.nextAdvanced.limit;
+      this.userPreferences.setImagesPerPage(options.nextAdvanced.limit);
+    }
+    this.quickSearchChips = translated.chips;
+    this.currentFilterConditions = composed;
+    this.recomputeHasActiveAreaFilter();
+    this.rebuildActiveChips();
+    if (options.triggerFetch) {
+      this.emptyPageFallbackAttempted = false;
+      this.currentPage = 1;
+      this.syncStateToUrl();
+      this.manualFetchTrigger$.next();
+    }
+    this.cdr.markForCheck();
+    return true;
+  }
+
+  private applyPagedEntries(entries: Entry[]): void {
+    if (entries.length > this.imagesPerPage) {
+      this.hasNextPage = true;
+      this.entriesToShow = entries.slice(0, this.imagesPerPage);
+    } else {
+      this.hasNextPage = false;
+      this.entriesToShow = entries;
+    }
+  }
+
+  public onSortFieldChange(field: string): void {
+    this.sortField = isTimestampSortField(field) ? field : 'timestamp';
+    this.rebuildActiveChips();
+    this.currentPage = 1;
+    this.syncStateToUrl();
+    this.manualFetchTrigger$.next();
+    this.cdr.markForCheck();
+  }
+
+  public toggleSortDirection(): void {
+    this.sortDirection = this.sortDirection === 'desc' ? 'asc' : 'desc';
+    this.rebuildActiveChips();
+    this.currentPage = 1;
+    this.syncStateToUrl();
+    this.manualFetchTrigger$.next();
+    this.cdr.markForCheck();
+  }
+
+  public removeActiveChip(chip: ActiveChipItem): void {
+    if (chip.source === 'quick' && typeof chip.quickTokenIndex === 'number') {
+      const next = removeQuickSearchToken(this.quickSearchText, chip.quickTokenIndex);
+      this.quickSearchReset$.next();
+      this.isQuickSearchPending = false;
+      this.applyQuickSearch(next, true);
+    } else if (chip.source === 'advanced' && chip.advancedChip) {
+      this.applyAdvancedStateUpdate(
+        removeFilterChipFromState(this.serializedFilterState, chip.advancedChip),
+      );
+    } else if (chip.source === 'sort') {
+      this.sortField = 'timestamp';
+      this.sortDirection = 'desc';
+      this.rebuildActiveChips();
+      this.currentPage = 1;
+      this.syncStateToUrl();
+      this.manualFetchTrigger$.next();
+      this.cdr.markForCheck();
+    }
+  }
+
+  public clearAllActiveFilters(): void {
+    this.quickSearchText = '';
+    this.quickSearchReset$.next();
+    this.isQuickSearchPending = false;
+    this.sortField = 'timestamp';
+    this.sortDirection = 'desc';
+    this.applyAdvancedStateUpdate({ ...EMPTY_FILTER_STATE, customFilters: [] });
+  }
+
+  private applyAdvancedStateUpdate(nextState: SerializedFilterState): void {
+    const compiled = compileFilterState(nextState, this.availableFilters);
+    this.applyComposedFilters({
+      triggerFetch: true,
+      nextQuickQuery: this.quickSearchText,
+      nextAdvanced: {
+        conditions: compiled.conditions,
+        chips: compiled.chips,
+        state: compiled.state,
+        limit: this.imagesPerPage,
+      },
+      limitMessage: 'Combined filters exceed maximum condition limit. Please simplify your query.',
+    });
+  }
+
+  private rebuildActiveChips(): void {
+    const chips: ActiveChipItem[] = [
+      ...this.quickSearchChips.map(
+        (q): ActiveChipItem => ({
+          id: q.id,
+          label: q.label,
+          source: 'quick',
+          quickTokenIndex: q.tokenIndex,
+        }),
+      ),
+      ...this.advancedFilterChips.map(
+        (a): ActiveChipItem => ({
+          id: a.id,
+          label: a.label,
+          source: 'advanced',
+          advancedChip: a,
+        }),
+      ),
+    ];
+    if (this.sortField !== 'timestamp' || this.sortDirection !== 'desc') {
+      const sortLabel =
+        this.sortFieldOptions.find((o) => o.value === this.sortField)?.label ?? this.sortField;
+      chips.push({
+        id: 'sort-active',
+        label: `Sort: ${sortLabel} ${this.sortDirection === 'desc' ? '↓' : '↑'}`,
+        source: 'sort',
+      });
+    }
+    this.activeChips = chips;
+  }
+
+  // --- Map View Helpers ---
+
+  private setupCoordinateFields(db: Database): void {
+    this.coordinateFields = db.custom_fields
+      .filter((f) => f.type === 'COORDINATE' && !isReservedCustomFieldName(f.name))
+      .map((f) => f.name);
+    this.selectedMapField =
+      this.coordinateFields.length > 0 && this.coordinateFields.includes(this.selectedMapField)
+        ? this.selectedMapField
+        : (this.coordinateFields[0] ?? '');
+  }
+
+  private recomputeHasActiveAreaFilter(): void {
+    this.hasActiveAreaFilter =
+      !!this.selectedMapField &&
+      this.advancedConditions.some(
+        (c) => c.field === this.selectedMapField && c.operator === 'in_box',
+      );
+  }
+
+  public onMapFieldChange(fieldName: string): void {
+    this.selectedMapField = fieldName;
+    this.recomputeHasActiveAreaFilter();
+    this.rebuildMapMarkers();
+    this.cdr.markForCheck();
+  }
+
+  private rebuildMapMarkers(): void {
+    this.mapMarkers = buildCoordinateMarkers(this.entriesToShow, this.selectedMapField);
+    this.mapPlottedCount = this.mapMarkers.length;
+  }
+
+  public onMapAreaFilterRequested(box: CoordinateBoundingBox): void {
+    if (!this.selectedMapField) return;
+    this.applyAdvancedStateUpdate(
+      setCoordinateBoxInState(this.serializedFilterState, this.selectedMapField, box),
+    );
+  }
+
+  public onMapAreaFilterCleared(): void {
+    if (!this.selectedMapField) return;
+    this.applyAdvancedStateUpdate(
+      clearCoordinateBoxInState(this.serializedFilterState, this.selectedMapField),
+    );
+  }
+
+  // --- URL Sync & Deep Links ---
+
+  private syncStateToUrl(replaceUrl = true): void {
+    if (!this.dbId) return;
+    void this.router.navigate([], {
+      relativeTo: this.route,
+      queryParams: serializeEntryListQueryParams({
+        page: this.currentPage,
+        quickSearchText: this.quickSearchText,
+        sortField: this.sortField,
+        sortDirection: this.sortDirection,
+        filterState: this.serializedFilterState,
+      }),
+      queryParamsHandling: 'merge',
+      replaceUrl,
+    });
+  }
+
+  private syncEntryParamToUrl(entryId: number | null, pushHistory: boolean): void {
+    if (!this.dbId) return;
+    void this.router.navigate([], {
+      relativeTo: this.route,
+      queryParams: { entry: entryId },
+      queryParamsHandling: 'merge',
+      replaceUrl: !pushHistory,
+    });
+  }
+
+  private tryOpenPendingDeepLink(): void {
+    if (!this.dbId || this.pendingDeepLinkEntryId === null || this.deepLinkHandledForDb === this.dbId) {
+      return;
+    }
+    if (!this.canView) {
+      if (this.currentUser) {
+        this.deepLinkHandledForDb = this.dbId;
+        this.pendingDeepLinkEntryId = null;
+        this.syncEntryParamToUrl(null, false);
+      }
+      return;
+    }
+    const targetId = this.pendingDeepLinkEntryId;
+    this.deepLinkHandledForDb = this.dbId;
+    this.pendingDeepLinkEntryId = null;
+
+    const existing = this.entriesToShow.find((e) => e.id === targetId);
+    if (existing) {
+      if (isEntryProcessing(existing)) {
+        this.notificationService.showInfo('Entry processing...');
+        this.syncEntryParamToUrl(null, false);
+        return;
+      }
+      this.openDetailModal(existing, false);
+      return;
+    }
+
+    const dbId = this.dbId;
+    this.entryService
+      .getEntryMeta(dbId, targetId, { silent: true })
+      .pipe(takeUntilDestroyed(this.destroyRef))
+      .subscribe({
+        next: (entry) => {
+          if (this.dbId !== dbId) return;
+          if (isEntryProcessing(entry)) {
+            this.notificationService.showInfo('Entry processing...');
+            this.syncEntryParamToUrl(null, false);
+            return;
+          }
+          this.openDetailModal(entry, false);
+        },
+        error: () => {
+          if (this.dbId !== dbId) return;
+          this.notificationService.showInfo(`Entry #${targetId} could not be found.`);
+          this.syncEntryParamToUrl(null, false);
+        },
+      });
+  }
+
+  // --- Permissions & Filter Setup ---
+
   private updatePermissions(): void {
     const perms = resolveDatabasePermissions(this.currentUser, this.currentDb ? this.dbId : null);
     this.canView = perms.canView;
@@ -374,21 +883,26 @@ export class EntryListComponent implements OnInit {
   }
 
   onFilterApplied(event: FilterChangedEvent): void {
-    this.currentFilterConditions = event.filter;
-    this.imagesPerPage = event.limit;
-    this.currentPage = 1;
-    this.manualFetchTrigger$.next();
+    this.quickSearchReset$.next();
+    this.isQuickSearchPending = false;
+    this.applyComposedFilters({
+      triggerFetch: true,
+      nextSort: { field: event.sortField, direction: event.sortDirection },
+      nextAdvanced: {
+        conditions: event.conditions,
+        chips: event.chips,
+        state: event.state,
+        limit: event.limit,
+      },
+      limitMessage: 'Combined filters exceed maximum condition limit. Please simplify your query.',
+    });
   }
 
-  /** FE-015/FE-027: header button → collapse toggle of the (can_view-gated) filter bar. */
   toggleFilters(): void {
-    this.entryFilter?.toggleCollapse();
+    this.isFilterDrawerCollapsed = !this.isFilterDrawerCollapsed;
+    this.cdr.markForCheck();
   }
 
-  /**
-   * FE-012: recovers from a failed load without touching filters/page. A failed
-   * search is retried in place; a failed database lookup re-runs the whole chain.
-   */
   retryLoad(): void {
     if (this.loadError && !this.currentDb && this.dbId) {
       this.loadError = false;
@@ -399,133 +913,43 @@ export class EntryListComponent implements OnInit {
     this.manualFetchTrigger$.next();
   }
 
-  private buildSearchPayload(): SearchRequest {
+  private buildSearchPayload(pageOverride?: number, limitOverride?: number): SearchRequest {
+    const page = pageOverride ?? this.currentPage;
+    const limit = limitOverride ?? this.imagesPerPage;
     const payload: SearchRequest = {
-      pagination: {
-        limit: this.imagesPerPage + 1,
-        offset: (this.currentPage - 1) * this.imagesPerPage,
-      },
-      sort: { field: 'timestamp', direction: 'desc' },
+      pagination: { limit: limit + 1, offset: (page - 1) * limit },
+      sort: this.currentSort,
     };
-
     if (this.currentFilterConditions) {
       payload.filter = this.currentFilterConditions;
     }
     return payload;
   }
 
-  private setupAvailableFilters(db: Database): void {
-    const filters: AvailableFilter[] = [
-      { name: 'timestamp', type: 'INTEGER' },
-      { name: 'filesize', type: 'INTEGER' },
-      { name: 'media_type', type: 'MEDIA_TYPE' },
-      { name: 'mime_type', type: 'TEXT' },
-      { name: 'filename', type: 'TEXT' },
-      { name: 'status', type: 'STATUS' },
-    ];
-
-    for (const fieldName of ALL_MEDIA_FIELDS) {
-      filters.push({
-        name: fieldName,
-        type: MEDIA_FIELD_TYPES[fieldName],
-      });
-    }
-
-    // FE-049: never offer a filter for a name that collides with a standard/media
-    // field — it would target the wrong column (see setupTableColumns).
-    filters.push(
-      ...db.custom_fields.filter(
-        (field) =>
-          !filters.some((existing) => existing.name === field.name) &&
-          !isReservedCustomFieldName(field.name),
-      ),
-    );
-    filters.sort((a, b) => a.name.localeCompare(b.name));
-    this.availableFilters = filters;
+  private setupTableColumns(db: Database): void {
+    this.tableColumns = buildTableColumns(db, this.entriesToShow, this.canEdit || this.canDelete);
+    this.hasPlayableMediaTypes =
+      getAllowedMediaTypes(db.config).some(isPlayableMediaType) ||
+      this.entriesToShow.some((e) => isPlayableMediaType(resolveEntryMediaType(e)));
   }
 
-  // --- SELECTION LOGIC ---
+  // --- Selection & Bulk Actions ---
 
   toggleSelection(event: { entry: Entry; event: MouseEvent }): void {
-    const { entry, event: mouseEvent } = event;
-    const entryId = entry.id;
-
-    if (mouseEvent.shiftKey) {
-      const selection = window.getSelection();
-      if (selection) {
-        selection.removeAllRanges();
-      }
-    }
-
-    const newSelection = new Set(this.selectedEntryIds);
-
-    if (mouseEvent.shiftKey && this.lastSelectedEntryId !== null) {
-      const lastIndex = this.entriesToShow.findIndex((e) => e.id === this.lastSelectedEntryId);
-      const currentIndex = this.entriesToShow.findIndex((e) => e.id === entryId);
-
-      if (lastIndex !== -1 && currentIndex !== -1) {
-        const start = Math.min(lastIndex, currentIndex);
-        const end = Math.max(lastIndex, currentIndex);
-        for (let i = start; i <= end; i++) {
-          newSelection.add(this.entriesToShow[i].id);
-        }
-      } else if (newSelection.has(entryId)) {
-        newSelection.delete(entryId);
-        this.lastSelectedEntryId = null;
-      } else {
-        newSelection.add(entryId);
-        this.lastSelectedEntryId = entryId;
-      }
-    } else {
-      if (newSelection.has(entryId)) {
-        newSelection.delete(entryId);
-        this.lastSelectedEntryId = null;
-      } else {
-        newSelection.add(entryId);
-        this.lastSelectedEntryId = entryId;
-      }
-    }
-
-    this.selectedEntryIds = newSelection;
+    this.selection.toggle(event.entry, event.event, this.entriesToShow);
   }
 
   clearSelection(): void {
-    this.selectedEntryIds = new Set<number>();
-    this.lastSelectedEntryId = null;
+    this.selection.clear();
   }
-
-  private pruneSelection(): void {
-    if (this.selectedEntryIds.size === 0 && this.lastSelectedEntryId === null) {
-      return;
-    }
-    const visibleIds = new Set(this.entriesToShow.map((e) => e.id));
-    let changed = false;
-    const nextSelection = new Set<number>();
-    for (const id of this.selectedEntryIds) {
-      if (visibleIds.has(id)) {
-        nextSelection.add(id);
-      } else {
-        changed = true;
-      }
-    }
-    if (changed) {
-      this.selectedEntryIds = nextSelection;
-    }
-    if (this.lastSelectedEntryId !== null && !visibleIds.has(this.lastSelectedEntryId)) {
-      this.lastSelectedEntryId = null;
-    }
-  }
-
-  // --- BULK ACTIONS ---
 
   onBulkDownload(): void {
-    if (!this.dbId || this.selectedEntryIds.size === 0) return; // UPDATED
+    if (!this.dbId || this.selectedEntryIds.size === 0) return;
     const dbId = this.dbId;
     const dbName = this.currentDb?.name || 'database';
     this.isBulkProcessing = true;
-    const ids = Array.from(this.selectedEntryIds);
     this.entryService
-      .bulkExportEntries(dbId, ids) // UPDATED
+      .bulkExportEntries(dbId, Array.from(this.selectedEntryIds))
       .pipe(
         takeUntilDestroyed(this.destroyRef),
         finalize(() => (this.isBulkProcessing = false)),
@@ -534,29 +958,27 @@ export class EntryListComponent implements OnInit {
         next: (blob) => {
           downloadBlob(blob, `${dbName}_export.zip`);
           this.notificationService.showSuccess('Export downloaded successfully.');
-          if (this.dbId === dbId) {
-            this.clearSelection();
-          }
+          if (this.dbId === dbId) this.clearSelection();
         },
         error: () => {},
       });
   }
 
   onBulkDelete(): void {
-    if (!this.dbId || !this.currentDb || this.selectedEntryIds.size === 0) return; // UPDATED
-    const blockedSelected = this.entriesToShow.find(
+    if (!this.dbId || !this.currentDb || this.selectedEntryIds.size === 0) return;
+    const blocked = this.entriesToShow.find(
       (e) => this.selectedEntryIds.has(e.id) && !canDeleteEntry(e),
     );
-    if (blockedSelected) {
+    if (blocked) {
       return this.notificationService.showError(
-        `Cannot delete: entry ${blockedSelected.id} is still ${blockedSelected.status}.`,
+        `Cannot delete: entry ${blocked.id} is still ${blocked.status}.`,
       );
     }
     const dbId = this.dbId;
     const ids = Array.from(this.selectedEntryIds);
     const modalData: ConfirmationModalData = {
       title: 'Confirm Bulk Deletion',
-      message: `Are you sure you want to delete ${ids.length} selected entries from '${this.currentDb.name}'?`, // Display name
+      message: `Are you sure you want to delete ${ids.length} selected entries from '${this.currentDb.name}'?`,
     };
     this.modalService
       .confirm(modalData)
@@ -564,50 +986,21 @@ export class EntryListComponent implements OnInit {
       .subscribe(() => {
         this.isBulkProcessing = true;
         this.entryService
-          .bulkDeleteEntries(dbId, ids) // UPDATED
+          .bulkDeleteEntries(dbId, ids)
           .pipe(
             takeUntilDestroyed(this.destroyRef),
             finalize(() => (this.isBulkProcessing = false)),
           )
           .subscribe({
             next: () => {
-              if (this.dbId === dbId) {
-                this.clearSelection();
-              }
+              if (this.dbId === dbId) this.clearSelection();
             },
             error: () => {},
           });
       });
   }
 
-  // --- UI Setup & Modals ---
-
-  private setupTableColumns(db: Database): void {
-    const standardColumns = [
-      'id',
-      'timestamp',
-      'filename',
-      'media_type',
-      'mime_type',
-      'filesize',
-      'status',
-      ...getVisibleMediaFields(db.config, this.entriesToShow),
-    ];
-
-    // FE-049: a custom field colliding with a standard/media column would render the
-    // column twice (duplicate trackBy keys) and bind the wrong values. The backend
-    // now reserves these names in AddField, but older databases can still carry such
-    // fields — drop the collisions defensively.
-    const customColumns = db.custom_fields
-      .map((field) => field.name)
-      .filter((name) => !standardColumns.includes(name) && !isReservedCustomFieldName(name));
-    const actionColumn = this.canEdit || this.canDelete ? ['actions'] : [];
-
-    this.tableColumns = ['Preview', ...standardColumns, ...customColumns, ...actionColumn];
-    this.hasPlayableMediaTypes =
-      getAllowedMediaTypes(db.config).some(isPlayableMediaType) ||
-      this.entriesToShow.some((e) => isPlayableMediaType(resolveEntryMediaType(e)));
-  }
+  // --- Modals, Fullscreen, Upload & Pagination ---
 
   openUploadModal(fileInput?: HTMLInputElement): void {
     if (!this.dbId || !this.currentDb) {
@@ -628,30 +1021,27 @@ export class EntryListComponent implements OnInit {
 
   onFabFileSelected(event: Event): void {
     const input = event.target as HTMLInputElement;
-    if (!input.files || input.files.length === 0 || !this.currentDb) {
-      return;
-    }
-
+    if (!input.files || input.files.length === 0 || !this.currentDb) return;
     this.handleIncomingFiles(Array.from(input.files), 'selected');
   }
 
   openEditModal(entry: Entry): void {
-    if (this.dbId) {
-      if (!canEditEntry(entry))
-        return this.notificationService.showError(`Cannot edit ${entry.status} entry.`);
-      this.entryService.selectEntry(entry);
-      this.modalService.open(EditEntryModalComponent.MODAL_ID);
+    if (!this.dbId) return;
+    if (!canEditEntry(entry)) {
+      return this.notificationService.showError(`Cannot edit ${entry.status} entry.`);
     }
+    this.entryService.selectEntry(entry);
+    this.modalService.open(EditEntryModalComponent.MODAL_ID);
   }
 
   openDeleteConfirm(entry: Entry): void {
     if (!this.currentDb) return;
-    if (!canDeleteEntry(entry))
+    if (!canDeleteEntry(entry)) {
       return this.notificationService.showError(`Cannot delete ${entry.status} entry.`);
+    }
     const dbId = this.currentDb.id;
-    const modalData: ConfirmationModalData = { message: `Delete entry ${entry.id}?` };
     this.modalService
-      .confirm(modalData)
+      .confirm({ message: `Delete entry ${entry.id}?` })
       .pipe(filter(Boolean), takeUntilDestroyed(this.destroyRef))
       .subscribe(() => {
         this.entryService
@@ -666,17 +1056,42 @@ export class EntryListComponent implements OnInit {
       this.notificationService.showInfo('Please select a database first.');
       return;
     }
-
     this.modalService
       .open(FullscreenSettingsModalComponent.MODAL_ID)
       .pipe(take(1), takeUntilDestroyed(this.destroyRef))
       .subscribe((result) => {
         if (result) {
-          this.fullscreenSettings = result;
+          this.fullscreenSettings = {
+            ...result,
+            activeFilter: result.source === 'filtered' ? this.currentFilterConditions : undefined,
+            activeSort: this.currentSort,
+          };
           this.showFullscreenPlayer = true;
           this.cdr.detectChanges();
         }
       });
+  }
+
+  private launchQuickFullscreen(entry: Entry): void {
+    if (!this.dbId || !this.currentDb) return;
+    const isOnCurrentPage = this.entriesToShow.some((e) => e.id === entry.id);
+    const initialEntries = isOnCurrentPage ? [...this.entriesToShow] : [entry];
+    this.fullscreenSettings = {
+      mode: 'manual',
+      source: 'filtered',
+      delaySeconds: 20,
+      entryLimit: Math.max(initialEntries.length, 1),
+      shuffle: false,
+      repeat: false,
+      overlayVisibility: 'always',
+      overlayFields: getAllOverlayFieldKeys(this.currentDb.custom_fields),
+      startEntryId: entry.id,
+      activeFilter: this.currentFilterConditions,
+      activeSort: this.currentSort,
+      initialEntries,
+    };
+    this.showFullscreenPlayer = true;
+    this.cdr.detectChanges();
   }
 
   closeFullscreenPlayer(): void {
@@ -685,28 +1100,76 @@ export class EntryListComponent implements OnInit {
     this.cdr.markForCheck();
   }
 
-  openDetailModal(entry: Entry): void {
-    if (this.dbId) {
-      if (isEntryProcessing(entry)) return this.notificationService.showInfo('Entry processing...');
-      this.entryService.selectEntry(entry);
-      this.modalService.open(EntryDetailModalComponent.MODAL_ID);
+  openDetailModal(entry: Entry, _pushUrlHistory = false): void {
+    if (!this.dbId) return;
+    if (isEntryProcessing(entry)) {
+      this.notificationService.showInfo('Entry processing...');
+      return;
     }
+    const dbId = this.dbId;
+    const navContext = {
+      dbId,
+      entries: [...this.entriesToShow],
+      currentPage: this.currentPage,
+      hasNextPage: this.hasNextPage,
+      requestPage: (targetPage: number): Observable<Entry[]> =>
+        this.entryService.searchEntries(dbId, this.buildSearchPayload(targetPage)).pipe(
+          map((fetched) => {
+            if (this.dbId !== dbId || fetched.length === 0) {
+              return [] as Entry[];
+            }
+            const pageSlice =
+              fetched.length > this.imagesPerPage ? fetched.slice(0, this.imagesPerPage) : fetched;
+            const hasReady = pageSlice.some((e) => !isEntryProcessing(e) && !isEntryQueued(e));
+            if (hasReady) {
+              this.emptyPageFallbackAttempted = false;
+              this.currentPage = targetPage;
+              this.applyPagedEntries(fetched);
+              this.clearSelection();
+              if (this.currentDb) {
+                this.setupTableColumns(this.currentDb);
+              }
+              navContext.hasNextPage = this.hasNextPage;
+              navContext.currentPage = this.currentPage;
+              navContext.entries = [...this.entriesToShow];
+              this.rebuildMapMarkers();
+              this.syncStateToUrl(true);
+              this.cdr.markForCheck();
+            }
+            return pageSlice;
+          }),
+        ),
+      onEntryChanged: (nextEntry: Entry) => this.syncEntryParamToUrl(nextEntry.id, false),
+      onLaunchFullscreen: (targetEntry: Entry) => this.launchQuickFullscreen(targetEntry),
+    };
+
+    this.detailModalOpenedFromList = true;
+    this.entryService.selectEntry(entry);
+    this.syncEntryParamToUrl(entry.id, false);
+    this.modalService.open(EntryDetailModalComponent.MODAL_ID, { navigation: navContext });
   }
 
-  public setViewMode(mode: 'grid' | 'list'): void {
+  public setViewMode(mode: EntryViewMode): void {
     this.viewMode = mode;
+    this.userPreferences.setViewMode(mode);
+    if (mode === 'map') {
+      this.rebuildMapMarkers();
+    }
     this.cdr.markForCheck();
   }
 
   public nextPage(): void {
     if (this.hasNextPage) {
       this.currentPage++;
+      this.syncStateToUrl();
       this.manualFetchTrigger$.next();
     }
   }
+
   public prevPage(): void {
     if (this.currentPage > 1) {
       this.currentPage--;
+      this.syncStateToUrl();
       this.manualFetchTrigger$.next();
     }
   }
@@ -716,13 +1179,11 @@ export class EntryListComponent implements OnInit {
       this.notificationService.showInfo('Cannot upload here.');
       return;
     }
-
     this.handleIncomingFiles(files, 'dropped');
   }
 
   private handleIncomingFiles(files: File[], source: 'selected' | 'dropped'): void {
     if (!this.currentDb) return;
-
     const validFiles = files.filter((f) => isFileAllowedForConfig(this.currentDb!.config, f));
     if (validFiles.length === 0) {
       this.notificationService.showError(
@@ -730,13 +1191,11 @@ export class EntryListComponent implements OnInit {
       );
       return;
     }
-
     if (validFiles.length < files.length) {
       this.notificationService.showInfo(
         `Skipped ${files.length - validFiles.length} file(s) of invalid type.`,
       );
     }
-
     this.modalService.open(UploadEntryModalComponent.MODAL_ID, { files: validFiles });
   }
 }

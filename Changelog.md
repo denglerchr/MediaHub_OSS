@@ -1,11 +1,14 @@
-# v4.1 (upcoming)
+# v4.1
+
+Features:
+
+- smart search function and sorting options in advanced filter options
+- add map view of entries for databases with coord fields 
 
 Improvements:
 
 - frontend entry detail navigation with arrow keys and left/right buttons
 - improved full screen mode, with options for overlay of properties
-- smart search function
-- map view of queries entries
 
 # v4.0
 
