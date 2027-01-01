@@ -34,6 +34,7 @@ type mockHousekeepingRepo struct {
 	houseKeepingWasCalledFunc      func(ctx context.Context, dbID repo.ULID) (time.Time, error)
 	deleteExpiredRefreshTokensFunc func(ctx context.Context) (int64, error)
 	deleteExpiredAPIKeysFunc       func(ctx context.Context) (int64, error)
+	deleteExpiredShareLinksFunc    func(ctx context.Context) (int64, error)
 	deleteLogsFunc                 func(ctx context.Context, maxAge time.Duration) error
 }
 
@@ -117,6 +118,13 @@ func (m *mockHousekeepingRepo) DeleteExpiredRefreshTokens(ctx context.Context) (
 func (m *mockHousekeepingRepo) DeleteExpiredAPIKeys(ctx context.Context) (int64, error) {
 	if m.deleteExpiredAPIKeysFunc != nil {
 		return m.deleteExpiredAPIKeysFunc(ctx)
+	}
+	return 0, nil
+}
+
+func (m *mockHousekeepingRepo) DeleteExpiredDatabaseShareLinks(ctx context.Context) (int64, error) {
+	if m.deleteExpiredShareLinksFunc != nil {
+		return m.deleteExpiredShareLinksFunc(ctx)
 	}
 	return 0, nil
 }
@@ -926,5 +934,36 @@ func TestStartScheduler_ShutdownRespectsContextTimeout(t *testing.T) {
 	close(releaseInFlight)
 	if err := hk.Shutdown(context.Background()); err != nil {
 		t.Fatalf("expected clean drain after releasing blocked task, got %v", err)
+	}
+}
+
+func TestStartScheduler_SweepsExpiredShareLinks(t *testing.T) {
+	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
+	called := make(chan struct{}, 1)
+
+	mockRepo := &mockHousekeepingRepo{
+		deleteExpiredShareLinksFunc: func(ctx context.Context) (int64, error) {
+			select {
+			case called <- struct{}{}:
+			default:
+			}
+			return 2, nil
+		},
+	}
+
+	hk := housekeeping.NewHouseKeeper(mockRepo, &mockStorageProvider{}, logger, 24*time.Hour)
+	hk.SchedulerInterval = 15 * time.Millisecond
+
+	schedCtx, cancelSched := context.WithCancel(context.Background())
+	hk.StartScheduler(schedCtx)
+	defer func() {
+		cancelSched()
+		_ = hk.Shutdown(context.Background())
+	}()
+
+	select {
+	case <-called:
+	case <-time.After(2 * time.Second):
+		t.Fatal("timed out waiting for housekeeping to sweep expired share links")
 	}
 }

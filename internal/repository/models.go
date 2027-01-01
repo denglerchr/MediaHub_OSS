@@ -230,6 +230,26 @@ type PreviewState struct {
 	UpdatedAt   time.Time
 }
 
+const (
+	// ShareLinkPrefix identifies public read-only database share link tokens on the wire.
+	ShareLinkPrefix = "shr_"
+	// ShareLinkSecretBytes is the number of random bytes encoded into the 64-char hex secret.
+	ShareLinkSecretBytes = 32
+	// ShareLinkTokenLen is the exact wire length of a share link token ("shr_" + 64 hex chars).
+	ShareLinkTokenLen = len(ShareLinkPrefix) + ShareLinkSecretBytes*2
+)
+
+// DatabaseShareLink represents a single-database public read-only share link.
+type DatabaseShareLink struct {
+	ID         ULID
+	DatabaseID ULID
+	Name       string
+	Token      string // 64 lowercase hex chars (without "shr_" prefix)
+	CreatedAt  time.Time
+	ExpiresAt  time.Time
+	LastUsedAt time.Time
+}
+
 type AuditLog struct {
 	ID        int64     // created by the database upon writing
 	Timestamp time.Time // timestamp created by the database upon writing

@@ -7,6 +7,7 @@ import (
 	"encoding/base64"
 	"encoding/binary"
 	"encoding/hex"
+	"encoding/json"
 	"io"
 	"log/slog"
 	"net/http"
@@ -20,7 +21,9 @@ import (
 
 	"mediahub_oss/internal/httpserver"
 	"mediahub_oss/internal/httpserver/auth"
+	"mediahub_oss/internal/httpserver/databasehandler"
 	"mediahub_oss/internal/httpserver/entryhandler"
+	"mediahub_oss/internal/httpserver/sharehandler"
 	repo "mediahub_oss/internal/repository"
 	"mediahub_oss/internal/repository/sqlite"
 	"mediahub_oss/internal/shared/ulid"
@@ -98,6 +101,17 @@ func setupPreviewRouterTest(t *testing.T) (http.Handler, *sqlite.SQLiteRepositor
 		EntryHandler: entryhandler.EntryHandler{
 			Repo:    r,
 			Storage: store,
+			Auditor: &noopAuditLogger{},
+			Logger:  logger,
+		},
+		DatabaseHandler: databasehandler.DatabaseHandler{
+			Repo:    r,
+			Storage: store,
+			Auditor: &noopAuditLogger{},
+			Logger:  logger,
+		},
+		ShareHandler: sharehandler.ShareHandler{
+			Repo:    r,
 			Auditor: &noopAuditLogger{},
 			Logger:  logger,
 		},
@@ -262,4 +276,135 @@ func TestPreviewRoutes_RBACAndAPIKeyScope(t *testing.T) {
 			t.Fatalf("DELETE with delete API key: expected 200, got %d: %s", rec.Code, rec.Body.String())
 		}
 	})
+}
+
+func TestShareLinks_EndToEndReadOnlyAndRevocation(t *testing.T) {
+	router, r, store, db, _ := setupPreviewRouterTest(t)
+	ctx := context.Background()
+
+	// Seed a second database and store a real file + preview for entry #1 on db
+	otherDB, err := r.CreateDatabase(ctx, repo.Database{
+		Name:   "other_db",
+		Config: repo.DefaultDatabaseConfig(),
+	})
+	if err != nil {
+		t.Fatalf("failed to create other db: %v", err)
+	}
+	if _, err := store.Write(ctx, db.ID, 1, bytes.NewReader([]byte("hello-media!"))); err != nil {
+		t.Fatalf("failed to write entry file: %v", err)
+	}
+	if _, _, err := r.UpdateEntryPreviewSize(ctx, db.ID, 1, uint64(len(validRouterTestWebP())), repo.PreviewUpdateUpsert); err != nil {
+		t.Fatalf("failed to update preview size: %v", err)
+	}
+	if _, err := store.WritePreview(ctx, db.ID, 1, bytes.NewReader(validRouterTestWebP())); err != nil {
+		t.Fatalf("failed to write preview: %v", err)
+	}
+
+	// Create a DB admin user (not global admin) to create/delete the share link
+	createRouterTestUser(t, r, "db_admin", "pass1234", db.ID, repo.AccessAdmin)
+	adminAuth := basicAuthHeader("db_admin", "pass1234")
+
+	// Create share link via HTTP endpoint
+	createPayload, _ := json.Marshal(map[string]any{
+		"name":       "Birdcam Public",
+		"expires_at": time.Now().Add(24 * time.Hour).UnixMilli(),
+	})
+	reqCreate := httptest.NewRequest(http.MethodPost, "/api/database/"+db.ID.String()+"/share", bytes.NewReader(createPayload))
+	reqCreate.Header.Set("Authorization", adminAuth)
+	recCreate := httptest.NewRecorder()
+	router.ServeHTTP(recCreate, reqCreate)
+	if recCreate.Code != http.StatusCreated {
+		t.Fatalf("POST share: expected 201, got %d: %s", recCreate.Code, recCreate.Body.String())
+	}
+	var created sharehandler.ShareLinkResponse
+	if err := json.NewDecoder(recCreate.Body).Decode(&created); err != nil {
+		t.Fatalf("decode share response: %v", err)
+	}
+	shareBearer := "Bearer " + created.Token
+
+	doShare := func(method, url, body string, useQuery bool) *httptest.ResponseRecorder {
+		var reader io.Reader
+		if body != "" {
+			reader = bytes.NewBufferString(body)
+		}
+		req := httptest.NewRequest(method, url, reader)
+		if !useQuery {
+			req.Header.Set("Authorization", shareBearer)
+		}
+		if body != "" {
+			req.Header.Set("Content-Type", "application/json")
+		}
+		rec := httptest.NewRecorder()
+		router.ServeHTTP(rec, req)
+		return rec
+	}
+
+	// All 8 opted-in read-only endpoints MUST succeed for the target database
+	for _, tc := range []struct {
+		name     string
+		method   string
+		url      string
+		body     string
+		useQuery bool
+	}{
+		{"GET database", http.MethodGet, "/api/database/" + db.ID.String(), "", false},
+		{"GET fields", http.MethodGet, "/api/database/" + db.ID.String() + "/fields", "", false},
+		{"GET entries", http.MethodGet, "/api/database/" + db.ID.String() + "/entries", "", false},
+		{"POST search", http.MethodPost, "/api/database/" + db.ID.String() + "/entries/search", `{"pagination":{"limit":10}}`, false},
+		{"POST export", http.MethodPost, "/api/database/" + db.ID.String() + "/entries/export", `{"ids":[1]}`, false},
+		{"GET entry meta", http.MethodGet, "/api/database/" + db.ID.String() + "/entry/1", "", false},
+		{"GET entry file via ?token=", http.MethodGet, "/api/database/" + db.ID.String() + "/entry/1/file?token=" + created.Token, "", true},
+		{"GET entry preview", http.MethodGet, "/api/database/" + db.ID.String() + "/entry/1/preview", "", false},
+	} {
+		rec := doShare(tc.method, tc.url, tc.body, tc.useQuery)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("%s: expected 200, got %d: %s", tc.name, rec.Code, rec.Body.String())
+		}
+	}
+
+	// Cross-database access returns 403 Forbidden
+	if rec := doShare(http.MethodGet, "/api/database/"+otherDB.ID.String(), "", false); rec.Code != http.StatusForbidden {
+		t.Fatalf("cross-DB GET: expected 403, got %d", rec.Code)
+	}
+	if rec := doShare(http.MethodGet, "/api/database/"+otherDB.ID.String()+"/entries", "", false); rec.Code != http.StatusForbidden {
+		t.Fatalf("cross-DB entries: expected 403, got %d", rec.Code)
+	}
+
+	// Non-opted-in endpoints (account, list, admin, share mgmt, write, delete) MUST return 401
+	for _, tc := range []struct {
+		method string
+		url    string
+		body   string
+	}{
+		{http.MethodGet, "/api/databases", ""},
+		{http.MethodGet, "/api/me", ""},
+		{http.MethodPost, "/api/logout", `{}`},
+		{http.MethodGet, "/api/users", ""},
+		{http.MethodGet, "/api/audit", ""},
+		{http.MethodGet, "/api/database/" + db.ID.String() + "/shares", ""},
+		{http.MethodPost, "/api/database/" + db.ID.String() + "/share", `{"name":"x","expires_at":9999999999999}`},
+		{http.MethodDelete, "/api/database/" + db.ID.String() + "/entry/1", ""},
+		{http.MethodPatch, "/api/database/" + db.ID.String() + "/entry/1", `{}`},
+		{http.MethodPut, "/api/database/" + db.ID.String(), `{"name":"hacked"}`},
+		{http.MethodPost, "/api/database/" + db.ID.String() + "/entries/import", ""},
+	} {
+		rec := doShare(tc.method, tc.url, tc.body, false)
+		if rec.Code != http.StatusUnauthorized {
+			t.Fatalf("%s %s with share token: expected 401, got %d: %s", tc.method, tc.url, rec.Code, rec.Body.String())
+		}
+	}
+
+	// Revoke link immediately via DELETE
+	reqDel := httptest.NewRequest(http.MethodDelete, "/api/database/"+db.ID.String()+"/share/"+created.ID.String(), nil)
+	reqDel.Header.Set("Authorization", adminAuth)
+	recDel := httptest.NewRecorder()
+	router.ServeHTTP(recDel, reqDel)
+	if recDel.Code != http.StatusOK {
+		t.Fatalf("DELETE share: expected 200, got %d: %s", recDel.Code, recDel.Body.String())
+	}
+
+	// Immediately rejected with 401
+	if rec := doShare(http.MethodGet, "/api/database/"+db.ID.String(), "", false); rec.Code != http.StatusUnauthorized {
+		t.Fatalf("GET after revoke: expected 401, got %d", rec.Code)
+	}
 }

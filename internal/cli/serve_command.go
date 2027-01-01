@@ -14,6 +14,7 @@ import (
 	dbh "mediahub_oss/internal/httpserver/databasehandler"
 	eh "mediahub_oss/internal/httpserver/entryhandler"
 	ih "mediahub_oss/internal/httpserver/infohandler"
+	shh "mediahub_oss/internal/httpserver/sharehandler"
 	sh "mediahub_oss/internal/httpserver/synchandler"
 	th "mediahub_oss/internal/httpserver/tokenhandler"
 	uh "mediahub_oss/internal/httpserver/userhandler"
@@ -336,6 +337,11 @@ func buildHandlers(cfg *config.Config, repo repository.Repository, storageProvid
 			Repo:       repo,
 			HostPolicy: svcs.syncPolicy,
 			Worker:     svcs.syncWorker,
+		},
+		ShareHandler: shh.ShareHandler{
+			Logger:  logger,
+			Auditor: svcs.auditLogger,
+			Repo:    repo,
 		},
 		UserHandler: uh.UserHandler{
 			Logger:  logger,

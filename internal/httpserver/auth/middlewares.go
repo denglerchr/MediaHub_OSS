@@ -11,6 +11,7 @@ import (
 	"mediahub_oss/internal/shared/ulid"
 	"net/http"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -20,27 +21,30 @@ import (
 
 // AuthMiddleware holds dependencies required for authentication/authorization.
 type AuthMiddleware struct {
-	Repo             repository.Repository
-	JWTSecret        []byte
-	apiKeyUpdateChan chan APIKeyUpdateRequest // Buffered channel for debouncing and precision timing
-	stopChan         chan struct{}
-	doneChan         chan struct{}
+	Repo                repository.Repository
+	JWTSecret           []byte
+	apiKeyUpdateChan    chan lastUsedUpdateRequest // Buffered channel for debouncing and precision timing
+	shareLinkUpdateChan chan lastUsedUpdateRequest // Buffered channel for debouncing share link last_used_at
+	closeOnce           sync.Once
+	stopChan            chan struct{}
+	doneChan            chan struct{}
 }
 
-// APIKeyUpdateRequest holds the exact timestamp the key was used for precise tracking.
-type APIKeyUpdateRequest struct {
-	KeyID  repository.ULID
+// lastUsedUpdateRequest holds the exact timestamp a credential was used for debounced tracking.
+type lastUsedUpdateRequest struct {
+	ID     repository.ULID
 	UsedAt time.Time
 }
 
 // NewAuthMiddleware creates a new AuthMiddleware service and starts background workers.
 func NewAuthMiddleware(repo repository.Repository, secret string) *AuthMiddleware {
 	am := &AuthMiddleware{
-		Repo:             repo,
-		JWTSecret:        []byte(secret),
-		apiKeyUpdateChan: make(chan APIKeyUpdateRequest, 5000), // Generous buffer
-		stopChan:         make(chan struct{}),
-		doneChan:         make(chan struct{}),
+		Repo:                repo,
+		JWTSecret:           []byte(secret),
+		apiKeyUpdateChan:    make(chan lastUsedUpdateRequest, 5000), // Generous buffer
+		shareLinkUpdateChan: make(chan lastUsedUpdateRequest, 5000),
+		stopChan:            make(chan struct{}),
+		doneChan:            make(chan struct{}),
 	}
 
 	// Start the background worker for API key debouncing
@@ -49,16 +53,12 @@ func NewAuthMiddleware(repo repository.Repository, secret string) *AuthMiddlewar
 	return am
 }
 
-// Close stops the background API key update worker and flushes pending updates.
+// Close stops the background credential update worker and flushes pending updates.
 func (am *AuthMiddleware) Close() {
-	select {
-	case <-am.stopChan:
-		// already closed
-		return
-	default:
+	am.closeOnce.Do(func() {
 		close(am.stopChan)
 		<-am.doneChan
-	}
+	})
 }
 
 // ---------------------------------------------------------------------
@@ -66,10 +66,43 @@ func (am *AuthMiddleware) Close() {
 // ---------------------------------------------------------------------
 
 func (am *AuthMiddleware) AuthMiddleware(next http.Handler) http.Handler {
+	return am.authMiddleware(next, false)
+}
+
+// AuthOrShareMiddleware authenticates standard credentials OR a single-database
+// public share link ("shr_..."). Use strictly on opted-in read-only endpoints.
+func (am *AuthMiddleware) AuthOrShareMiddleware(next http.Handler) http.Handler {
+	return am.authMiddleware(next, true)
+}
+
+func (am *AuthMiddleware) authMiddleware(next http.Handler, allowShare bool) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		schema, value, err := am.extractAuthCredentials(r)
 		if err != nil {
 			utils.RespondWithError(w, http.StatusUnauthorized, err.Error())
+			return
+		}
+
+		if allowShare && strings.ToLower(schema) == "bearer" && strings.HasPrefix(value, repository.ShareLinkPrefix) {
+			link, err := am.validateShareLink(r.Context(), value)
+			if err != nil {
+				if errors.Is(err, customerrors.ErrPermissionDenied) || errors.Is(err, customerrors.ErrNotFound) {
+					log.Printf("Share auth failure: %v", err)
+					utils.RespondWithError(w, http.StatusUnauthorized, "Unauthorized: Invalid or expired share link")
+					return
+				}
+				log.Printf("Share auth infrastructure error: %v", err)
+				utils.RespondWithError(w, http.StatusInternalServerError, "Authentication service temporarily unavailable")
+				return
+			}
+
+			enqueueLastUsed(am.shareLinkUpdateChan, link.ID, "share link")
+
+			syntheticUser := repository.User{Username: "share:" + link.Name}
+			ctx := context.WithValue(r.Context(), utils.UserKey, &syntheticUser)
+			ctx = context.WithValue(ctx, utils.PermissionHolderKey, &utils.ShareLinkPermissions{DatabaseID: link.DatabaseID})
+
+			next.ServeHTTP(w, r.WithContext(ctx))
 			return
 		}
 
@@ -88,7 +121,7 @@ func (am *AuthMiddleware) AuthMiddleware(next http.Handler) http.Handler {
 		ctx := context.WithValue(r.Context(), utils.UserKey, &user)
 
 		if isAPIKey {
-			am.asyncUpdateAPIKeyLastUsed(apiKey.ID) // Now uses the worker channel
+			enqueueLastUsed(am.apiKeyUpdateChan, apiKey.ID, "API key")
 			ctx = context.WithValue(ctx, utils.APIKeyKey, &apiKey)
 		}
 
@@ -121,6 +154,9 @@ func (am *AuthMiddleware) authenticateRequest(ctx context.Context, schema, value
 	// RFC 7235 auth schemes are case-insensitive.
 	switch strings.ToLower(schema) {
 	case "bearer":
+		if strings.HasPrefix(value, repository.ShareLinkPrefix) {
+			return repository.User{}, repository.APIKey{}, false, fmt.Errorf("%w: share token not permitted on this endpoint", customerrors.ErrPermissionDenied)
+		}
 		if strings.HasPrefix(value, "srv_") {
 			user, apiKey, err := am.validateAPIKey(ctx, value)
 			if err != nil {
@@ -138,15 +174,12 @@ func (am *AuthMiddleware) authenticateRequest(ctx context.Context, schema, value
 	}
 }
 
-// asyncUpdateAPIKeyLastUsed sends the update to a non-blocking channel with a precise timestamp.
-func (am *AuthMiddleware) asyncUpdateAPIKeyLastUsed(keyID repository.ULID) {
+// enqueueLastUsed sends a debounced usage update without blocking HTTP requests.
+func enqueueLastUsed(ch chan<- lastUsedUpdateRequest, id repository.ULID, label string) {
 	select {
-	case am.apiKeyUpdateChan <- APIKeyUpdateRequest{KeyID: keyID, UsedAt: time.Now()}:
-		// Queued successfully
+	case ch <- lastUsedUpdateRequest{ID: id, UsedAt: time.Now()}:
 	default:
-		// Channel is full (extreme load), drop this specific timestamp update
-		// to prevent the middleware from blocking HTTP requests.
-		log.Printf("API key update channel full, dropping update for key %s", keyID)
+		log.Printf("%s update channel full, dropping update for %s", label, id)
 	}
 }
 

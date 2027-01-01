@@ -5,13 +5,14 @@ import (
 	"mediahub_oss/internal/repository"
 )
 
-// PermissionHolder abstracts authorization checks across the three caller identities:
+// PermissionHolder abstracts authorization checks across the four caller identities:
 //   - **GlobalAdmin**: direct (non-API-key) admin session with unrestricted access to all endpoints,
 //     databases, and actions. Never use for admin API keys.
 //   - **APIKeyOfAdmin**: ANY API key belonging to an admin user (whether AccessAdmin is set or not).
 //     IsGlobalAdmin() checks Scope.HasAccess(AccessAdmin), while HasPermission() always enforces (Scope & ag) != 0.
 //   - **UserPermissions**: non-admin user (direct session or API key), limited to per-database grants
 //     intersected with Scope.
+//   - **ShareLinkPermissions**: public read-only share link, granting strictly AccessView on a single database.
 type PermissionHolder interface {
 	// IsGlobalAdmin reports whether the caller holds global administrative authority (direct admin
 	// session or an admin API key with AccessAdmin). Note: returning true does NOT imply unrestricted
@@ -141,4 +142,24 @@ func (u *UserPermissions) GetAllPermissions(ctx context.Context) (map[repository
 		filtered[dbID] = perm & u.Scope
 	}
 	return filtered, nil
+}
+
+// ShareLinkPermissions represents a public read-only share link scoped strictly
+// to AccessView on a single database.
+type ShareLinkPermissions struct {
+	DatabaseID repository.ULID
+}
+
+func (s *ShareLinkPermissions) IsGlobalAdmin() bool {
+	return false
+}
+
+func (s *ShareLinkPermissions) HasPermission(_ context.Context, database repository.ULID, ag repository.AccessGrant) (bool, error) {
+	return database == s.DatabaseID && (ag&repository.AccessView) != 0, nil
+}
+
+func (s *ShareLinkPermissions) GetAllPermissions(_ context.Context) (map[repository.ULID]repository.AccessGrant, error) {
+	return map[repository.ULID]repository.AccessGrant{
+		s.DatabaseID: repository.AccessView,
+	}, nil
 }

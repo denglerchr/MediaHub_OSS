@@ -294,6 +294,18 @@ func (s *HouseKeeper) runGlobalTasks(ctx context.Context) {
 		return
 	}
 
+	// 1c. Clean up expired database share links
+	deletedSharesCount, err := s.Repo.DeleteExpiredDatabaseShareLinks(ctx)
+	if err != nil {
+		s.Logger.Error("Failed to clean up expired share links", "error", err)
+	} else if deletedSharesCount > 0 {
+		s.Logger.Info("Cleaned up expired share links", "deleted_count", deletedSharesCount)
+	}
+
+	if ctx.Err() != nil {
+		return
+	}
+
 	// 2. Clean up old audit logs
 	if s.AuditRetention > 0 {
 		if err := s.Repo.DeleteLogs(ctx, s.AuditRetention); err != nil {

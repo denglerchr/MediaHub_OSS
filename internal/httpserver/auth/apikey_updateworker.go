@@ -7,50 +7,69 @@ import (
 	"time"
 )
 
-// apiKeyUpdateWorker runs in the background, debouncing updates and flushing them every 5 seconds or upon shutdown.
+const lastUsedFlushTimeout = 5 * time.Second
+
+// apiKeyUpdateWorker runs in the background, debouncing API key and share link
+// last_used_at updates and flushing them every 5 seconds or upon shutdown.
 func (am *AuthMiddleware) apiKeyUpdateWorker() {
 	defer close(am.doneChan)
 
 	ticker := time.NewTicker(5 * time.Second)
 	defer ticker.Stop()
 
-	// Map to deduplicate updates (debouncing), storing the oldest unused timestamp
-	pendingUpdates := make(map[repository.ULID]time.Time)
+	pendingAPIKeys := make(map[repository.ULID]time.Time)
+	pendingShareLinks := make(map[repository.ULID]time.Time)
 
 	flush := func() {
-		if len(pendingUpdates) == 0 || am.Repo == nil {
+		if am.Repo == nil || (len(pendingAPIKeys) == 0 && len(pendingShareLinks) == 0) {
+			clear(pendingAPIKeys)
+			clear(pendingShareLinks)
 			return
 		}
 
-		for keyID, usedAt := range pendingUpdates {
-			duration := time.Since(usedAt)
-			if err := am.Repo.UpdateAPIKeyLastUsed(context.Background(), keyID, duration); err != nil {
+		ctx, cancel := context.WithTimeout(context.Background(), lastUsedFlushTimeout)
+		defer cancel()
+
+		for keyID, usedAt := range pendingAPIKeys {
+			if err := am.Repo.UpdateAPIKeyLastUsed(ctx, keyID, time.Since(usedAt)); err != nil {
 				log.Printf("Failed to update last_used_at for api_key %s: %v", keyID, err)
 			}
 		}
+		clear(pendingAPIKeys)
 
-		// Fast map clear (Go 1.21+ built-in)
-		clear(pendingUpdates)
+		for shareID, usedAt := range pendingShareLinks {
+			if err := am.Repo.UpdateDatabaseShareLinkLastUsed(ctx, shareID, time.Since(usedAt)); err != nil {
+				log.Printf("Failed to update last_used_at for share_link %s: %v", shareID, err)
+			}
+		}
+		clear(pendingShareLinks)
+	}
+
+	drainAndFlush := func() {
+		for {
+			select {
+			case req := <-am.apiKeyUpdateChan:
+				pendingAPIKeys[req.ID] = req.UsedAt
+			case req := <-am.shareLinkUpdateChan:
+				pendingShareLinks[req.ID] = req.UsedAt
+			default:
+				flush()
+				return
+			}
+		}
 	}
 
 	for {
 		select {
 		case <-am.stopChan:
-			// Drain any remaining buffered requests in apiKeyUpdateChan
-			for {
-				select {
-				case req := <-am.apiKeyUpdateChan:
-					pendingUpdates[req.KeyID] = req.UsedAt
-				default:
-					goto drained
-				}
-			}
-		drained:
-			flush()
+			drainAndFlush()
 			return
 
 		case req := <-am.apiKeyUpdateChan:
-			pendingUpdates[req.KeyID] = req.UsedAt // Store the latest timestamp
+			pendingAPIKeys[req.ID] = req.UsedAt
+
+		case req := <-am.shareLinkUpdateChan:
+			pendingShareLinks[req.ID] = req.UsedAt
 
 		case <-ticker.C:
 			flush()

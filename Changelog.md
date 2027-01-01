@@ -1,3 +1,9 @@
+# v4.2.0 (upcoming)
+
+Features:
+
+- shareable links for database view access
+
 # v4.1.1
 
 Improvements:

@@ -219,10 +219,14 @@ type mockAuthRepo struct {
 	apiKey            repo.APIKey
 	getUserErr        error
 	getAPIKeyErr      error
-	getPermsErr       error
-	updatedAPIKeyID   repo.ULID
-	updatedAPIKeyDur  time.Duration
-	updateAPIKeyCount int
+	getPermsErr          error
+	updatedAPIKeyID      repo.ULID
+	updatedAPIKeyDur     time.Duration
+	updateAPIKeyCount    int
+	shareLink            repo.DatabaseShareLink
+	getShareLinkErr      error
+	updatedShareLinkID   repo.ULID
+	updateShareLinkCount int
 }
 
 func (m *mockAuthRepo) GetUserByID(ctx context.Context, id repo.ULID) (repo.User, error) {
@@ -258,6 +262,19 @@ func (m *mockAuthRepo) GetAllUserPermissions(ctx context.Context, userID repo.UL
 		return nil, m.getPermsErr
 	}
 	return nil, nil
+}
+
+func (m *mockAuthRepo) GetDatabaseShareLinkByToken(ctx context.Context, token string) (repo.DatabaseShareLink, error) {
+	if m.getShareLinkErr != nil {
+		return repo.DatabaseShareLink{}, m.getShareLinkErr
+	}
+	return m.shareLink, nil
+}
+
+func (m *mockAuthRepo) UpdateDatabaseShareLinkLastUsed(ctx context.Context, id repo.ULID, dur time.Duration) error {
+	m.updatedShareLinkID = id
+	m.updateShareLinkCount++
+	return nil
 }
 
 func TestJWT_ExpClaimEnforcement(t *testing.T) {
@@ -825,5 +842,95 @@ func TestAuthMiddleware_ZeroCreatedAtAPIKeyStillTreatedAsAPIKey(t *testing.T) {
 	}
 	if mockRepo.updateAPIKeyCount != 1 || mockRepo.updatedAPIKeyID != keyID {
 		t.Fatalf("expected API key last-used update for %s, got count=%d id=%s", keyID, mockRepo.updateAPIKeyCount, mockRepo.updatedAPIKeyID)
+	}
+}
+
+func TestAuthOrShareMiddleware_ShareTokenEnforcement(t *testing.T) {
+	dbID := ulid.MustParse("01HGFB9Z5W7ABCDEFGHJKMNPQR")
+	shareID := ulid.MustParse("01HGFB9Z5W7ABCDEFGHJKMNPQS")
+	validSecret := "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+	validToken := "shr_" + validSecret
+
+	mockRepo := &mockAuthRepo{
+		shareLink: repo.DatabaseShareLink{
+			ID:         shareID,
+			DatabaseID: dbID,
+			Name:       "Birdcam",
+			Token:      validSecret,
+			ExpiresAt:  time.Now().Add(time.Hour),
+		},
+	}
+
+	am := auth.NewAuthMiddleware(mockRepo, "test_jwt_secret_key_123456789012")
+	okHandler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusOK)
+	})
+
+	// 1. Standard AuthMiddleware MUST reject shr_ tokens
+	reqStd := httptest.NewRequest(http.MethodGet, "/api/me", nil)
+	reqStd.Header.Set("Authorization", "Bearer "+validToken)
+	recStd := httptest.NewRecorder()
+	am.AuthMiddleware(okHandler).ServeHTTP(recStd, reqStd)
+	if recStd.Code != http.StatusUnauthorized {
+		t.Fatalf("AuthMiddleware must reject share token with 401, got %d", recStd.Code)
+	}
+
+	// 2. AuthOrShareMiddleware rejects malformed tokens (wrong length / uppercase hex)
+	for _, bad := range []string{"shr_short", "shr_" + "A" + validSecret[1:]} {
+		req := httptest.NewRequest(http.MethodGet, "/api/database/"+dbID.String(), nil)
+		req.Header.Set("Authorization", "Bearer "+bad)
+		rec := httptest.NewRecorder()
+		am.AuthOrShareMiddleware(okHandler).ServeHTTP(rec, req)
+		if rec.Code != http.StatusUnauthorized {
+			t.Fatalf("expected 401 for malformed token %q, got %d", bad, rec.Code)
+		}
+	}
+
+	// 3. AuthOrShareMiddleware accepts valid token via Bearer header and attaches synthetic user + ShareLinkPermissions
+	var gotUsername string
+	var gotIsAdmin bool
+	var gotViewAllowed, gotEditAllowed bool
+	inspectHandler := am.AuthOrShareMiddleware(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		gotUsername = utils.GetUserFromContext(r.Context()).Username
+		holder := utils.GetPermissionHolderFromContext(r.Context())
+		gotIsAdmin = holder.IsGlobalAdmin()
+		gotViewAllowed, _ = holder.HasPermission(r.Context(), dbID, repo.AccessView)
+		gotEditAllowed, _ = holder.HasPermission(r.Context(), dbID, repo.AccessEdit)
+		w.WriteHeader(http.StatusOK)
+	}))
+
+	reqBearer := httptest.NewRequest(http.MethodGet, "/api/database/"+dbID.String(), nil)
+	reqBearer.Header.Set("Authorization", "Bearer "+validToken)
+	recBearer := httptest.NewRecorder()
+	inspectHandler.ServeHTTP(recBearer, reqBearer)
+	if recBearer.Code != http.StatusOK {
+		t.Fatalf("expected 200 for valid share token, got %d", recBearer.Code)
+	}
+	if gotUsername != "share:Birdcam" || gotIsAdmin || !gotViewAllowed || gotEditAllowed {
+		t.Fatalf("unexpected share context: user=%q isAdmin=%v view=%v edit=%v", gotUsername, gotIsAdmin, gotViewAllowed, gotEditAllowed)
+	}
+
+	// 4. AuthOrShareMiddleware accepts valid token via ?token= query param
+	reqQuery := httptest.NewRequest(http.MethodGet, "/api/database/"+dbID.String()+"/entry/1/file?token="+validToken, nil)
+	recQuery := httptest.NewRecorder()
+	am.AuthOrShareMiddleware(okHandler).ServeHTTP(recQuery, reqQuery)
+	if recQuery.Code != http.StatusOK {
+		t.Fatalf("expected 200 for query param share token, got %d", recQuery.Code)
+	}
+
+	// 5. Missing/expired token (ErrNotFound) returns 401
+	mockRepo.getShareLinkErr = customerrors.ErrNotFound
+	reqExpired := httptest.NewRequest(http.MethodGet, "/api/database/"+dbID.String(), nil)
+	reqExpired.Header.Set("Authorization", "Bearer "+validToken)
+	recExpired := httptest.NewRecorder()
+	am.AuthOrShareMiddleware(okHandler).ServeHTTP(recExpired, reqExpired)
+	if recExpired.Code != http.StatusUnauthorized {
+		t.Fatalf("expected 401 for expired/not-found share token, got %d", recExpired.Code)
+	}
+
+	// 6. Close flushes debounced last_used_at update
+	am.Close()
+	if mockRepo.updateShareLinkCount != 1 || mockRepo.updatedShareLinkID != shareID {
+		t.Fatalf("expected share link last-used update for %s, got count=%d id=%s", shareID, mockRepo.updateShareLinkCount, mockRepo.updatedShareLinkID)
 	}
 }

@@ -9,6 +9,8 @@ import (
 	"log/slog"
 	"net/http"
 	"strings"
+	"unicode"
+	"unicode/utf8"
 
 	"mediahub_oss/internal/logging/audit"
 	repo "mediahub_oss/internal/repository"
@@ -53,13 +55,22 @@ func LogRuleAudit(auditor audit.AuditLogger, r *http.Request, action string, dbI
 	auditor.Log(r.Context(), action, user.Username, fmt.Sprintf("%s:%s", dbID.String(), ruleID.String()), details)
 }
 
-// ValidateRuleName checks that a webhook or sync rule name is 1..64 non-empty characters.
+// ValidateRuleName checks that a webhook, sync rule, or share link name is valid UTF-8,
+// contains no control characters, and is 1..64 non-empty characters.
 func ValidateRuleName(name string) (string, error) {
 	trimmed := strings.TrimSpace(name)
-	if len(trimmed) == 0 {
+	if trimmed == "" {
 		return "", fmt.Errorf("name is required")
 	}
-	if len(trimmed) > 64 {
+	if !utf8.ValidString(trimmed) {
+		return "", fmt.Errorf("name must be valid UTF-8")
+	}
+	for _, r := range trimmed {
+		if unicode.IsControl(r) {
+			return "", fmt.Errorf("name must not contain control characters")
+		}
+	}
+	if utf8.RuneCountInString(trimmed) > 64 {
 		return "", fmt.Errorf("name must not exceed 64 characters")
 	}
 	return trimmed, nil

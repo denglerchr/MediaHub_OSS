@@ -317,3 +317,42 @@ func TestDecodeAndReadJSONBody(t *testing.T) {
 		}
 	})
 }
+
+func TestShareLinkPermissions(t *testing.T) {
+	ctx := context.Background()
+	targetDB := ulid.MustParse("01HGFB9Z5W7ABCDEFGHJKMNPQR")
+	otherDB := ulid.MustParse("01HGFB9Z5W7ABCDEFGHJKMNPQS")
+	holder := &utils.ShareLinkPermissions{DatabaseID: targetDB}
+
+	if holder.IsGlobalAdmin() {
+		t.Fatal("expected ShareLinkPermissions.IsGlobalAdmin() == false")
+	}
+
+	if ok, err := holder.HasPermission(ctx, targetDB, repository.AccessView); err != nil || !ok {
+		t.Fatalf("expected AccessView on target DB to be allowed, got ok=%v err=%v", ok, err)
+	}
+	if ok, err := holder.HasPermission(ctx, targetDB, repository.AccessView|repository.AccessAdmin); err != nil || !ok {
+		t.Fatalf("expected OR mask containing AccessView on target DB to be allowed, got ok=%v err=%v", ok, err)
+	}
+	for _, grant := range []repository.AccessGrant{
+		repository.AccessCreate,
+		repository.AccessEdit,
+		repository.AccessDelete,
+		repository.AccessAdmin,
+	} {
+		if ok, err := holder.HasPermission(ctx, targetDB, grant); err != nil || ok {
+			t.Fatalf("expected grant %v on target DB to be denied, got ok=%v err=%v", grant, ok, err)
+		}
+	}
+	if ok, err := holder.HasPermission(ctx, otherDB, repository.AccessView); err != nil || ok {
+		t.Fatalf("expected AccessView on other DB to be denied, got ok=%v err=%v", ok, err)
+	}
+
+	perms, err := holder.GetAllPermissions(ctx)
+	if err != nil {
+		t.Fatalf("unexpected error from GetAllPermissions: %v", err)
+	}
+	if len(perms) != 1 || perms[targetDB] != repository.AccessView {
+		t.Fatalf("expected single AccessView entry for target DB, got %v", perms)
+	}
+}

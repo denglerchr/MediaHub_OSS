@@ -398,6 +398,24 @@ func TestDynamicTimestampQueries(t *testing.T) {
 		}
 	})
 
+	t.Run("shareLinkDialect queries use clock_timestamp", func(t *testing.T) {
+		d := r.shareLinkDialect()
+		if !strings.Contains(d.NowMsSQL, "clock_timestamp()") {
+			t.Fatalf("expected clock_timestamp() in shareLinkDialect.NowMsSQL, got %q", d.NowMsSQL)
+		}
+		qSel, _, err := r.Builder.Select("id").From("database_share_links").Where(squirrel.Expr("expires_at > " + d.NowMsSQL)).ToSql()
+		if err != nil || !strings.Contains(qSel, "clock_timestamp()") {
+			t.Fatalf("expected clock_timestamp() in share link select, got %q (err=%v)", qSel, err)
+		}
+		qUpd, args, err := r.Builder.Update("database_share_links").
+			Set("last_used_at", squirrel.Expr("GREATEST(COALESCE(last_used_at, 0), "+d.NowMsSQL+" - ?)", int64(5000))).
+			Where(squirrel.And{squirrel.Eq{"id": "01HGFB9Z5W7ABCDEFGHJKMNPQR"}, squirrel.Expr("expires_at > " + d.NowMsSQL)}).
+			ToSql()
+		if err != nil || !strings.Contains(qUpd, "GREATEST") || !strings.Contains(qUpd, "clock_timestamp()") || len(args) != 2 || args[0] != int64(5000) {
+			t.Fatalf("unexpected share link last_used query: %q args=%v err=%v", qUpd, args, err)
+		}
+	})
+
 	t.Run("StoreRefreshToken query", func(t *testing.T) {
 		query, args, err := r.Builder.Insert("refresh_tokens").
 			Columns("user_id", "token_hash", "expiry").

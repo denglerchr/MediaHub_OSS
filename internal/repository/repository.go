@@ -115,6 +115,16 @@ type Repository interface {
 	DeleteExpiredAPIKeys(ctx context.Context) (int64, error)
 	UpdateAPIKeyLastUsed(ctx context.Context, id ULID, lastUsed time.Duration) error // duration is elapsed time since usage. TIme is calculated on the server side to avoid client time sync issues.
 
+	// Share Links
+	CreateDatabaseShareLink(ctx context.Context, link DatabaseShareLink) (DatabaseShareLink, error)
+	GetDatabaseShareLink(ctx context.Context, dbID, shareID ULID) (DatabaseShareLink, error)
+	GetDatabaseShareLinkByToken(ctx context.Context, token string) (DatabaseShareLink, error)
+	ListDatabaseShareLinks(ctx context.Context, dbID ULID) ([]DatabaseShareLink, error)
+	UpdateDatabaseShareLink(ctx context.Context, link DatabaseShareLink) (DatabaseShareLink, error)
+	DeleteDatabaseShareLink(ctx context.Context, dbID, shareID ULID) error
+	DeleteExpiredDatabaseShareLinks(ctx context.Context) (int64, error)
+	UpdateDatabaseShareLinkLastUsed(ctx context.Context, id ULID, lastUsed time.Duration) error
+
 	// Logging
 	LogAudit(ctx context.Context, log AuditLog) error
 	GetLogs(ctx context.Context, opts QueryOptions) ([]AuditLog, error)

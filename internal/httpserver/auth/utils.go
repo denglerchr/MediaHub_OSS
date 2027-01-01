@@ -123,3 +123,24 @@ func (am *AuthMiddleware) validateAPIKey(ctx context.Context, token string) (rep
 
 	return user, key, nil
 }
+
+// validateShareLink validates the "shr_" prefix and 64-character lowercase hex secret,
+// then loads the non-expired share link from the repository.
+func (am *AuthMiddleware) validateShareLink(ctx context.Context, token string) (repository.DatabaseShareLink, error) {
+	if !strings.HasPrefix(token, repository.ShareLinkPrefix) || len(token) != repository.ShareLinkTokenLen {
+		return repository.DatabaseShareLink{}, fmt.Errorf("%w: invalid share token format", customerrors.ErrPermissionDenied)
+	}
+	secret := token[len(repository.ShareLinkPrefix):]
+	for i := 0; i < len(secret); i++ {
+		c := secret[i]
+		if !((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f')) {
+			return repository.DatabaseShareLink{}, fmt.Errorf("%w: invalid share token format", customerrors.ErrPermissionDenied)
+		}
+	}
+
+	link, err := am.Repo.GetDatabaseShareLinkByToken(ctx, secret)
+	if err != nil {
+		return repository.DatabaseShareLink{}, err
+	}
+	return link, nil
+}

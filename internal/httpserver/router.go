@@ -86,6 +86,10 @@ func addDatabaseRoutes(mux *http.ServeMux, h *Handlers, am *auth.AuthMiddleware)
 	ReqPerm := func(perm repo.AccessGrant, h http.HandlerFunc) http.Handler {
 		return Chain(h, am.AuthMiddleware, am.RequireDatabasePermission(perm))
 	}
+	// Stack: Auth OR Share Link ("shr_...") -> Check Permission for {database_id}
+	ReqPermOrShare := func(perm repo.AccessGrant, h http.HandlerFunc) http.Handler {
+		return Chain(h, am.AuthOrShareMiddleware, am.RequireDatabasePermission(perm))
+	}
 	// 1. Global Database List (Any Authenticated User)
 	mux.Handle("GET /api/databases", Chain(h.DatabaseHandler.GetDatabases, am.AuthMiddleware))
 
@@ -113,21 +117,28 @@ func addDatabaseRoutes(mux *http.ServeMux, h *Handlers, am *auth.AuthMiddleware)
 	mux.Handle("POST /api/database/{database_id}/sync/{syncID}/backfill", ReqPerm(repo.AccessAdmin, h.SyncHandler.BackfillSync))
 	mux.Handle("GET /api/database/{database_id}/sync/{syncID}/entries", ReqPerm(repo.AccessAdmin, h.SyncHandler.ListSyncEntries))
 
-	// 3. Database View Operations (CanView / CanCreate / CanEdit / CanDelete/ CanAdmin)
+	// Database Share Link Operations (Global Admin or DB Admin + scope_admin)
+	mux.Handle("GET /api/database/{database_id}/shares", ReqPerm(repo.AccessAdmin, h.ShareHandler.ListShares))
+	mux.Handle("GET /api/database/{database_id}/share/{share_id}", ReqPerm(repo.AccessAdmin, h.ShareHandler.GetShare))
+	mux.Handle("POST /api/database/{database_id}/share", ReqPerm(repo.AccessAdmin, h.ShareHandler.CreateShare))
+	mux.Handle("PATCH /api/database/{database_id}/share/{share_id}", ReqPerm(repo.AccessAdmin, h.ShareHandler.PatchShare))
+	mux.Handle("DELETE /api/database/{database_id}/share/{share_id}", ReqPerm(repo.AccessAdmin, h.ShareHandler.DeleteShare))
+
+	// 3. Database View Operations (CanView / CanCreate / CanEdit / CanDelete / CanAdmin, or Share Link for CanView)
 	// Covers getting DB stats, searching entries, and viewing specific entries
-	mux.Handle("GET /api/database/{database_id}", ReqPerm(repo.AccessView|repo.AccessCreate|repo.AccessEdit|repo.AccessDelete|repo.AccessAdmin, h.DatabaseHandler.GetDatabase))
-	mux.Handle("GET /api/database/{database_id}/fields", ReqPerm(repo.AccessView|repo.AccessCreate|repo.AccessEdit|repo.AccessDelete|repo.AccessAdmin, h.DatabaseHandler.GetFields))
+	mux.Handle("GET /api/database/{database_id}", ReqPermOrShare(repo.AccessView|repo.AccessCreate|repo.AccessEdit|repo.AccessDelete|repo.AccessAdmin, h.DatabaseHandler.GetDatabase))
+	mux.Handle("GET /api/database/{database_id}/fields", ReqPermOrShare(repo.AccessView|repo.AccessCreate|repo.AccessEdit|repo.AccessDelete|repo.AccessAdmin, h.DatabaseHandler.GetFields))
 
 	// Bulk Operations (List/Search/Export/Import)
-	mux.Handle("GET /api/database/{database_id}/entries", ReqPerm(repo.AccessView, h.EntryHandler.QueryEntries))
-	mux.Handle("POST /api/database/{database_id}/entries/search", ReqPerm(repo.AccessView, h.EntryHandler.SearchEntries))
-	mux.Handle("POST /api/database/{database_id}/entries/export", ReqPerm(repo.AccessView, h.EntryHandler.ExportEntries))
+	mux.Handle("GET /api/database/{database_id}/entries", ReqPermOrShare(repo.AccessView, h.EntryHandler.QueryEntries))
+	mux.Handle("POST /api/database/{database_id}/entries/search", ReqPermOrShare(repo.AccessView, h.EntryHandler.SearchEntries))
+	mux.Handle("POST /api/database/{database_id}/entries/export", ReqPermOrShare(repo.AccessView, h.EntryHandler.ExportEntries))
 	mux.Handle("POST /api/database/{database_id}/entries/import", ReqPerm(repo.AccessCreate, h.EntryHandler.ImportEntries))
 
 	// Single Entry Read Operations
-	mux.Handle("GET /api/database/{database_id}/entry/{id}", ReqPerm(repo.AccessView, h.EntryHandler.GetEntryMeta))
-	mux.Handle("GET /api/database/{database_id}/entry/{id}/file", ReqPerm(repo.AccessView, h.EntryHandler.GetEntryFile))
-	mux.Handle("GET /api/database/{database_id}/entry/{id}/preview", ReqPerm(repo.AccessView, h.EntryHandler.GetEntryPreview))
+	mux.Handle("GET /api/database/{database_id}/entry/{id}", ReqPermOrShare(repo.AccessView, h.EntryHandler.GetEntryMeta))
+	mux.Handle("GET /api/database/{database_id}/entry/{id}/file", ReqPermOrShare(repo.AccessView, h.EntryHandler.GetEntryFile))
+	mux.Handle("GET /api/database/{database_id}/entry/{id}/preview", ReqPermOrShare(repo.AccessView, h.EntryHandler.GetEntryPreview))
 
 	// 4. Database Write Operations (CanCreate / CanEdit)
 	mux.Handle("POST /api/database/{database_id}/entry", ReqPerm(repo.AccessCreate, h.EntryHandler.PostEntry))
