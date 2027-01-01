@@ -8,6 +8,7 @@
 
       <div class="reveal-tabs" role="tablist" aria-label="Share format">
         <button
+          #tabLinkBtn
           id="shareTabLink"
           type="button"
           role="tab"
@@ -19,9 +20,25 @@
           (click)="setRevealTab('link')"
           (keydown)="onTabKeydown($event)"
         >
-          Link
+          <svg
+            xmlns="http://www.w3.org/2000/svg"
+            width="15"
+            height="15"
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="2"
+            stroke-linecap="round"
+            stroke-linejoin="round"
+            aria-hidden="true"
+          >
+            <path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"></path>
+            <path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"></path>
+          </svg>
+          <span>Link</span>
         </button>
         <button
+          #tabQrBtn
           id="shareTabQr"
           type="button"
           role="tab"
@@ -33,7 +50,26 @@
           (click)="setRevealTab('qr')"
           (keydown)="onTabKeydown($event)"
         >
-          QR Code
+          <svg
+            xmlns="http://www.w3.org/2000/svg"
+            width="15"
+            height="15"
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="2"
+            stroke-linecap="round"
+            stroke-linejoin="round"
+            aria-hidden="true"
+          >
+            <rect x="3" y="3" width="7" height="7"></rect>
+            <rect x="14" y="3" width="7" height="7"></rect>
+            <rect x="3" y="14" width="7" height="7"></rect>
+            <path d="M14 14h3v3h-3z"></path>
+            <path d="M20 14v3"></path>
+            <path d="M14 20h7"></path>
+          </svg>
+          <span>QR Code</span>
         </button>
       </div>
 
@@ -52,13 +88,40 @@
             aria-label="Public share link URL"
             (focus)="$any($event.target).select()"
           />
-          <button type="button" class="btn btn-primary" (click)="copyShareUrl()">
-            {{ copied() ? 'Copied!' : 'Copy Link' }}
-          </button>
+          <div class="share-url-actions">
+            <button type="button" class="btn btn-primary" (click)="copyShareUrl()">
+              {{ copied() ? 'Copied!' : 'Copy Link' }}
+            </button>
+            <a
+              class="btn btn-outline share-open-btn"
+              [href]="shareUrl()"
+              target="_blank"
+              rel="noopener noreferrer"
+              title="Open share link in a new tab"
+            >
+              <span>Open</span>
+              <svg
+                xmlns="http://www.w3.org/2000/svg"
+                width="14"
+                height="14"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="2"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+                aria-hidden="true"
+              >
+                <path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"></path>
+                <polyline points="15 3 21 3 21 9"></polyline>
+                <line x1="10" y1="14" x2="21" y2="3"></line>
+              </svg>
+            </a>
+          </div>
         </div>
       } @else {
+        @let qr = qrResult();
         <div id="sharePanelQr" class="qr-panel" role="tabpanel" aria-labelledby="shareTabQr">
-          @let qr = qrResult();
           @if (qr.data; as svg) {
             <div class="qr-frame">
               <svg
@@ -78,14 +141,54 @@
           } @else {
             <div class="alert alert-warning">{{ qr.error }}</div>
           }
-          <button type="button" class="btn btn-secondary btn-sm" (click)="copyShareUrl()">
-            {{ copied() ? 'Copied!' : 'Copy Link' }}
-          </button>
+          <div class="qr-actions">
+            <button type="button" class="btn btn-primary btn-sm" (click)="copyShareUrl()">
+              {{ copied() ? 'Copied!' : 'Copy Link' }}
+            </button>
+            <button
+              type="button"
+              class="btn btn-secondary btn-sm"
+              (click)="downloadQrSvg()"
+              [disabled]="!qr.data"
+            >
+              Download QR
+            </button>
+          </div>
         </div>
       }
 
+      <div class="share-meta-grid">
+        @if (linkStatus(); as info) {
+          <div class="share-meta-item">
+            <span class="share-meta-label">Status</span>
+            <span
+              class="badge"
+              [class.badge-success]="info.status === 'active'"
+              [class.badge-warning]="info.status === 'expiring'"
+              [class.badge-danger]="info.status === 'expired'"
+            >
+              {{ info.label }}
+            </span>
+          </div>
+        }
+        <div class="share-meta-item">
+          <span class="share-meta-label">Expires</span>
+          <span class="share-meta-value">{{ link.expires_at | date: 'short' }}</span>
+        </div>
+        <div class="share-meta-item">
+          <span class="share-meta-label">Created</span>
+          <span class="share-meta-value">{{ link.created_at | date: 'short' }}</span>
+        </div>
+        <div class="share-meta-item">
+          <span class="share-meta-label">Last used</span>
+          <span class="share-meta-value">
+            {{ link.last_used_at ? (link.last_used_at | date: 'short') : 'Never' }}
+          </span>
+        </div>
+      </div>
+
       <div class="form-actions">
-        <button type="button" class="btn btn-primary" (click)="closeModal()">Done</button>
+        <button type="button" class="btn btn-secondary" (click)="closeModal()">Close</button>
       </div>
     </div>
   } @else if (database()) {
@@ -134,11 +237,7 @@
 
         <div class="preset-row" role="group" aria-label="Expiration presets">
           @for (preset of presets; track preset.label) {
-            <button
-              type="button"
-              class="btn btn-outline btn-xs"
-              (click)="applyPreset(preset)"
-            >
+            <button type="button" class="btn btn-outline btn-xs" (click)="applyPreset(preset)">
               {{ preset.label }}
             </button>
           }
@@ -151,7 +250,6 @@
           formControlName="expires_at"
           class="form-control"
           [attr.min]="minDatetimeLocal()"
-          [attr.max]="maxDatetimeLocal()"
           [attr.aria-invalid]="expCtrl.invalid && expCtrl.touched"
           [attr.aria-describedby]="
             expCtrl.invalid && expCtrl.touched
@@ -160,7 +258,7 @@
           "
         />
         <small id="shareLinkExpiryHint" class="text-muted">
-          Local timezone. Maximum lifetime is 1 year (365 days).
+          Local timezone. Must be in the future.
         </small>
         @if (expCtrl.invalid && expCtrl.touched) {
           <div id="shareLinkExpiryError" class="form-error">
@@ -172,9 +270,6 @@
             }
             @if (expCtrl.hasError('pastDate')) {
               <span>Expiration date must be in the future.</span>
-            }
-            @if (expCtrl.hasError('exceedsMaxLifetime')) {
-              <span>Expiration date cannot be more than 1 year from now.</span>
             }
           </div>
         }

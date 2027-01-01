@@ -3615,7 +3615,7 @@ const docTemplate = `{
         },
         "/database/{database_id}/share": {
             "post": {
-                "description": "Creates a new public read-only share link for a database with a mandatory expiry date (maximum 365 days).",
+                "description": "Creates a new public read-only share link for a database with a mandatory future expiry date.",
                 "parameters": [
                     {
                         "description": "Database ID",
@@ -3922,7 +3922,7 @@ const docTemplate = `{
                 ]
             },
             "patch": {
-                "description": "Updates an active share link's name or expiry date (maximum 365 days from now) without rotating its token.",
+                "description": "Updates an active share link's name or future expiry date without rotating its token.",
                 "parameters": [
                     {
                         "description": "Database ID",
@@ -7153,7 +7153,7 @@ const docTemplate = `{
 
 // SwaggerInfo holds exported Swagger Info so clients can modify it
 var SwaggerInfo = &swag.Spec{
-	Version:          "4.1.0",
+	Version:          "4.2.0",
 	Title:            "SWCD MediaHub-API",
 	Description:      "This is a server for a image, audio and file storage with integrated web-ui.",
 	InfoInstanceName: "swagger",

@@ -1,8 +1,16 @@
 .share-layout {
   height: 100vh;
+  height: 100dvh;
+  width: 100%;
   display: flex;
   flex-direction: column;
   overflow: hidden;
+}
+
+.share-layout > app-entry-list {
+  flex: 1 1 0%;
+  min-height: 0;
+  display: block;
 }
 
 .share-unavailable-page {

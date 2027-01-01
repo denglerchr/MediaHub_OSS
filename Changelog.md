@@ -4,6 +4,10 @@ Features:
 
 - shareable links for database view access
 
+Improvements:
+
+- update docker build file with newer FFMPEG and Debian version
+
 # v4.1.1
 
 Improvements:

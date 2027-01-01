@@ -900,4 +900,31 @@ describe('EntryDetailModalComponent — FE-012/FE-023/FE-024 regressions', () =>
     expect(loadingEv.defaultPrevented).toBeFalse();
     expect(deleteSpy).not.toHaveBeenCalled();
   });
+
+  it('calls markForCheck when async metadata and image blob resolve (OnPush parent safety)', () => {
+    const cdr = (component as unknown as { cdr: { markForCheck: () => void } }).cdr;
+    const markSpy = spyOn(cdr, 'markForCheck').and.callThrough();
+    const meta$ = new Subject<Entry>();
+    const blob$ = new Subject<Blob>();
+    const createSpy = spyOn(URL, 'createObjectURL').and.returnValue('blob:async-entry');
+    spyOn(URL, 'revokeObjectURL');
+
+    const entry: Entry = { ...makeEntry('image/jpeg'), id: 42, media_type: 'image', status: 'ready' };
+    getEntryMetaSpy.and.returnValue(meta$.asObservable());
+    getEntryFileBlobSpy.and.returnValue(blob$.asObservable());
+
+    modalService.open(EntryDetailModalComponent.MODAL_ID);
+    selectedEntry$.next(entry);
+    markSpy.calls.reset();
+
+    meta$.next(entry);
+    meta$.complete();
+    blob$.next(new Blob(['img']));
+    blob$.complete();
+
+    expect(createSpy).toHaveBeenCalledTimes(1);
+    expect(component.displayedEntry?.id).toBe(42);
+    expect(component.isLoadingFile).toBeFalse();
+    expect(markSpy).toHaveBeenCalled();
+  });
 });

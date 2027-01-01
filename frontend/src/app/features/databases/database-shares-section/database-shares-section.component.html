@@ -46,23 +46,17 @@
               <button
                 type="button"
                 class="btn btn-outline btn-xs"
-                (click)="onCopyLink(row)"
+                (click)="openViewModal(row.link)"
+                [attr.aria-label]="'Show link for ' + row.link.name"
                 [disabled]="mutatingId() === row.link.id"
               >
-                Copy Link
-              </button>
-              <button
-                type="button"
-                class="btn btn-outline btn-xs"
-                (click)="openQrModal(row.link)"
-                [disabled]="mutatingId() === row.link.id"
-              >
-                QR Code
+                Show Link
               </button>
               <button
                 type="button"
                 class="btn btn-secondary btn-xs"
                 (click)="openEditModal(row.link)"
+                [attr.aria-label]="'Edit ' + row.link.name"
                 [disabled]="mutatingId() === row.link.id"
               >
                 Edit
@@ -71,6 +65,7 @@
                 type="button"
                 class="btn btn-danger btn-xs"
                 (click)="onRevokeShareLink(row.link)"
+                [attr.aria-label]="'Revoke ' + row.link.name"
                 [disabled]="mutatingId() !== null"
               >
                 Revoke
@@ -78,11 +73,8 @@
             </div>
           </div>
 
-          <div class="rule-target mono share-url-line">{{ row.shareUrl }}</div>
-
           <div class="rule-pills">
             <span class="pill">Expires: {{ row.link.expires_at | date: 'short' }}</span>
-            <span class="pill">Created: {{ row.link.created_at | date: 'short' }}</span>
             <span class="pill">
               Last used:
               {{ row.link.last_used_at ? (row.link.last_used_at | date: 'short') : 'Never' }}

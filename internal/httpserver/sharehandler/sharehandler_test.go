@@ -77,7 +77,7 @@ func TestShareHandler_CRUDValidationAndAuditSafety(t *testing.T) {
 	h, aud, db := setupShareHandlerTest(t)
 	future := time.Now().Add(7 * 24 * time.Hour).UnixMilli()
 	past := time.Now().Add(-time.Hour).UnixMilli()
-	tooFar := time.Now().Add(366 * 24 * time.Hour).UnixMilli()
+	fiveYears := time.Now().Add(5 * 365 * 24 * time.Hour).UnixMilli()
 
 	// Validation failures on POST
 	for _, tc := range []struct {
@@ -89,7 +89,6 @@ func TestShareHandler_CRUDValidationAndAuditSafety(t *testing.T) {
 		{"control char in name", `{"name":"bad\nname","expires_at":` + int64Str(future) + `}`},
 		{"missing expiry", `{"name":"Birdcam"}`},
 		{"past expiry", `{"name":"Birdcam","expires_at":` + int64Str(past) + `}`},
-		{"over 365 days", `{"name":"Birdcam","expires_at":` + int64Str(tooFar) + `}`},
 	} {
 		req := withAdminUser(httptest.NewRequest(http.MethodPost, "/api/database/"+db.ID.String()+"/share", strings.NewReader(tc.body)))
 		req.SetPathValue("database_id", db.ID.String())
@@ -169,8 +168,8 @@ func TestShareHandler_CRUDValidationAndAuditSafety(t *testing.T) {
 		t.Fatalf("empty PatchShare: expected 400, got %d: %s", emptyPatchRec.Code, emptyPatchRec.Body.String())
 	}
 
-	// Patch name and expiry
-	newExp := time.Now().Add(30 * 24 * time.Hour).UnixMilli()
+	// Patch name and multi-year expiry (no max duration cap)
+	newExp := fiveYears
 	patchBody, _ := json.Marshal(map[string]any{
 		"name":       "Garden Cam",
 		"expires_at": newExp,

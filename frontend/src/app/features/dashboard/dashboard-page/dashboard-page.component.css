@@ -42,13 +42,6 @@
 
 .dashboard-content {
   grid-area: content;
-  background-color: var(--app-bg);
-  overflow-y: auto;
-  /* UPDATED: Fluid padding. 
-     Top/Bottom: scales between 1rem and 2.5rem 
-     Left/Right: scales between 1rem and 3rem 
-  */
-  padding: clamp(1rem, 3vw, 2.5rem) clamp(1rem, 5vw, 3rem);
 }
 
 .dashboard-layout.no-sidebar {

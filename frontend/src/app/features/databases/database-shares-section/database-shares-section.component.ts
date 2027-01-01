@@ -28,11 +28,11 @@ import {
   Database,
   DatabaseShareLink,
   ShareLinkModalData,
+  ShareLinkStatus,
+  getShareLinkStatus,
 } from '../../../core/models';
 import { ModalService } from '../../../core/services/modal.service';
-import { NotificationService } from '../../../core/services/notification.service';
 import { ShareLinkService } from '../../../core/services/share-link.service';
-import { copyTextToClipboard } from '../../../shared/utils/clipboard';
 import { ShareLinkModalComponent } from '../share-link-modal/share-link-modal.component';
 
 export interface ShareLinksSummary {
@@ -43,19 +43,16 @@ export interface ShareLinksSummary {
 
 export interface ShareLinkRowView {
   link: DatabaseShareLink;
-  shareUrl: string;
-  status: 'active' | 'expiring' | 'expired';
+  status: ShareLinkStatus;
   statusLabel: string;
 }
-
-const EXPIRING_SOON_MS = 7 * 24 * 60 * 60 * 1000;
 
 @Component({
   selector: 'app-database-shares-section',
   standalone: true,
   imports: [DatePipe],
   templateUrl: './database-shares-section.component.html',
-  styleUrls: ['../shared/outbound-section.css', './database-shares-section.component.css'],
+  styleUrls: ['../shared/outbound-section.css'],
   changeDetection: ChangeDetectionStrategy.OnPush,
 })
 export class DatabaseSharesSectionComponent {
@@ -64,7 +61,6 @@ export class DatabaseSharesSectionComponent {
 
   private readonly shareLinkService = inject(ShareLinkService);
   private readonly modalService = inject(ModalService);
-  private readonly notificationService = inject(NotificationService);
   private readonly destroyRef = inject(DestroyRef);
 
   readonly shareLinks = signal<DatabaseShareLink[]>([]);
@@ -75,16 +71,11 @@ export class DatabaseSharesSectionComponent {
   readonly rows = computed<ShareLinkRowView[]>(() => {
     const now = Date.now();
     return this.shareLinks().map((link) => {
-      const remaining = link.expires_at - now;
-      const status: ShareLinkRowView['status'] =
-        remaining <= 0 ? 'expired' : remaining <= EXPIRING_SOON_MS ? 'expiring' : 'active';
-      const statusLabel =
-        status === 'expired' ? 'Expired' : status === 'expiring' ? 'Expiring soon' : 'Active';
+      const { status, label } = getShareLinkStatus(link.expires_at, now);
       return {
         link,
-        shareUrl: this.shareLinkService.buildShareUrl(link.database_id, link.token),
         status,
-        statusLabel,
+        statusLabel: label,
       };
     });
   });
@@ -101,12 +92,8 @@ export class DatabaseSharesSectionComponent {
 
   private readonly refresh$ = new Subject<void>();
   private mutationSeq = 0;
-  private isDestroyed = false;
 
   constructor() {
-    this.destroyRef.onDestroy(() => {
-      this.isDestroyed = true;
-    });
     effect(() => {
       this.summaryChange.emit(this.summary());
     });
@@ -158,7 +145,7 @@ export class DatabaseSharesSectionComponent {
     this.openFormModal({ database: db, mode: 'create' });
   }
 
-  public openQrModal(link: DatabaseShareLink): void {
+  public openViewModal(link: DatabaseShareLink): void {
     const db = this.database();
     if (!db) return;
     this.modalService.open(ShareLinkModalComponent.MODAL_ID, {
@@ -185,21 +172,6 @@ export class DatabaseSharesSectionComponent {
       .subscribe(() => {
         this.loadShareLinks();
       });
-  }
-
-  public onCopyLink(row: ShareLinkRowView): void {
-    const dbId = row.link.database_id;
-    const seq = this.mutationSeq;
-    void copyTextToClipboard(row.shareUrl).then((ok) => {
-      if (this.isDestroyed || seq !== this.mutationSeq || this.database()?.id !== dbId) {
-        return;
-      }
-      if (ok) {
-        this.notificationService.showSuccess('Share link copied to clipboard.');
-      } else {
-        this.openQrModal(row.link);
-      }
-    });
   }
 
   public onRevokeShareLink(link: DatabaseShareLink): void {

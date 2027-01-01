@@ -1,9 +1,9 @@
 @let state = viewState();
 @if (state.status === 'ready') {
   @for (sessionKey of [state.sessionKey]; track sessionKey) {
-    <div class="share-layout">
+    <main class="share-layout page-content-shell">
       <app-entry-list [shareMode]="true"></app-entry-list>
-    </div>
+    </main>
   }
 
   <app-entry-detail-modal></app-entry-detail-modal>

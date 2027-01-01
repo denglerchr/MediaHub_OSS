@@ -1,11 +1,14 @@
+import { DatePipe } from '@angular/common';
 import {
   ChangeDetectionStrategy,
   Component,
   DestroyRef,
+  ElementRef,
   OnInit,
   computed,
   inject,
   signal,
+  viewChild,
 } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import {
@@ -19,10 +22,10 @@ import { finalize } from 'rxjs/operators';
 import {
   Database,
   DatabaseShareLink,
-  MAX_SHARE_LINK_LIFETIME_MS,
   ShareLinkModalData,
   ShareLinkModalMode,
   ShareLinkPatchPayload,
+  getShareLinkStatus,
 } from '../../../core/models';
 import { ModalService } from '../../../core/services/modal.service';
 import { NotificationService } from '../../../core/services/notification.service';
@@ -30,6 +33,7 @@ import { ShareLinkService } from '../../../core/services/share-link.service';
 import { ModalComponent } from '../../../shared/components/modal/modal.component';
 import { copyTextToClipboard } from '../../../shared/utils/clipboard';
 import { parseDatetimeLocalToMs, toDatetimeLocal } from '../../../shared/utils/datetime';
+import { downloadBlob } from '../../../shared/utils/download';
 import { catchInlineHttpError } from '../../../shared/utils/http-error';
 import { QrSvgData, generateQrSvgData } from '../../../shared/utils/qr-code';
 import {
@@ -43,21 +47,23 @@ interface ExpiryPreset {
   offsetMs: number;
 }
 
+const DAY_MS = 24 * 60 * 60 * 1000;
+
 const EXPIRY_PRESETS: readonly ExpiryPreset[] = [
-  { label: '24h', offsetMs: 24 * 60 * 60 * 1000 },
-  { label: '7d', offsetMs: 7 * 24 * 60 * 60 * 1000 },
-  { label: '30d', offsetMs: 30 * 24 * 60 * 60 * 1000 },
-  { label: '90d', offsetMs: 90 * 24 * 60 * 60 * 1000 },
-  // Subtract 1 minute so clicking "1 year" and submitting never races past the 365-day server cap.
-  { label: '1 year', offsetMs: MAX_SHARE_LINK_LIFETIME_MS - 60 * 1000 },
+  { label: '24h', offsetMs: DAY_MS },
+  { label: '7d', offsetMs: 7 * DAY_MS },
+  { label: '30d', offsetMs: 30 * DAY_MS },
+  { label: '90d', offsetMs: 90 * DAY_MS },
+  { label: '1 year', offsetMs: 365 * DAY_MS },
+  { label: '5 years', offsetMs: 5 * 365 * DAY_MS },
 ];
 
-const DEFAULT_PRESET_MS = 30 * 24 * 60 * 60 * 1000;
+const DEFAULT_PRESET_MS = 30 * DAY_MS;
 
 @Component({
   selector: 'app-share-link-modal',
   standalone: true,
-  imports: [ReactiveFormsModule, ModalComponent],
+  imports: [DatePipe, ReactiveFormsModule, ModalComponent],
   templateUrl: './share-link-modal.component.html',
   styleUrls: ['../shared/outbound-modal.css', './share-link-modal.component.css'],
   changeDetection: ChangeDetectionStrategy.OnPush,
@@ -84,7 +90,8 @@ export class ShareLinkModalComponent implements OnInit {
   readonly serverError = signal<string | null>(null);
   readonly copied = signal(false);
   readonly minDatetimeLocal = signal('');
-  readonly maxDatetimeLocal = signal('');
+  private readonly tabLinkBtn = viewChild<ElementRef<HTMLButtonElement>>('tabLinkBtn');
+  private readonly tabQrBtn = viewChild<ElementRef<HTMLButtonElement>>('tabQrBtn');
 
   private initialExpiryString = '';
   private sessionSeq = 0;
@@ -100,14 +107,8 @@ export class ShareLinkModalComponent implements OnInit {
       return { invalidDate: true };
     }
     const unchangedInEdit = this.isEditMode() && raw.trim() === this.initialExpiryString;
-    if (!unchangedInEdit) {
-      const now = Date.now();
-      if (parsedMs <= now) {
-        return { pastDate: true };
-      }
-      if (parsedMs > now + MAX_SHARE_LINK_LIFETIME_MS) {
-        return { exceedsMaxLifetime: true };
-      }
+    if (!unchangedInEdit && parsedMs <= Date.now()) {
+      return { pastDate: true };
     }
     return null;
   };
@@ -126,13 +127,20 @@ export class ShareLinkModalComponent implements OnInit {
 
   readonly modalTitle = computed(() => {
     switch (this.mode()) {
-      case 'view':
-        return 'Share Link';
+      case 'view': {
+        const link = this.activeShareLink();
+        return link ? `Share Link — ${link.name}` : 'Share Link';
+      }
       case 'edit':
         return 'Edit Share Link';
       default:
         return 'Create Share Link';
     }
+  });
+
+  readonly linkStatus = computed(() => {
+    const link = this.activeShareLink();
+    return link ? getShareLinkStatus(link.expires_at) : null;
   });
 
   readonly shareUrl = computed(() => {
@@ -190,8 +198,9 @@ export class ShareLinkModalComponent implements OnInit {
     const mode = data.mode ?? (data.shareLink ? 'edit' : 'create');
     if (mode === 'view' && data.shareLink) {
       this.activeShareLink.set(data.shareLink);
+      this.initialExpiryString = '';
       this.mode.set('view');
-      this.revealTab.set('qr');
+      this.revealTab.set('link');
       return;
     }
 
@@ -243,7 +252,6 @@ export class ShareLinkModalComponent implements OnInit {
 
   private refreshExpiryBounds(now = Date.now()): void {
     this.minDatetimeLocal.set(toDatetimeLocal(now + 60 * 1000));
-    this.maxDatetimeLocal.set(toDatetimeLocal(now + MAX_SHARE_LINK_LIFETIME_MS));
   }
 
   public applyPreset(preset: ExpiryPreset): void {
@@ -260,10 +268,20 @@ export class ShareLinkModalComponent implements OnInit {
   }
 
   public onTabKeydown(event: KeyboardEvent): void {
+    let next: 'link' | 'qr' | null = null;
     if (event.key === 'ArrowLeft' || event.key === 'ArrowRight') {
-      event.preventDefault();
-      this.setRevealTab(this.revealTab() === 'link' ? 'qr' : 'link');
+      next = this.revealTab() === 'link' ? 'qr' : 'link';
+    } else if (event.key === 'Home') {
+      next = 'link';
+    } else if (event.key === 'End') {
+      next = 'qr';
     }
+    if (!next) return;
+
+    event.preventDefault();
+    this.setRevealTab(next);
+    const target = next === 'link' ? this.tabLinkBtn() : this.tabQrBtn();
+    target?.nativeElement.focus();
   }
 
   public copyShareUrl(): void {
@@ -285,6 +303,28 @@ export class ShareLinkModalComponent implements OnInit {
         this.notificationService.showError('Could not copy link. Please copy it manually.');
       }
     });
+  }
+
+  public downloadQrSvg(): void {
+    const qr = this.qrResult().data;
+    const link = this.activeShareLink();
+    if (!qr || !link) return;
+
+    const svgMarkup =
+      `<svg xmlns="http://www.w3.org/2000/svg" viewBox="${qr.viewBox}" width="512" height="512" shape-rendering="crispEdges">` +
+      `<rect width="100%" height="100%" fill="#ffffff"/>` +
+      `<path d="${qr.pathD}" fill="#000000"/>` +
+      `</svg>`;
+    const safeName =
+      link.name
+        .trim()
+        .replace(/[^a-zA-Z0-9_-]+/g, '_')
+        .replace(/^_+|_+$/g, '') || 'share-link';
+
+    downloadBlob(
+      new Blob([svgMarkup], { type: 'image/svg+xml;charset=utf-8' }),
+      `${safeName}-qr.svg`,
+    );
   }
 
   public onSubmit(): void {

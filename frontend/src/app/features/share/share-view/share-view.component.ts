@@ -1,12 +1,4 @@
-import {
-  ChangeDetectionStrategy,
-  Component,
-  DestroyRef,
-  OnDestroy,
-  OnInit,
-  inject,
-  signal,
-} from '@angular/core';
+import { Component, DestroyRef, OnDestroy, OnInit, inject, signal } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { ActivatedRoute } from '@angular/router';
 import { combineLatest } from 'rxjs';
@@ -45,7 +37,6 @@ function extractShareToken(fragment: string | null): string | null {
   ],
   templateUrl: './share-view.component.html',
   styleUrls: ['./share-view.component.css'],
-  changeDetection: ChangeDetectionStrategy.OnPush,
 })
 export class ShareViewComponent implements OnInit, OnDestroy {
   private readonly route = inject(ActivatedRoute);

@@ -7,7 +7,6 @@ import { ShareLinkService } from '../../../core/services/share-link.service';
 import {
   Database,
   DatabaseShareLink,
-  MAX_SHARE_LINK_LIFETIME_MS,
   createDefaultDatabaseConfig,
 } from '../../../core/models';
 import { toDatetimeLocal } from '../../../shared/utils/datetime';
@@ -90,13 +89,16 @@ describe('ShareLinkModalComponent', () => {
     fixture.detectChanges();
   });
 
-  it('rejects expiry dates beyond 1 year', () => {
+  it('accepts multi-year future expiry dates and rejects past dates', () => {
     modalEvents$.next({ action: 'open', id: 'shareLinkModal', data: { database: db, mode: 'create' } });
     component.shareForm.patchValue({
-      name: 'Too Far',
-      expires_at: toDatetimeLocal(Date.now() + MAX_SHARE_LINK_LIFETIME_MS + 24 * 60 * 60 * 1000),
+      name: 'Long Lived',
+      expires_at: toDatetimeLocal(Date.now() + 5 * 365 * 24 * 60 * 60 * 1000),
     });
-    expect(component.shareForm.controls.expires_at.hasError('exceedsMaxLifetime')).toBeTrue();
+    expect(component.shareForm.controls.expires_at.valid).toBeTrue();
+
+    component.shareForm.controls.expires_at.setValue(toDatetimeLocal(Date.now() - 60 * 60 * 1000));
+    expect(component.shareForm.controls.expires_at.hasError('pastDate')).toBeTrue();
   });
 
   it('transitions into reveal view with Link/QR toggle and emits result after creating a share link', () => {
@@ -123,7 +125,11 @@ describe('ShareLinkModalComponent', () => {
     expect(component.qrResult().data).not.toBeNull();
   });
 
-  it('opens view mode directly on the QR Code tab', () => {
+  it('opens view mode on the Link tab with metadata, Open link, and SVG QR download', () => {
+    const createObjSpy = spyOn(URL, 'createObjectURL').and.returnValue('blob:qr-svg');
+    spyOn(URL, 'revokeObjectURL');
+    const clickSpy = spyOn(HTMLAnchorElement.prototype, 'click');
+
     modalEvents$.next({
       action: 'open',
       id: 'shareLinkModal',
@@ -132,8 +138,30 @@ describe('ShareLinkModalComponent', () => {
     fixture.detectChanges();
 
     expect(component.isViewMode()).toBeTrue();
-    expect(component.revealTab()).toBe('qr');
+    expect(component.revealTab()).toBe('link');
+    expect(component.modalTitle()).toBe('Share Link — Family');
+
+    const text = fixture.nativeElement.textContent as string;
+    expect(text).toContain('Status');
+    expect(text).toContain('Expires');
+    expect(text).toContain('Created');
+    expect(text).toContain('Last used');
+    expect(text).toContain('Never');
+
+    const openAnchor = fixture.nativeElement.querySelector('a.share-open-btn') as HTMLAnchorElement;
+    expect(openAnchor).not.toBeNull();
+    expect(openAnchor.getAttribute('target')).toBe('_blank');
+    expect(openAnchor.getAttribute('rel')).toBe('noopener noreferrer');
+
+    component.setRevealTab('qr');
+    fixture.detectChanges();
     expect(fixture.nativeElement.querySelector('svg.qr-svg')).not.toBeNull();
+
+    component.downloadQrSvg();
+    expect(createObjSpy).toHaveBeenCalledTimes(1);
+    const blob = createObjSpy.calls.mostRecent().args[0] as Blob;
+    expect(blob.type).toContain('image/svg+xml');
+    expect(clickSpy).toHaveBeenCalledTimes(1);
   });
 
   it('skips empty PATCH when editing without changes', () => {

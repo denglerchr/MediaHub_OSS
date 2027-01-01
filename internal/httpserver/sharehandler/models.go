@@ -2,14 +2,10 @@ package sharehandler
 
 import (
 	"log/slog"
-	"time"
 
 	"mediahub_oss/internal/logging/audit"
 	repo "mediahub_oss/internal/repository"
 )
-
-// MaxShareLinkLifetime caps share link expiration at 1 year (365 days).
-const MaxShareLinkLifetime = 365 * 24 * time.Hour
 
 // ShareHandler serves CRUD management endpoints for per-database public share links.
 type ShareHandler struct {

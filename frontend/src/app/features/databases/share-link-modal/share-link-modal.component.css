@@ -9,7 +9,7 @@
   display: flex;
   justify-content: flex-end;
   gap: 0.5rem;
-  margin-top: 1rem;
+  margin-top: 0.5rem;
 }
 
 .share-reveal {
@@ -26,41 +26,83 @@
 .reveal-tabs {
   display: inline-flex;
   align-self: flex-start;
-  border: 1px solid var(--border-color);
-  border-radius: 0.375rem;
-  overflow: hidden;
-  background-color: var(--input-bg);
+  gap: 0.2rem;
+  padding: 0.2rem;
+  border: 1px solid var(--border-color-light);
+  border-radius: 0.5rem;
+  background-color: var(--item-bg);
 }
 
 .reveal-tab {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
   border: none;
+  border-radius: 0.35rem;
   background: transparent;
   color: var(--text-secondary);
-  padding: 0.4rem 0.9rem;
+  padding: 0.4rem 0.85rem;
   font-size: 0.875rem;
   font-weight: 500;
   cursor: pointer;
+  transition:
+    background-color 0.15s ease,
+    color 0.15s ease;
 }
 
 .reveal-tab:hover {
+  background-color: var(--item-bg-hover);
   color: var(--text-primary);
 }
 
+.reveal-tab:focus-visible {
+  outline: 2px solid var(--input-focus-border);
+  outline-offset: 1px;
+}
+
 .reveal-tab.active {
-  background-color: var(--accent-color);
+  background-color: var(--button-primary-bg-hover);
   color: #ffffff;
+  font-weight: 600;
+}
+
+.reveal-tab.active:hover {
+  background-color: var(--button-primary-bg-hover);
+}
+
+:host-context(.light-theme) .reveal-tab.active {
+  background-color: var(--button-primary-bg);
+  color: var(--text-primary);
+}
+
+:host-context(.light-theme) .reveal-tab.active:hover {
+  background-color: var(--button-primary-bg-hover);
 }
 
 .share-url-panel {
   display: flex;
-  gap: 0.5rem;
-  align-items: center;
+  flex-direction: column;
+  gap: 0.625rem;
 }
 
 .share-url-input {
-  flex: 1;
+  width: 100%;
   min-width: 0;
   font-size: 0.82rem;
+}
+
+.share-url-actions {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.share-open-btn,
+.share-open-btn:hover {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  text-decoration: none;
 }
 
 .qr-panel {
@@ -68,7 +110,7 @@
   flex-direction: column;
   align-items: center;
   gap: 0.75rem;
-  padding: 0.5rem 0;
+  padding: 0.25rem 0;
 }
 
 .qr-frame {
@@ -94,9 +136,40 @@
   text-align: center;
 }
 
-@media (max-width: 480px) {
-  .share-url-panel {
-    flex-direction: column;
-    align-items: stretch;
-  }
+.qr-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 0.5rem;
+}
+
+.share-meta-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(140px, 1fr));
+  gap: 0.75rem;
+  padding: 0.75rem 0.875rem;
+  border-radius: 0.5rem;
+  border: 1px solid var(--border-color-light);
+  background-color: var(--item-bg);
+}
+
+.share-meta-item {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 0.2rem;
+  min-width: 0;
+}
+
+.share-meta-label {
+  font-size: 0.72rem;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--text-secondary);
+}
+
+.share-meta-value {
+  font-size: 0.85rem;
+  color: var(--text-primary);
 }

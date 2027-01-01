@@ -22,9 +22,6 @@ func (h *ShareHandler) validateShareExpiry(ctx context.Context, expiresAtMs int6
 	if !exp.After(now) {
 		return time.Time{}, http.StatusBadRequest, "expires_at must be in the future"
 	}
-	if exp.After(now.Add(MaxShareLinkLifetime)) {
-		return time.Time{}, http.StatusBadRequest, "expires_at must not exceed 365 days from now"
-	}
 	return exp, 0, ""
 }
 
@@ -108,7 +105,7 @@ func (h *ShareHandler) GetShare(w http.ResponseWriter, r *http.Request) {
 
 // CreateShare godoc
 // @Summary Create a database share link
-// @Description Creates a new public read-only share link for a database with a mandatory expiry date (maximum 365 days).
+// @Description Creates a new public read-only share link for a database with a mandatory future expiry date.
 // @Tags share
 // @Accept json
 // @Produce json
@@ -183,7 +180,7 @@ func (h *ShareHandler) CreateShare(w http.ResponseWriter, r *http.Request) {
 
 // PatchShare godoc
 // @Summary Update a database share link
-// @Description Updates an active share link's name or expiry date (maximum 365 days from now) without rotating its token.
+// @Description Updates an active share link's name or future expiry date without rotating its token.
 // @Tags share
 // @Accept json
 // @Produce json

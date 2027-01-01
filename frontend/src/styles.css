@@ -674,6 +674,13 @@ input:focus-visible + .toggle-slider {
 /* =========================================
    STICKY / PINNED HEADER & SCROLL CONTAINER
    ========================================= */
+.page-content-shell {
+  background-color: var(--app-bg);
+  overflow-y: auto;
+  box-sizing: border-box;
+  padding: clamp(1rem, 3vw, 2.5rem) clamp(1rem, 5vw, 3rem);
+}
+
 .page-container {
   display: flex;
   flex-direction: column;

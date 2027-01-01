@@ -18,7 +18,8 @@ frontend/coverage
 frontend/.editorconfig
 
 # --- Backend (Go) ---
-# Don't send locally compiled binaries
+# Don't send locally compiled binaries or embedded frontend artifacts
+cmd/mediahub/frontend_embed
 mediahub_linux_x86_64
 *.exe
 *.test
@@ -27,10 +28,13 @@ mediahub_linux_x86_64
 vendor/
 
 # --- Local Data & Storage ---
-# Never send your local database or file storage to the image
+# Never send your local database, configs, or file storage to the image
 *.db
 *.db-journal
+*.db-shm
+*.db-wal
 *.sqlite
+localconfig.toml
 storage_root/
 mediahub_storage/
 mediahub_data/
@@ -40,6 +44,7 @@ mediahub_data/
 AI/
 docs/docusaurus
 docs/manual
+screenshots/
 
 # --- Docker specific ---
 docker/

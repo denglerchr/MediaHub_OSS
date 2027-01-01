@@ -3,15 +3,14 @@ import { of } from 'rxjs';
 import { DatabaseSharesSectionComponent, ShareLinksSummary } from './database-shares-section.component';
 import { ShareLinkService } from '../../../core/services/share-link.service';
 import { ModalService } from '../../../core/services/modal.service';
-import { NotificationService } from '../../../core/services/notification.service';
 import { Database, DatabaseShareLink, createDefaultDatabaseConfig } from '../../../core/models';
+import { ShareLinkModalComponent } from '../share-link-modal/share-link-modal.component';
 
 describe('DatabaseSharesSectionComponent', () => {
   let fixture: ComponentFixture<DatabaseSharesSectionComponent>;
   let component: DatabaseSharesSectionComponent;
   let shareServiceSpy: jasmine.SpyObj<ShareLinkService>;
   let modalSpy: jasmine.SpyObj<ModalService>;
-  let notificationSpy: jasmine.SpyObj<NotificationService>;
 
   const db = {
     id: 'db1',
@@ -57,28 +56,18 @@ describe('DatabaseSharesSectionComponent', () => {
     shareServiceSpy = jasmine.createSpyObj<ShareLinkService>('ShareLinkService', [
       'listShareLinks',
       'deleteShareLink',
-      'buildShareUrl',
     ]);
     shareServiceSpy.listShareLinks.and.returnValue(of(links));
     shareServiceSpy.deleteShareLink.and.returnValue(of({ message: 'deleted' }));
-    shareServiceSpy.buildShareUrl.and.callFake(
-      (dbId, token) => `https://example.test/share/${dbId}#token=${token}`,
-    );
 
     modalSpy = jasmine.createSpyObj<ModalService>('ModalService', ['open', 'confirm']);
     modalSpy.confirm.and.returnValue(of(true));
-
-    notificationSpy = jasmine.createSpyObj<NotificationService>('NotificationService', [
-      'showSuccess',
-      'showError',
-    ]);
 
     await TestBed.configureTestingModule({
       imports: [DatabaseSharesSectionComponent],
       providers: [
         { provide: ShareLinkService, useValue: shareServiceSpy },
         { provide: ModalService, useValue: modalSpy },
-        { provide: NotificationService, useValue: notificationSpy },
       ],
     }).compileComponents();
 
@@ -97,6 +86,30 @@ describe('DatabaseSharesSectionComponent', () => {
     const statuses = component.rows().map((r) => r.status);
     expect(statuses).toEqual(['active', 'expiring', 'expired']);
     expect(emitted).toEqual({ total: 3, active: 2, expired: 1 });
+  });
+
+  it('keeps raw URL and Created metadata off the card and opens the view modal via Show Link', () => {
+    fixture.componentRef.setInput('database', db);
+    fixture.detectChanges();
+
+    const text = fixture.nativeElement.textContent as string;
+    expect(text).not.toContain(links[0].token);
+    expect(text).not.toContain('Created:');
+    expect(text).toContain('Expires:');
+    expect(text).toContain('Last used:');
+
+    const buttons = Array.from(
+      fixture.nativeElement.querySelectorAll('button'),
+    ) as HTMLButtonElement[];
+    const showLinkBtn = buttons.find((b) => b.textContent?.trim() === 'Show Link');
+    expect(showLinkBtn).toBeDefined();
+    showLinkBtn?.click();
+
+    expect(modalSpy.open).toHaveBeenCalledWith(ShareLinkModalComponent.MODAL_ID, {
+      database: db,
+      shareLink: links[0],
+      mode: 'view',
+    });
   });
 
   it('revokes a share link after confirmation and removes it from the list', () => {

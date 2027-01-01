@@ -1,8 +1,10 @@
+# syntax=docker/dockerfile:1
+
 # Build the application (backend and frontend) as a docker image
 # -> run in the project root folder `docker build -t denglerchr/mediahub_oss:latest -f ./docker/Dockerfile .`
 # or multiarch build
 # -> run `docker buildx build --platform linux/amd64,linux/arm64 -t denglerchr/mediahub_oss:latest -f ./docker/Dockerfile . --push`
-# Start a container with, e.g., 
+# Start a container with, e.g.,
 # docker run -d \
 #   --name mediahub \
 #   -p 8080:8080 \
@@ -14,14 +16,15 @@
 # ==========================================
 # STAGE 1: Frontend Builder
 # ==========================================
-FROM node:24-bookworm AS frontend-builder
+FROM --platform=$BUILDPLATFORM node:24-trixie-slim AS frontend-builder
 WORKDIR /app/frontend
 
 # Cache Node modules first
 COPY frontend/package*.json ./
-RUN npm ci --no-audit --no-fund
+RUN --mount=type=cache,target=/root/.npm \
+    npm ci --no-audit --no-fund
 
-# Copy frontend source and build
+# Copy frontend source and build (outputs to /app/cmd/mediahub/frontend_embed)
 COPY frontend/ ./
 RUN npm run build -- --configuration production
 
@@ -29,50 +32,58 @@ RUN npm run build -- --configuration production
 # ==========================================
 # STAGE 2: Backend Builder
 # ==========================================
-FROM golang:1.26-bookworm AS backend-builder
+FROM --platform=$BUILDPLATFORM golang:1.26-trixie AS backend-builder
+ARG TARGETOS
+ARG TARGETARCH
 WORKDIR /app
 
 # Cache Go modules first
 COPY go.mod go.sum ./
-RUN go mod download
+RUN --mount=type=cache,target=/go/pkg/mod \
+    go mod download
 
-# Copy the rest of the backend code
-COPY . .
+# Copy only Go sources to keep cache layers independent from frontend/docs changes
+COPY cmd/ ./cmd/
+COPY internal/ ./internal/
+COPY docs/ ./docs/
 
-# Copy frontend files
+# Copy built frontend files for go:embed
 COPY --from=frontend-builder /app/cmd/mediahub/frontend_embed ./cmd/mediahub/frontend_embed
 
-# Build Backend
-RUN go build -trimpath -ldflags="-s -w" -o /app/mediahub ./cmd/mediahub
+# Cross-compile static binary natively for the target platform
+RUN --mount=type=cache,target=/go/pkg/mod \
+    --mount=type=cache,target=/root/.cache/go-build \
+    CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH \
+    go build -trimpath -ldflags="-s -w" -o /app/mediahub ./cmd/mediahub
 
 
 # ==========================================
 # STAGE 3: The Final Production Image
 # ==========================================
-FROM debian:12-slim
+FROM debian:13-slim
 ARG DEBIAN_FRONTEND=noninteractive
 
-# 1. Install runtime basics (ca-certificates needed for outbound HTTPS requests)
+# 1. Install runtime basics (ca-certificates for outbound HTTPS & FFmpeg 9 TLS verification, tzdata for TZ)
 RUN apt-get update && apt-get install -y --no-install-recommends \
     ca-certificates \
+    tzdata \
     && rm -rf /var/lib/apt/lists/*
 
 # 2. Grab FFmpeg seamlessly
 # Docker automatically handles pulling the ARM64 or AMD64 version based on your build target!
-COPY --from=mwader/static-ffmpeg:8.1 /ffmpeg /usr/local/bin/
-COPY --from=mwader/static-ffmpeg:8.1 /ffprobe /usr/local/bin/
+COPY --from=mwader/static-ffmpeg:9.1 /ffmpeg /usr/local/bin/
+COPY --from=mwader/static-ffmpeg:9.1 /ffprobe /usr/local/bin/
 
 # 3. Setup folders
-RUN mkdir /config /storage
+RUN mkdir -p /config /storage
 
 # 4. Copy artifacts
 WORKDIR /app
 COPY --from=backend-builder /app/mediahub .
-COPY --from=backend-builder /app/config.toml /config/config.toml
+COPY config.toml /config/config.toml
 
 # 5. Config
-ENV MEDIAHUB_DATABASE_PATH=/config/mediahub.db \
-    MEDIAHUB_STORAGE_TYPE=local \
+ENV MEDIAHUB_STORAGE_TYPE=local \
     MEDIAHUB_DATABASE_DRIVER=sqlite \
     MEDIAHUB_DATABASE_SOURCE=/storage/mediahub.db \
     MEDIAHUB_STORAGE_LOCAL_ROOT=/storage \

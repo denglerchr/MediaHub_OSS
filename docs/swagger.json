@@ -1306,7 +1306,7 @@
         },
         "description": "This is a server for a image, audio and file storage with integrated web-ui.",
         "title": "SWCD MediaHub-API",
-        "version": "4.1.0"
+        "version": "4.2.0"
     },
     "externalDocs": {
         "description": "",
@@ -3608,7 +3608,7 @@
         },
         "/database/{database_id}/share": {
             "post": {
-                "description": "Creates a new public read-only share link for a database with a mandatory expiry date (maximum 365 days).",
+                "description": "Creates a new public read-only share link for a database with a mandatory future expiry date.",
                 "parameters": [
                     {
                         "description": "Database ID",
@@ -3915,7 +3915,7 @@
                 ]
             },
             "patch": {
-                "description": "Updates an active share link's name or expiry date (maximum 365 days from now) without rotating its token.",
+                "description": "Updates an active share link's name or future expiry date without rotating its token.",
                 "parameters": [
                     {
                         "description": "Database ID",

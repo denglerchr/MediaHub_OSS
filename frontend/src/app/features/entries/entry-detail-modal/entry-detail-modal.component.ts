@@ -196,11 +196,15 @@ export class EntryDetailModalComponent implements OnInit, OnDestroy {
       .subscribe(([db, user]) => {
         this.currentDatabase = db;
         this.updatePermissions(user, db);
+        this.cdr.markForCheck();
       });
 
     this.entryService.entryUpdated$
       .pipe(takeUntilDestroyed(this.destroyRef))
-      .subscribe((updated) => this.nav.patchEntry(updated, this.loadedDbId));
+      .subscribe((updated) => {
+        this.nav.patchEntry(updated, this.loadedDbId);
+        this.cdr.markForCheck();
+      });
 
     this.isOpen$
       .pipe(
@@ -216,11 +220,15 @@ export class EntryDetailModalComponent implements OnInit, OnDestroy {
         takeUntilDestroyed(this.destroyRef),
       )
       .subscribe({
+        next: () => {
+          this.cdr.markForCheck();
+        },
         error: () => {
           this.displayedEntry = null;
           this.fileUrl = null;
           this.loadError = true;
           this.isLoadingFile = false;
+          this.cdr.markForCheck();
         },
       });
 
@@ -236,6 +244,7 @@ export class EntryDetailModalComponent implements OnInit, OnDestroy {
           this.isOpen$.next(false);
           this.teardown();
         }
+        this.cdr.markForCheck();
       });
   }
 
