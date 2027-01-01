@@ -66,6 +66,7 @@ describe('EntryService — FE-013 poll termination', () => {
             currentUser$,
             sessionCleared$,
             getAccessToken: () => 'A1',
+            getShareToken: () => null,
             hasDatabasePermission: hasDatabasePermissionSpy,
           },
         },

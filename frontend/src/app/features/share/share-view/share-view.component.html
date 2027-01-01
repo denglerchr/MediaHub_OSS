@@ -1,0 +1,36 @@
+@let state = viewState();
+@if (state.status === 'ready') {
+  @for (sessionKey of [state.sessionKey]; track sessionKey) {
+    <div class="share-layout">
+      <app-entry-list [shareMode]="true"></app-entry-list>
+    </div>
+  }
+
+  <app-entry-detail-modal></app-entry-detail-modal>
+  <app-entry-map-modal></app-entry-map-modal>
+  <app-fullscreen-settings-modal></app-fullscreen-settings-modal>
+} @else if (state.status === 'unavailable') {
+  <main class="share-unavailable-page">
+    <div class="share-unavailable-card" role="alert">
+      <svg
+        class="unavailable-icon"
+        xmlns="http://www.w3.org/2000/svg"
+        width="40"
+        height="40"
+        viewBox="0 0 24 24"
+        fill="none"
+        stroke="currentColor"
+        stroke-width="1.75"
+        stroke-linecap="round"
+        stroke-linejoin="round"
+        aria-hidden="true"
+      >
+        <path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"></path>
+        <path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"></path>
+        <line x1="2" y1="2" x2="22" y2="22"></line>
+      </svg>
+      <h1>Share Link Unavailable</h1>
+      <p class="text-muted">{{ state.reason }}</p>
+    </div>
+  </main>
+}

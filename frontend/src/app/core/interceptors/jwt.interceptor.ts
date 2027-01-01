@@ -11,6 +11,7 @@ import { catchError, switchMap } from 'rxjs/operators';
 import { AuthService } from '../services/auth.service';
 import { TokenResponse } from '../models';
 import { SKIP_AUTH_REFRESH } from './http-context.tokens';
+import { suppressApiErrorNotification } from '../../shared/utils/http-error';
 
 /**
  * Step 8 (tooling leftovers): functional interceptor registered via
@@ -25,13 +26,32 @@ export const jwtInterceptorFn: HttpInterceptorFn = (
 ): Observable<HttpEvent<unknown>> => {
   const authService = inject(AuthService);
   let authReq = request;
-  const token = authService.getAccessToken();
 
   // UPDATED: Check for 'api/token' without the leading slash to match our relative paths!
   // This ensures both 'api/token' and 'api/token/refresh' are skipped
   if (request.url.includes('api/token')) {
     return next(request);
   }
+
+  // Public share mode uses the in-memory share token exclusively and never falls
+  // back to user token refresh or logout flows.
+  const shareToken = authService.getShareToken();
+  if (shareToken) {
+    authReq = addTokenHeader(request, shareToken);
+    return next(authReq).pipe(
+      catchError((error) => {
+        if (error instanceof HttpErrorResponse && (error.status === 401 || error.status === 403)) {
+          suppressApiErrorNotification(error);
+          if (authService.getShareToken() === shareToken) {
+            authService.notifyShareAuthError(error.status);
+          }
+        }
+        return throwError(() => error);
+      }),
+    );
+  }
+
+  const token = authService.getAccessToken();
 
   // 1. Add Bearer token if available
   if (token) {

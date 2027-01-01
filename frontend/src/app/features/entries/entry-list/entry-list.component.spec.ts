@@ -679,4 +679,25 @@ describe('EntryListComponent — FE-012/FE-015/FE-021 regressions', () => {
     expect(component.currentPage).toBe(1);
     expect(searchSpy.calls.count()).toBe(3); // page 10 -> page 9 -> page 1
   }));
+
+  it('grants read-only access and preserves fragment in shareMode with null currentUser', fakeAsync(() => {
+    user = null as unknown as User;
+    component.shareMode = true;
+    const router = TestBed.inject(Router);
+    const navSpy = router.navigate as jasmine.Spy;
+    navSpy.calls.reset();
+
+    component.ngOnInit();
+    tick();
+
+    expect(component.canView).toBeTrue();
+    expect(component.canCreate).toBeFalse();
+    expect(component.canEdit).toBeFalse();
+    expect(component.canDelete).toBeFalse();
+
+    component.onSortFieldChange('created_at');
+    tick();
+    expect(navSpy).toHaveBeenCalled();
+    expect(navSpy.calls.mostRecent().args[1]?.preserveFragment).toBeTrue();
+  }));
 });

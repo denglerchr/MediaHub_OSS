@@ -3,6 +3,7 @@
 import { ApiKey } from './api-key.model';
 import { Coordinate, Entry, SearchFilter, SearchSort } from './entry.model';
 import { SyncEntriesModalData, SyncModalData, WebhookModalData } from './outbound.model';
+import { ShareLinkModalData } from './share-link.model';
 import { Observable } from 'rxjs';
 
 export interface ConfirmationModalData {
@@ -77,6 +78,7 @@ export interface ModalRegistry {
   webhookModal: { data: WebhookModalData; result: boolean };
   syncModal: { data: SyncModalData; result: boolean };
   syncEntriesModal: { data: SyncEntriesModalData; result: boolean };
+  shareLinkModal: { data: ShareLinkModalData; result: boolean };
 }
 
 export type ModalId = keyof ModalRegistry;

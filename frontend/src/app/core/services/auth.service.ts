@@ -2,7 +2,7 @@
 
 import { Injectable, Optional } from '@angular/core';
 import { HttpClient, HttpHeaders, HttpErrorResponse, HttpContext } from '@angular/common/http';
-import { BehaviorSubject, EMPTY, Observable, of, throwError } from 'rxjs';
+import { BehaviorSubject, EMPTY, Observable, Subject, of, throwError } from 'rxjs';
 import {
   catchError,
   filter,
@@ -44,6 +44,13 @@ export class AuthService {
   // FE-008: the access token lives in memory only (never persisted), the refresh
   // token lives in sessionStorage (per-tab, wiped when the tab closes).
   private accessToken: string | null = null;
+  // Share tokens live strictly in memory so visiting /share/:id never touches
+  // sessionStorage/localStorage or an existing logged-in session.
+  private shareToken: string | null = null;
+  private readonly shareAuthErrorSubject = new Subject<number>();
+  public readonly shareAuthError$ = this.shareAuthErrorSubject.asObservable();
+  private readonly shareTokenChangedSubject = new Subject<void>();
+  public readonly shareTokenChanged$ = this.shareTokenChangedSubject.asObservable();
 
   // FE-009: single-flight refresh shared by every 401 handler in this tab.
   private refreshInFlight$: Observable<TokenResponse> | null = null;
@@ -525,6 +532,9 @@ export class AuthService {
    * regenerate and compare its URL.
    */
   public forceAccessTokenRefresh(allowDuringLogout: boolean = false): Observable<void> {
+    if (this.shareToken) {
+      return of(undefined);
+    }
     const gen = this.sessionGeneration;
     return this.refreshToken(allowDuringLogout).pipe(
       map(() => undefined),
@@ -594,6 +604,27 @@ export class AuthService {
 
   public getAccessToken(): string | null {
     return this.accessToken;
+  }
+
+  public setShareToken(token: string | null): void {
+    const normalized = token?.trim() || null;
+    if (normalized === this.shareToken) {
+      return;
+    }
+    this.shareToken = normalized;
+    this.shareTokenChangedSubject.next();
+  }
+
+  public getShareToken(): string | null {
+    return this.shareToken;
+  }
+
+  public isShareMode(): boolean {
+    return this.shareToken !== null;
+  }
+
+  public notifyShareAuthError(status: number): void {
+    this.shareAuthErrorSubject.next(status);
   }
 
   public getRefreshToken(): string | null {

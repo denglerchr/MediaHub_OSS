@@ -25,6 +25,7 @@ import { DatabaseService, DatabaseUpdatePayload } from '../../../core/services/d
 import { ModalService } from '../../../core/services/modal.service';
 import { NotificationService } from '../../../core/services/notification.service';
 import { SyncService } from '../../../core/services/sync.service';
+import { ShareLinkService } from '../../../core/services/share-link.service';
 import { WebhookService } from '../../../core/services/webhook.service';
 import {
   AppInfo,
@@ -70,6 +71,7 @@ describe('DatabaseSettingsComponent — FE-002 regression', () => {
   let appInfoSpy: jasmine.SpyObj<AppInfoService>;
   let webhookSpy: jasmine.SpyObj<WebhookService>;
   let syncSpy: jasmine.SpyObj<SyncService>;
+  let shareLinkSpy: jasmine.SpyObj<ShareLinkService>;
   let modalSpy: jasmine.SpyObj<ModalService>;
   let authSpy: jasmine.SpyObj<AuthService>;
   let userSubject: BehaviorSubject<User | null>;
@@ -177,6 +179,15 @@ describe('DatabaseSettingsComponent — FE-002 regression', () => {
     ]);
     syncSpy.listSyncs.and.returnValue(of([]));
 
+    shareLinkSpy = jasmine.createSpyObj<ShareLinkService>('ShareLinkService', [
+      'listShareLinks',
+      'createShareLink',
+      'updateShareLink',
+      'deleteShareLink',
+      'buildShareUrl',
+    ]);
+    shareLinkSpy.listShareLinks.and.returnValue(of([]));
+
     notificationSpy = jasmine.createSpyObj<NotificationService>('NotificationService', [
       'showSuccess',
       'showError',
@@ -193,6 +204,7 @@ describe('DatabaseSettingsComponent — FE-002 regression', () => {
         { provide: AppInfoService, useValue: appInfoSpy },
         { provide: WebhookService, useValue: webhookSpy },
         { provide: SyncService, useValue: syncSpy },
+        { provide: ShareLinkService, useValue: shareLinkSpy },
         { provide: ActivatedRoute, useValue: { paramMap: paramMapSubject.asObservable() } },
       ],
     }).compileComponents();
@@ -513,11 +525,12 @@ describe('DatabaseSettingsComponent — FE-002 regression', () => {
     expect(component.isCustomFieldsExpanded).toBeFalse();
     expect(component.isWebhooksExpanded).toBeFalse();
     expect(component.isSyncsExpanded).toBeFalse();
+    expect(component.isSharesExpanded).toBeFalse();
     expect(component.isDataMgmtExpanded).toBeFalse();
     expect(component.isDangerExpanded).toBeFalse();
 
     const sections = fixture.nativeElement.querySelectorAll('app-collapsible-section');
-    expect(sections.length).toBe(6);
+    expect(sections.length).toBe(7);
   });
 
   it('disables Add Webhook and Add Sync Target actions when features are disabled globally', () => {

@@ -1,6 +1,7 @@
 import { CommonModule } from '@angular/common';
 import {
   Component,
+  Input,
   OnInit,
   ChangeDetectorRef,
   DestroyRef,
@@ -138,6 +139,7 @@ export class EntryListComponent implements OnInit {
   private static readonly QUICK_SEARCH_DEBOUNCE_MS = 1000;
 
   @ViewChild(EntryBrowseToolbarComponent) browseToolbar?: EntryBrowseToolbarComponent;
+  @Input() shareMode = false;
 
   public entriesToShow: Entry[] = [];
   public currentUser: User | null = null;
@@ -809,6 +811,7 @@ export class EntryListComponent implements OnInit {
         filterState: this.serializedFilterState,
       }),
       queryParamsHandling: 'merge',
+      preserveFragment: true,
       replaceUrl,
     });
   }
@@ -819,6 +822,7 @@ export class EntryListComponent implements OnInit {
       relativeTo: this.route,
       queryParams: { entry: entryId },
       queryParamsHandling: 'merge',
+      preserveFragment: true,
       replaceUrl: !pushHistory,
     });
   }
@@ -875,6 +879,13 @@ export class EntryListComponent implements OnInit {
   // --- Permissions & Filter Setup ---
 
   private updatePermissions(): void {
+    if (this.shareMode) {
+      this.canView = !!this.currentDb;
+      this.canCreate = false;
+      this.canEdit = false;
+      this.canDelete = false;
+      return;
+    }
     const perms = resolveDatabasePermissions(this.currentUser, this.currentDb ? this.dbId : null);
     this.canView = perms.canView;
     this.canCreate = perms.canCreate;
@@ -965,7 +976,7 @@ export class EntryListComponent implements OnInit {
   }
 
   onBulkDelete(): void {
-    if (!this.dbId || !this.currentDb || this.selectedEntryIds.size === 0) return;
+    if (this.shareMode || !this.canDelete || !this.dbId || !this.currentDb || this.selectedEntryIds.size === 0) return;
     const blocked = this.entriesToShow.find(
       (e) => this.selectedEntryIds.has(e.id) && !canDeleteEntry(e),
     );
@@ -1026,7 +1037,7 @@ export class EntryListComponent implements OnInit {
   }
 
   openEditModal(entry: Entry): void {
-    if (!this.dbId) return;
+    if (this.shareMode || !this.canEdit || !this.dbId) return;
     if (!canEditEntry(entry)) {
       return this.notificationService.showError(`Cannot edit ${entry.status} entry.`);
     }
@@ -1035,7 +1046,7 @@ export class EntryListComponent implements OnInit {
   }
 
   openDeleteConfirm(entry: Entry): void {
-    if (!this.currentDb) return;
+    if (this.shareMode || !this.canDelete || !this.currentDb) return;
     if (!canDeleteEntry(entry)) {
       return this.notificationService.showError(`Cannot delete ${entry.status} entry.`);
     }
@@ -1175,6 +1186,9 @@ export class EntryListComponent implements OnInit {
   }
 
   onFilesDropped(files: File[]): void {
+    if (this.shareMode) {
+      return;
+    }
     if (!this.currentDb || !this.canCreate) {
       this.notificationService.showInfo('Cannot upload here.');
       return;

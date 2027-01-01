@@ -51,12 +51,21 @@ export class DatabaseService {
     @Optional() private authService?: AuthService,
   ) {
     this.authService?.sessionCleared$?.pipe(takeUntilDestroyed(this.destroyRef)).subscribe(() => {
-      this.listRequestSeq++;
-      this.selectRequestSeq++;
-      this.latestEntryCreatedAtByDbId.clear();
-      this.databasesSubject.next([]);
-      this.selectedDatabaseSubject.next(null);
+      this.clearDatabaseCache();
     });
+    this.authService?.shareTokenChanged$
+      ?.pipe(takeUntilDestroyed(this.destroyRef))
+      .subscribe(() => {
+        this.clearDatabaseCache();
+      });
+  }
+
+  private clearDatabaseCache(): void {
+    this.listRequestSeq++;
+    this.selectRequestSeq++;
+    this.latestEntryCreatedAtByDbId.clear();
+    this.databasesSubject.next([]);
+    this.selectedDatabaseSubject.next(null);
   }
 
   // --- DATABASE ENDPOINTS ---

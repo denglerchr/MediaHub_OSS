@@ -1,0 +1,202 @@
+<app-modal [modalId]="modalId" [modalTitle]="modalTitle()" size="md">
+  @if (isViewMode() && activeShareLink(); as link) {
+    <div class="share-reveal">
+      <p class="share-reveal-subtitle text-muted">
+        Anyone with this link can view <strong>{{ database()?.name }}</strong> without signing in
+        until it expires or is revoked.
+      </p>
+
+      <div class="reveal-tabs" role="tablist" aria-label="Share format">
+        <button
+          id="shareTabLink"
+          type="button"
+          role="tab"
+          class="reveal-tab"
+          [class.active]="revealTab() === 'link'"
+          [attr.aria-selected]="revealTab() === 'link'"
+          aria-controls="sharePanelLink"
+          [attr.tabindex]="revealTab() === 'link' ? 0 : -1"
+          (click)="setRevealTab('link')"
+          (keydown)="onTabKeydown($event)"
+        >
+          Link
+        </button>
+        <button
+          id="shareTabQr"
+          type="button"
+          role="tab"
+          class="reveal-tab"
+          [class.active]="revealTab() === 'qr'"
+          [attr.aria-selected]="revealTab() === 'qr'"
+          aria-controls="sharePanelQr"
+          [attr.tabindex]="revealTab() === 'qr' ? 0 : -1"
+          (click)="setRevealTab('qr')"
+          (keydown)="onTabKeydown($event)"
+        >
+          QR Code
+        </button>
+      </div>
+
+      @if (revealTab() === 'link') {
+        <div
+          id="sharePanelLink"
+          class="share-url-panel"
+          role="tabpanel"
+          aria-labelledby="shareTabLink"
+        >
+          <input
+            type="text"
+            class="form-control mono share-url-input"
+            [value]="shareUrl()"
+            readonly
+            aria-label="Public share link URL"
+            (focus)="$any($event.target).select()"
+          />
+          <button type="button" class="btn btn-primary" (click)="copyShareUrl()">
+            {{ copied() ? 'Copied!' : 'Copy Link' }}
+          </button>
+        </div>
+      } @else {
+        <div id="sharePanelQr" class="qr-panel" role="tabpanel" aria-labelledby="shareTabQr">
+          @let qr = qrResult();
+          @if (qr.data; as svg) {
+            <div class="qr-frame">
+              <svg
+                class="qr-svg"
+                [attr.viewBox]="svg.viewBox"
+                shape-rendering="crispEdges"
+                role="img"
+                [attr.aria-label]="'QR code for share link ' + link.name"
+              >
+                <rect width="100%" height="100%" fill="#ffffff"></rect>
+                <path [attr.d]="svg.pathD" fill="#000000"></path>
+              </svg>
+            </div>
+            <p class="qr-caption text-muted">
+              Scan with a phone camera to open <strong>{{ link.name }}</strong>.
+            </p>
+          } @else {
+            <div class="alert alert-warning">{{ qr.error }}</div>
+          }
+          <button type="button" class="btn btn-secondary btn-sm" (click)="copyShareUrl()">
+            {{ copied() ? 'Copied!' : 'Copy Link' }}
+          </button>
+        </div>
+      }
+
+      <div class="form-actions">
+        <button type="button" class="btn btn-primary" (click)="closeModal()">Done</button>
+      </div>
+    </div>
+  } @else if (database()) {
+    <form [formGroup]="shareForm" (ngSubmit)="onSubmit()" class="modal-form">
+      @if (serverError(); as err) {
+        <div class="alert alert-danger" role="alert">{{ err }}</div>
+      }
+
+      @let nameCtrl = shareForm.controls.name;
+      <div class="form-group">
+        <label for="shareLinkName" class="form-label">
+          Name <span class="required-asterisk">*</span>
+        </label>
+        <input
+          id="shareLinkName"
+          type="text"
+          formControlName="name"
+          class="form-control"
+          placeholder="e.g. Family Album or Bird Feeder Cam"
+          [attr.maxlength]="maxNameLength"
+          [attr.aria-invalid]="nameCtrl.invalid && nameCtrl.touched"
+          [attr.aria-describedby]="
+            nameCtrl.invalid && nameCtrl.touched ? 'shareLinkNameError' : null
+          "
+        />
+        @if (nameCtrl.invalid && nameCtrl.touched) {
+          <div id="shareLinkNameError" class="form-error">
+            @if (nameCtrl.hasError('required')) {
+              <span>Name is required.</span>
+            }
+            @if (nameCtrl.hasError('maxlength')) {
+              <span>Name cannot exceed {{ maxNameLength }} characters.</span>
+            }
+            @if (nameCtrl.hasError('controlChars')) {
+              <span>Name cannot contain control characters.</span>
+            }
+          </div>
+        }
+      </div>
+
+      @let expCtrl = shareForm.controls.expires_at;
+      <div class="form-group">
+        <label for="shareLinkExpiry" class="form-label">
+          Expires At <span class="required-asterisk">*</span>
+        </label>
+
+        <div class="preset-row" role="group" aria-label="Expiration presets">
+          @for (preset of presets; track preset.label) {
+            <button
+              type="button"
+              class="btn btn-outline btn-xs"
+              (click)="applyPreset(preset)"
+            >
+              {{ preset.label }}
+            </button>
+          }
+        </div>
+
+        <input
+          id="shareLinkExpiry"
+          type="datetime-local"
+          step="1"
+          formControlName="expires_at"
+          class="form-control"
+          [attr.min]="minDatetimeLocal()"
+          [attr.max]="maxDatetimeLocal()"
+          [attr.aria-invalid]="expCtrl.invalid && expCtrl.touched"
+          [attr.aria-describedby]="
+            expCtrl.invalid && expCtrl.touched
+              ? 'shareLinkExpiryHint shareLinkExpiryError'
+              : 'shareLinkExpiryHint'
+          "
+        />
+        <small id="shareLinkExpiryHint" class="text-muted">
+          Local timezone. Maximum lifetime is 1 year (365 days).
+        </small>
+        @if (expCtrl.invalid && expCtrl.touched) {
+          <div id="shareLinkExpiryError" class="form-error">
+            @if (expCtrl.hasError('required')) {
+              <span>Expiration date is required.</span>
+            }
+            @if (expCtrl.hasError('invalidDate')) {
+              <span>Enter a valid date and time.</span>
+            }
+            @if (expCtrl.hasError('pastDate')) {
+              <span>Expiration date must be in the future.</span>
+            }
+            @if (expCtrl.hasError('exceedsMaxLifetime')) {
+              <span>Expiration date cannot be more than 1 year from now.</span>
+            }
+          </div>
+        }
+      </div>
+
+      <div class="form-actions">
+        <button
+          type="button"
+          class="btn btn-secondary"
+          (click)="closeModal()"
+          [disabled]="isSubmitting()"
+        >
+          Cancel
+        </button>
+        <button type="submit" class="btn btn-primary" [disabled]="isSubmitting()">
+          @if (isSubmitting()) {
+            {{ isEditMode() ? 'Saving...' : 'Creating...' }}
+          } @else {
+            {{ isEditMode() ? 'Save Changes' : 'Create Share Link' }}
+          }
+        </button>
+      </div>
+    </form>
+  }
+</app-modal>

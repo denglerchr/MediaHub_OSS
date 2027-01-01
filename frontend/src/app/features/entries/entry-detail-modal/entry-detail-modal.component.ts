@@ -526,6 +526,11 @@ export class EntryDetailModalComponent implements OnInit, OnDestroy {
   }
 
   private updatePermissions(user: User | null, db: Database | null): void {
+    if (this.authService.isShareMode()) {
+      this.canEdit = false;
+      this.canDelete = false;
+      return;
+    }
     const perms = resolveDatabasePermissions(user, db?.id);
     this.canEdit = perms.canEdit;
     this.canDelete = perms.canDelete;

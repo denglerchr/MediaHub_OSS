@@ -201,6 +201,29 @@
             (summaryChange)="onSyncsSummaryChange($event)"
           ></app-database-syncs-section>
         </app-collapsible-section>
+
+        <app-collapsible-section
+          title="Public Share Links"
+          subtitle="Create read-only links that allow viewing this database without signing in"
+          [(expanded)]="isSharesExpanded"
+          [badgeText]="sharesBadgeText"
+          [badgeVariant]="sharesBadgeVariant"
+        >
+          <button
+            section-actions
+            type="button"
+            class="btn btn-primary btn-sm"
+            (click)="isSharesExpanded = true; sharesSection.openCreateModal()"
+          >
+            + Create Share Link
+          </button>
+
+          <app-database-shares-section
+            #sharesSection
+            [database]="db"
+            (summaryChange)="onSharesSummaryChange($event)"
+          ></app-database-shares-section>
+        </app-collapsible-section>
       }
 
       @if (canCreate) {
@@ -253,6 +276,7 @@
       }
 
       @if (canAdmin) {
+        <app-share-link-modal></app-share-link-modal>
         <app-webhook-modal></app-webhook-modal>
         <app-sync-modal></app-sync-modal>
         <app-sync-entries-modal></app-sync-entries-modal>

@@ -49,6 +49,10 @@ import { PageHeaderComponent } from '../../../shared/components/page-header/page
 import { FormatBytesPipe } from '../../../shared/pipes/format-bytes.pipe';
 import { DatabaseCustomFieldsEditorComponent } from '../database-custom-fields-editor/database-custom-fields-editor.component';
 import {
+  DatabaseSharesSectionComponent,
+  ShareLinksSummary,
+} from '../database-shares-section/database-shares-section.component';
+import {
   DatabaseSyncsSectionComponent,
   SyncsSummary,
 } from '../database-syncs-section/database-syncs-section.component';
@@ -57,6 +61,7 @@ import {
   WebhooksSummary,
 } from '../database-webhooks-section/database-webhooks-section.component';
 import { HousekeepingFieldsComponent } from '../housekeeping-fields/housekeeping-fields.component';
+import { ShareLinkModalComponent } from '../share-link-modal/share-link-modal.component';
 import { SyncEntriesModalComponent } from '../sync-entries-modal/sync-entries-modal.component';
 import { SyncModalComponent } from '../sync-modal/sync-modal.component';
 import { WebhookModalComponent } from '../webhook-modal/webhook-modal.component';
@@ -97,8 +102,10 @@ type SettingsFormGroup = FormGroup<{
     DatabaseMediaConfigComponent,
     HousekeepingFieldsComponent,
     DatabaseCustomFieldsEditorComponent,
+    DatabaseSharesSectionComponent,
     DatabaseWebhooksSectionComponent,
     DatabaseSyncsSectionComponent,
+    ShareLinkModalComponent,
     WebhookModalComponent,
     SyncModalComponent,
     SyncEntriesModalComponent,
@@ -215,6 +222,7 @@ export class DatabaseSettingsComponent implements OnInit {
   public isCustomFieldsExpanded = false;
   public isWebhooksExpanded = false;
   public isSyncsExpanded = false;
+  public isSharesExpanded = false;
   public isDataMgmtExpanded = false;
   public isDangerExpanded = false;
 
@@ -251,6 +259,12 @@ export class DatabaseSettingsComponent implements OnInit {
   get syncsSummary(): SyncsSummary {
     return this._syncsSummary();
   }
+
+  private readonly _sharesSummary = signal<ShareLinksSummary>({
+    total: 0,
+    active: 0,
+    expired: 0,
+  });
 
   readonly customFieldsBadgeTextSig = computed(() => {
     const count = this._currentDb()?.custom_fields?.length ?? 0;
@@ -303,6 +317,18 @@ export class DatabaseSettingsComponent implements OnInit {
             : summary.active > 0
               ? 'success'
               : 'neutral',
+    };
+  });
+
+  readonly sharesBadgeSig = computed<{ text: string; variant: CollapsibleBadgeVariant }>(() => {
+    const summary = this._sharesSummary();
+    if (summary.total === 0) {
+      return { text: 'None', variant: 'neutral' };
+    }
+    const base = `${summary.active}/${summary.total} active`;
+    return {
+      text: summary.expired > 0 ? `${base} (${summary.expired} expired)` : base,
+      variant: summary.expired > 0 ? 'warning' : summary.active > 0 ? 'success' : 'neutral',
     };
   });
 
@@ -393,10 +419,12 @@ export class DatabaseSettingsComponent implements OnInit {
           this.isCustomFieldsExpanded = false;
           this.isWebhooksExpanded = false;
           this.isSyncsExpanded = false;
+          this.isSharesExpanded = false;
           this.isDataMgmtExpanded = false;
           this.isDangerExpanded = false;
           this._webhooksSummary.set({ total: 0, active: 0, hasErrors: false });
           this._syncsSummary.set({ total: 0, active: 0, pending: 0, failed: 0 });
+          this._sharesSummary.set({ total: 0, active: 0, expired: 0 });
           this.clearLoadedDatabase();
           this.expectedDbId = id;
           this.pendingLoadDbId = id;
@@ -589,6 +617,18 @@ export class DatabaseSettingsComponent implements OnInit {
 
   onSyncsSummaryChange(summary: SyncsSummary): void {
     this._syncsSummary.set(summary);
+  }
+
+  onSharesSummaryChange(summary: ShareLinksSummary): void {
+    this._sharesSummary.set(summary);
+  }
+
+  get sharesBadgeText(): string {
+    return this.sharesBadgeSig().text;
+  }
+
+  get sharesBadgeVariant(): CollapsibleBadgeVariant {
+    return this.sharesBadgeSig().variant;
   }
 
   private updateHousekeepingParseState(): void {

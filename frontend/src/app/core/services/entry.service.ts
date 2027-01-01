@@ -64,6 +64,12 @@ export class EntryService {
       this.stopAllPolls();
       this.clearSelectedEntry();
     });
+    this.authService.shareTokenChanged$
+      ?.pipe(takeUntilDestroyed(this.destroyRef))
+      .subscribe(() => {
+        this.stopAllPolls();
+        this.clearSelectedEntry();
+      });
   }
 
   public triggerImageListRefresh(): void {
@@ -333,7 +339,7 @@ export class EntryService {
    */
   public getEntryFileUrl(dbId: string, entryId: number): string {
     const baseUrl = `${this.apiUrl}/database/${dbId}/entry/${entryId}/file`;
-    const token = this.authService.getAccessToken();
+    const token = this.authService.getShareToken() ?? this.authService.getAccessToken();
 
     // Append the token as a query parameter so the browser's native media engine can authenticate
     if (token) {

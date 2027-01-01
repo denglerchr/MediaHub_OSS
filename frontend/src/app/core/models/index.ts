@@ -9,3 +9,4 @@ export * from './api-key.model';
 export * from './enums';
 export * from './modal.model';
 export * from './outbound.model';
+export * from './share-link.model';

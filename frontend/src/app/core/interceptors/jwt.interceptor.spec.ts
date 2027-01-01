@@ -33,11 +33,14 @@ describe('JwtInterceptor — FE-006/FE-007 regressions', () => {
     capturedError = null;
     authSpy = jasmine.createSpyObj<AuthService>('AuthService', [
       'getAccessToken',
+      'getShareToken',
+      'notifyShareAuthError',
       'getRefreshToken',
       'refreshToken',
       'logout',
     ]);
     authSpy.getAccessToken.and.returnValue('stale-access');
+    authSpy.getShareToken.and.returnValue(null);
     authSpy.getRefreshToken.and.returnValue('stored-refresh');
     authSpy.refreshToken.and.returnValue(of(freshTokens));
 
@@ -200,6 +203,57 @@ describe('JwtInterceptor — FE-006/FE-007 regressions', () => {
 
     expect(authSpy.refreshToken).not.toHaveBeenCalled();
     expect(authSpy.logout).not.toHaveBeenCalled();
+    expect(capturedError?.status).toBe(401);
+  });
+
+  it('uses share token exclusively and notifies shareAuthError on 401 without refresh/logout', () => {
+    const shareToken = 'shr_' + 'a'.repeat(64);
+    authSpy.getShareToken.and.returnValue(shareToken);
+
+    http.get('/api/database/db1').subscribe({
+      error: (err: HttpErrorResponse) => (capturedError = err),
+    });
+
+    const req = httpMock.expectOne('/api/database/db1');
+    expect(req.request.headers.get('Authorization')).toBe(`Bearer ${shareToken}`);
+    req.flush(null, { status: 401, statusText: 'Unauthorized' });
+
+    expect(authSpy.notifyShareAuthError).toHaveBeenCalledWith(401);
+    expect(authSpy.refreshToken).not.toHaveBeenCalled();
+    expect(authSpy.logout).not.toHaveBeenCalled();
+    expect(capturedError?.status).toBe(401);
+  });
+
+  it('notifies shareAuthError on 403 in share mode without calling logout', () => {
+    const shareToken = 'shr_' + 'f'.repeat(64);
+    authSpy.getShareToken.and.returnValue(shareToken);
+
+    http.get('/api/database/db2').subscribe({
+      error: (err: HttpErrorResponse) => (capturedError = err),
+    });
+
+    httpMock.expectOne('/api/database/db2').flush(null, { status: 403, statusText: 'Forbidden' });
+
+    expect(authSpy.notifyShareAuthError).toHaveBeenCalledWith(403);
+    expect(authSpy.refreshToken).not.toHaveBeenCalled();
+    expect(authSpy.logout).not.toHaveBeenCalled();
+    expect(capturedError?.status).toBe(403);
+  });
+
+  it('does not notify shareAuthError when a newer share token replaced the in-flight one', () => {
+    const staleToken = 'shr_' + '1'.repeat(64);
+    const newerToken = 'shr_' + '2'.repeat(64);
+    authSpy.getShareToken.and.returnValue(staleToken);
+
+    http.get('/api/database/db1').subscribe({
+      error: (err: HttpErrorResponse) => (capturedError = err),
+    });
+
+    const req = httpMock.expectOne('/api/database/db1');
+    authSpy.getShareToken.and.returnValue(newerToken);
+    req.flush(null, { status: 401, statusText: 'Unauthorized' });
+
+    expect(authSpy.notifyShareAuthError).not.toHaveBeenCalled();
     expect(capturedError?.status).toBe(401);
   });
 });

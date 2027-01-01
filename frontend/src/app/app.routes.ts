@@ -95,6 +95,11 @@ export const routes: Routes = [
     ],
   },
   {
+    path: 'share/:id',
+    loadComponent: () =>
+      import('./features/share/share-view/share-view.component').then((m) => m.ShareViewComponent),
+  },
+  {
     path: '',
     redirectTo: '/dashboard', // Default route redirects to dashboard
     pathMatch: 'full',

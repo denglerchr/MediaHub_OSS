@@ -18,6 +18,7 @@ import { ApiKeyService } from '../../../core/services/api-key.service';
 import { AuthService } from '../../../core/services/auth.service';
 import { ModalService } from '../../../core/services/modal.service';
 import { NotificationService } from '../../../core/services/notification.service';
+import { copyTextToClipboard } from '../../../shared/utils/clipboard';
 import { parseDatetimeLocalToMs, toDatetimeLocal } from '../../../shared/utils/datetime';
 import { ModalComponent } from '../../../shared/components/modal/modal.component';
 
@@ -47,6 +48,7 @@ export class ApiKeyModalComponent implements OnInit, OnDestroy {
   private initialExpiryMs: number | null = null;
   private isOpen = false;
   private isDestroyed = false;
+  private sessionSeq = 0;
   private readonly destroyRef = inject(DestroyRef);
   // FE-043: pending "copied" reset timer (cleared on destroy).
   private tokenCopiedTimer?: ReturnType<typeof setTimeout>;
@@ -108,6 +110,7 @@ export class ApiKeyModalComponent implements OnInit, OnDestroy {
           this.isOpen = true;
           this.setupForm(event.data);
         } else if (event.action === 'close') {
+          this.sessionSeq++;
           this.isOpen = false;
           this.plaintextToken = null;
           this.isTokenSavedConfirmed = false;
@@ -139,6 +142,7 @@ export class ApiKeyModalComponent implements OnInit, OnDestroy {
   }
 
   private setupForm(data?: ApiKeyModalData): void {
+    this.sessionSeq++;
     this.isCallerGlobalAdmin = !!this.authService.getCurrentUser()?.is_admin;
     this.userId = data?.userId || null;
     this.isEditMode = !!data?.apiKey;
@@ -190,19 +194,12 @@ export class ApiKeyModalComponent implements OnInit, OnDestroy {
   public copyToClipboard(): void {
     if (!this.plaintextToken) return;
 
-    if (!navigator.clipboard?.writeText) {
-      this.notificationService.showError(
-        'Could not copy automatically. Please select and copy manually.',
-      );
-      return;
-    }
-
-    navigator.clipboard
-      .writeText(this.plaintextToken)
-      .then(() => {
-        if (this.isDestroyed || !this.isOpen) {
-          return;
-        }
+    const seq = this.sessionSeq;
+    void copyTextToClipboard(this.plaintextToken).then((ok) => {
+      if (this.isDestroyed || !this.isOpen || seq !== this.sessionSeq) {
+        return;
+      }
+      if (ok) {
         this.tokenCopied = true;
         this.notificationService.showSuccess('Plaintext token copied to clipboard!');
         // FE-043: the reset timer is tracked and cleared on destroy.
@@ -213,16 +210,12 @@ export class ApiKeyModalComponent implements OnInit, OnDestroy {
           this.tokenCopied = false;
           this.tokenCopiedTimer = undefined;
         }, 3000);
-      })
-      .catch((err) => {
-        if (this.isDestroyed || !this.isOpen) {
-          return;
-        }
-        console.error('Failed to copy token to clipboard:', err);
+      } else {
         this.notificationService.showError(
           'Could not copy automatically. Please select and copy manually.',
         );
-      });
+      }
+    });
   }
 
   public onSubmit(): void {

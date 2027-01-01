@@ -17,6 +17,18 @@ export type ApiRequestOptions = Pick<HttpErrorHandlerOptions, 'silent'>;
 
 const DEFAULT_FALLBACK = 'An unknown error occurred.';
 
+const suppressedApiErrors = new WeakSet<object>();
+
+/**
+ * Marks an error object so `catchApiError` skips emitting toast/global notifications
+ * while still re-throwing it to callers (used by share-mode 401/403 handling).
+ */
+export function suppressApiErrorNotification(error: unknown): void {
+  if (error && typeof error === 'object') {
+    suppressedApiErrors.add(error);
+  }
+}
+
 function applyPrefix(message: string, prefix?: string): string {
   if (!prefix) {
     return message;
@@ -147,7 +159,10 @@ export function catchApiError<T>(
   return catchError((error: unknown) =>
     extractHttpErrorMessage(error, options).pipe(
       switchMap((msg) => {
-        if (!options?.silent) {
+        const isSuppressed =
+          Boolean(options?.silent) ||
+          (Boolean(error) && typeof error === 'object' && suppressedApiErrors.has(error as object));
+        if (!isSuppressed) {
           if (options?.globalOn401 && error instanceof HttpErrorResponse && error.status === 401) {
             notificationService.showGlobalError(msg);
           } else {

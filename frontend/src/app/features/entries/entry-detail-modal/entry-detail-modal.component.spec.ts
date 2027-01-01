@@ -102,7 +102,11 @@ describe('EntryDetailModalComponent — FE-012/FE-023/FE-024 regressions', () =>
         { provide: DatabaseService, useValue: { selectedDatabase$ } },
         {
           provide: AuthService,
-          useValue: { currentUser$: of(user), forceAccessTokenRefresh: forceAccessTokenRefreshSpy },
+          useValue: {
+            currentUser$: of(user),
+            forceAccessTokenRefresh: forceAccessTokenRefreshSpy,
+            isShareMode: () => false,
+          },
         },
         { provide: ModalService, useValue: new ModalService() },
         { provide: NotificationService, useValue: notificationService },

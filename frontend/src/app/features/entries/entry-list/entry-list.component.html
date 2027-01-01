@@ -1,6 +1,6 @@
 <div
   class="page-container"
-  *ngIf="currentUser"
+  *ngIf="currentUser || shareMode"
   appFileDragDrop
   (filesDropped)="onFilesDropped($event)"
 >
@@ -8,6 +8,7 @@
     <app-page-header
       [title]="currentDb?.name || 'Loading...'"
       [titleTooltip]="currentDb?.name || ''"
+      [showBackButton]="!shareMode"
       [alignTop]="true"
     >
       <app-entry-browse-toolbar
@@ -68,7 +69,7 @@
             *ngIf="effectiveViewMode === 'list'"
             [entries]="entriesToShow"
             [tableColumns]="tableColumns"
-            [user]="currentUser"
+            [user]="shareMode ? null : currentUser"
             [dbId]="dbId!"
             [selectedIds]="selectedEntryIds"
             (entryClicked)="openDetailModal($event)"

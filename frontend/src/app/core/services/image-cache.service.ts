@@ -30,6 +30,7 @@ export class ImageCacheService implements OnDestroy {
   private supersededBlobUrls = new Map<string, string[]>();
 
   private authSubscription?: Subscription;
+  private shareSubscription?: Subscription;
 
   constructor(
     private http: HttpClient,
@@ -38,10 +39,14 @@ export class ImageCacheService implements OnDestroy {
     this.authSubscription = this.authService?.sessionCleared$?.subscribe(() => {
       this.clearAll();
     });
+    this.shareSubscription = this.authService?.shareTokenChanged$?.subscribe(() => {
+      this.clearAll();
+    });
   }
 
   ngOnDestroy(): void {
     this.authSubscription?.unsubscribe();
+    this.shareSubscription?.unsubscribe();
   }
 
   /**
