@@ -1,4 +1,4 @@
-# v4.2.0 (upcoming)
+# v4.2.0
 
 Features:
 

@@ -1,4 +1,4 @@
-# MediaHub API & Web Interface (v4.1.1) ✨
+# MediaHub API & Web Interface (v4.2.0) ✨
 
 This open source project provides a HTTP REST API and web frontend for working with images, audio, videos or generic files. The software has a dependency on ffmpeg for automatic transcoding of files and metadata extraction.
 
@@ -29,25 +29,30 @@ In summary, if you need a place to store your private photos, other solutions mi
 
 ## 🚀 Features
 
-  * **Database & Storage Flexibility:** Supports both **SQLite** and **PostgreSQL** database drivers, as well as **Local Filesystem** and **S3-compatible API** (MinIO, Wasabi, AWS S3, ...) storage solutions.
-  * **Database Management:** Create, list, view details, update housekeeping rules, and delete unified multi-media databases. Every database can ingest any combination of `image`, `audio`, `video`, and `generic` files (shown as *Other files* in the UI).
-  * **Dynamic Metadata:** Supports defining custom fields (e.g., `score`, `source`, `defect`, or `COORDINATE` GPS locations) for each database. These fields are stored and indexed for efficient searching.
-  * **Automated Housekeeping:** A background service periodically cleans up files based on configurable age (set to `0` to disable) and disk space limits (set to `0` to disable).
-  * **Media Processing:** Configure independent per-media-type policies (`allowed`, `create_preview`, and `auto_conversion` for `image`, `audio`, and `video`; `allowed` for `generic`) to automatically transcode media files (e.g., images to WebP/JPEG/AVIF, video to WebM/MP4, or audio files to FLAC/Opus), request on-the-fly format conversion and image resizing on download, and generate or upload custom WebP previews.
-  * **Integrated Web UI:** The Go application serves the Angular frontend from the embedded binary, providing a seamless user experience from a single executable.
-  * **Bulk Import & Export:** Export and import your data as zip-files.
-  * **Advanced Entry Search:** The API supports filtering by `media_type` (including user-friendly aliases such as `img`, `audio`, `video`, `generic`/`file`), all unified media metadata fields (`width`, `height`, `duration`, `channels`), and custom fields with operators like `>`, `<`, `>=`, `<=`, `!=`, `LIKE` (for wildcard text search), and spatial bounding-box (`in_box`) queries on `COORDINATE` fields.
-  * **Hybrid Authentication:** Supports **Basic Authentication**, **JWT (JSON Web Tokens)** with Access/Refresh tokens, **OpenID Connect (OIDC / SSO)**, and scoped **API Keys / Service Accounts**, protected by role-based access control.
-  * **Flexible User Roles:** User roles can be defined on database level, allowing fine grained access control.
-  * **Audit Logging:** Optional logging of every action taken by users can be enabled for traceability.
-  * **Event Webhooks:** Per-database outbound HTTP `POST` notifications for `entry.ready`, `entry.updated`, and `entry.failed` events with `FilterGroup` predicates, Standard Webhooks headers (`webhook-id`, `webhook-timestamp`), optional custom headers, configurable `allowed_hosts` host policies (supporting `*` to allow all), and low-overhead in-memory worker delivery.
-  * **Edge → Central Sync:** Per-database one-way replication (create-only, never deletes on Central) that streams matching ready entries (metadata, file, and preview) in FIFO order with `static_fields` attribution, `Idempotency-Key` deduplication, automatic cursor-based (`sync_cursor_id`) chunked backfill & catch-up, and automatic retries.
+### Storage & Media Processing
+* **Unified Multi-Media Databases:** Store `image`, `audio`, `video`, and `generic` (*Other files*) entries in the same database with per-type rules (`allowed`, `create_preview`, `auto_conversion`).
+* **Automatic Transcoding & Previews:** Convert uploads on ingest (e.g., WebP/AVIF, MP4/WebM, FLAC/Opus), generate or upload custom WebP previews, and resize/transcode on download.
+* **Flexible Backends:** **SQLite** or **PostgreSQL** for metadata; **Local Filesystem** or **S3-compatible** storage for files.
+* **Housekeeping & Portability:** Automatic cleanup by entry age and disk space (set to `0` to disable), plus ZIP bulk import and export.
+
+### Metadata, Search & Web UI
+* **Custom Indexed Metadata:** Define per-database fields (`TEXT`, `INTEGER`, `REAL`, `BOOLEAN`, `COORDINATE`), with automatic EXIF timestamp and GPS extraction on image upload.
+* **Quick Search & Advanced Filtering:** Free-text search bar with exact phrases and grouped `AND`/`OR` queries, plus field filters (`media_type`, `width`, `height`, `duration`, `channels`, custom fields, `LIKE`, and `in_box` map bounds).
+* **Embedded Angular Web UI:** Served from the single Go binary with Grid, List, and Map views (OpenStreetMap with bundled offline fallback), zoom/pan detail viewer, and fullscreen slideshows.
+
+### Security & Sharing
+* **Hybrid Auth & RBAC:** **Basic Auth**, **JWT** access/refresh tokens, **OIDC / SSO**, and scoped **API Keys / Service Accounts**, with per-database permissions and optional audit logging.
+* **Public Read-Only Share Links:** Expiring, revocable single-database links (`/share/{id}#token=shr_...`) with a built-in offline QR code generator and viewer.
+
+### Automation & Replication
+* **Event Webhooks:** Filtered outbound HTTP `POST` notifications (`entry.ready`, `entry.updated`, `entry.failed`) with Standard Webhooks headers and configurable `allowed_hosts` policies.
+* **Edge → Central Sync:** One-way FIFO replication of matching ready entries with `static_fields`, `Idempotency-Key` deduplication, cursor-based backfill, and automatic retries.
 
 -----
 
 ## 📥 Downloads
 
-You can download prebuild binaries for different architectures using the provided links.
+You can download prebuilt binaries for different architectures using the provided links.
 
 | Operating System | Architecture | Download Link |
 | :--- | :--- | :--- |
@@ -188,6 +193,9 @@ n_ffmpeg_total = "auto" # Max total concurrent FFmpeg workers ("auto" = n_cores)
 # Driver: "sqlite" or "postgres"
 driver = "sqlite"
 source = "mediahub.db"
+# Relevant only for Postgres connection pool
+max_open_conns = 25
+max_idle_conns = 25
 
 [storage]
 # Type: "local" or "s3"
@@ -446,11 +454,10 @@ allowed = true
 
 ## 🛠️ Prerequisites for Building
 
-As mentioned you can just use prebuild binaries, but if you want to build the program yourself, you will need the following.
+As mentioned you can just use prebuilt binaries, but if you want to build the program yourself, you will need the following.
 
   * **Go:** Version 1.26 or later (as specified in `go.mod`).
-  * **Node.js & npm:** Required for building the frontend.
-  * **Angular CLI:** The command-line interface for Angular. Install globally with `npm install -g @angular/cli`.
+  * **Node.js & npm:** Node.js 24 LTS recommended (Angular 20 supports `20.19+`, `22.12+`, or `24.x`).
   * **FFmpeg & FFprobe:** Required for transcoding, preview generation and metadata extraction.
 
 -----
@@ -488,7 +495,7 @@ This step builds the static Angular application and places the output files wher
 cd frontend
 
 # Install Node.js dependencies
-npm install
+npm ci
 
 # Build the static assets for production
 npm run build
